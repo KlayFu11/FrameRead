@@ -33,12 +33,12 @@ public class AliyunAsrUtils {
             .retryOnConnectionFailure(true)
             .build();
 
-    public AliyunAsrUtils(@Value("${ai.deepseek.api-key}") String apiKey,
+    public AliyunAsrUtils(@Value("${ai.asr.api-key}") String apiKey,
                           @Value("${ai.asr.url}") String transcriptionUrl,
                           @Value("${ai.asr.model}") String model) {
         this.apiKey = apiKey;
         this.transcriptionUrl = transcriptionUrl;
-        this.model = model;
+        this.model = model == null ? "" : model;
     }
 
     public String audioToText(String filePath) {
@@ -47,6 +47,9 @@ public class AliyunAsrUtils {
         // 重跑流水线可以重新生成，因此用 IllegalStateException 保持它可重试，
         // 不要和下面表示「请求本身不合法、重试无意义」的 IllegalArgumentException 混用。
         if (!file.isFile()) throw new IllegalStateException("ASR audio file does not exist");
+        if (apiKey == null || apiKey.isBlank()) {
+            throw new IllegalStateException("ASR API key is not configured");
+        }
 
         Exception lastError = null;
         for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
@@ -64,12 +67,14 @@ public class AliyunAsrUtils {
     }
 
     private String execute(File file) throws IOException {
-        RequestBody requestBody = new MultipartBody.Builder()
+        MultipartBody.Builder multipart = new MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
                 .addFormDataPart("file", file.getName(),
-                        RequestBody.create(file, MediaType.parse("application/octet-stream")))
-                .addFormDataPart("model", model)
-                .build();
+                        RequestBody.create(file, MediaType.parse("audio/wav")));
+        if (!model.isBlank()) {
+            multipart.addFormDataPart("model", model);
+        }
+        RequestBody requestBody = multipart.build();
         Request request = new Request.Builder()
                 .url(transcriptionUrl)
                 .addHeader("Authorization", "Bearer " + apiKey)

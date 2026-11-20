@@ -30,7 +30,7 @@ public class SegmentedTranscriptionService {
 
     public List<TranscriptSegment> transcribe(String videoPath, Path audioDir, String traceId) throws Exception {
         Files.createDirectories(audioDir);
-        Path outputPattern = audioDir.resolve("audio_%03d.mp3");
+        Path outputPattern = audioDir.resolve("audio_%03d.wav");
         runFfmpeg(videoPath, outputPattern);
 
         List<Path> audioFiles;
@@ -82,7 +82,7 @@ public class SegmentedTranscriptionService {
     private void runFfmpeg(String videoPath, Path outputPattern) throws Exception {
         Process process = new ProcessBuilder(
                 "ffmpeg", "-y", "-i", videoPath,
-                "-vn", "-acodec", "libmp3lame",
+                "-vn", "-acodec", "pcm_s16le", "-ac", "1", "-ar", "16000",
                 "-f", "segment", "-segment_time", "60", "-reset_timestamps", "1",
                 outputPattern.toString())
                 .redirectErrorStream(true)

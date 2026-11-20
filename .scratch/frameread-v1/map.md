@@ -14,6 +14,8 @@ Label: wayfinder:map
 
 开始模块设计或实施前读取[交付计划的当前阶段与真实依赖](delivery-plan.md#delivery-dependencies)，按[项目 AI Coding 工作流](../../AGENTS.md#ai-coding工作流)推进。只对当前切片未决设计处理 [Decision Ticket](issues/)，已冻结契约直接复用。
 
+[S0 对齐记录](s0-alignment.md)串联当前本地视频主链的职责、源码接缝与协作，并记录首份运行基线的环境决定；阶段状态仍以交付计划为准。
+
 <a id="module-map"></a>
 ### 模块责任矩阵
 
