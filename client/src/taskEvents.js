@@ -149,6 +149,10 @@ async function consumeStream(body, onEvent, signal) {
       buffer = frames.pop() || ''
       for (const frame of frames) {
         if (signal.aborted) return false
+        if (frame.split(/\r?\n/).some(line => /^event:\s*media_deleted\s*$/.test(line))) {
+          await onEvent({ type: 'media_deleted' })
+          return true
+        }
         const data = frame.split(/\r?\n/)
           .filter(line => line.startsWith('data:'))
           .map(line => line.slice(5).trimStart())

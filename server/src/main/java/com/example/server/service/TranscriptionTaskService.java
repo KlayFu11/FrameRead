@@ -23,22 +23,28 @@ public class TranscriptionTaskService {
     private final MediaService mediaService;
     private final StringRedisTemplate redisTemplate;
     private final TaskEventService taskEventService;
+    private final MediaLifecycleService lifecycle;
 
     public TranscriptionTaskService(MediaFileMapper mediaFileMapper,
                                     VideoTranscriptionService videoTranscriptionService,
                                     MediaService mediaService,
                                     StringRedisTemplate redisTemplate,
-                                    TaskEventService taskEventService) {
+                                    TaskEventService taskEventService,
+                                    MediaLifecycleService lifecycle) {
         this.mediaFileMapper = mediaFileMapper;
         this.videoTranscriptionService = videoTranscriptionService;
         this.mediaService = mediaService;
         this.redisTemplate = redisTemplate;
         this.taskEventService = taskEventService;
+        this.lifecycle = lifecycle;
     }
 
     public boolean queue(Long mediaId) {
-        Boolean accepted = redisTemplate.opsForValue().setIfAbsent(activeKey(mediaId), "1", ACTIVE_TTL);
-        if (!Boolean.TRUE.equals(accepted)) return false;
+        lifecycle.requireActive(mediaId);
+        java.util.concurrent.atomic.AtomicReference<Boolean> accepted = new java.util.concurrent.atomic.AtomicReference<>();
+        lifecycle.writeRuntimeProjection(mediaId, () -> accepted.set(
+                redisTemplate.opsForValue().setIfAbsent(activeKey(mediaId), "1", ACTIVE_TTL)));
+        if (!Boolean.TRUE.equals(accepted.get())) return false;
         setState(mediaId, TaskStatus.State.QUEUED, ACTIVE_TTL);
         taskEventService.publishTranscription(mediaId,
                 TaskStatus.of(TaskStatus.State.QUEUED, "文字提取任务已排队"), TaskStage.QUEUED);
@@ -48,8 +54,7 @@ public class TranscriptionTaskService {
     @Async("aiTaskExecutor")
     public void transcribe(Long mediaId) {
         try {
-            MediaFile mediaFile = mediaFileMapper.selectById(mediaId);
-            if (mediaFile == null) return;
+            MediaFile mediaFile = lifecycle.requireActive(mediaId);
             setState(mediaId, TaskStatus.State.PROCESSING, ACTIVE_TTL);
             taskEventService.publishTranscription(mediaId,
                     TaskStatus.of(TaskStatus.State.PROCESSING, "正在识别视频语音"), TaskStage.ASR);
@@ -60,13 +65,21 @@ public class TranscriptionTaskService {
             update.setTranscriptText(transcript);
             // Analysis can finish while ASR is running. Update only the transcript so an older
             // MediaFile snapshot cannot overwrite the newly saved AI result or other fields.
-            if (mediaFileMapper.updateById(update) == 0) return;
+            if (lifecycle.withActiveMedia(mediaId, () -> mediaFileMapper.updateById(update)) == 0) return;
             mediaService.invalidateUserList(mediaFile.getUserId());
             setState(mediaId, TaskStatus.State.COMPLETED, Duration.ofDays(7));
             taskEventService.publishTranscription(mediaId,
                     TaskStatus.completed(transcript), TaskStage.COMPLETED);
             log.info("transcription_completed mediaId={}", mediaId);
         } catch (Exception e) {
+            if (e instanceof java.util.NoSuchElementException) return;
+            try {
+                if (!lifecycle.isActive(mediaId)) return;
+            } catch (RuntimeException lookupError) {
+                e.addSuppressed(lookupError);
+                log.error("transcription_validity_check_failed mediaId={}", mediaId, e);
+                return;
+            }
             setState(mediaId, TaskStatus.State.FAILED, Duration.ofHours(1));
             taskEventService.publishTranscription(mediaId,
                     TaskStatus.of(TaskStatus.State.FAILED, "文字提取失败，请稍后重试"), TaskStage.FAILED);
@@ -78,12 +91,14 @@ public class TranscriptionTaskService {
 
     public void rejectQueued(Long mediaId) {
         clearActive(mediaId);
+        if (!lifecycle.isActive(mediaId)) return;
         setState(mediaId, TaskStatus.State.FAILED, Duration.ofMinutes(10));
         taskEventService.publishTranscription(mediaId,
                 TaskStatus.of(TaskStatus.State.FAILED, "任务队列已满，请稍后重试"), TaskStage.DISPATCH_FAILED);
     }
 
     public TaskStatus status(MediaFile mediaFile) {
+        lifecycle.requireActive(mediaFile.getId());
         boolean hasTranscript = mediaFile.getTranscriptText() != null && !mediaFile.getTranscriptText().isBlank();
         String stateValue;
         try {
@@ -128,7 +143,9 @@ public class TranscriptionTaskService {
 
     private void setState(Long mediaId, TaskStatus.State state, Duration ttl) {
         try {
-            redisTemplate.opsForValue().set(stateKey(mediaId), state.name(), ttl);
+            if (!lifecycle.isActive(mediaId)) return;
+            lifecycle.writeRuntimeProjection(mediaId,
+                    () -> redisTemplate.opsForValue().set(stateKey(mediaId), state.name(), ttl));
         } catch (RuntimeException e) {
             log.warn("transcription_state_write_failed mediaId={} state={}", mediaId, state, e);
         }

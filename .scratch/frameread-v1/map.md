@@ -16,6 +16,8 @@ Label: wayfinder:map
 
 [S0 对齐记录](s0-alignment.md)串联当前本地视频主链的职责、源码接缝与协作，并记录首份运行基线的环境决定；阶段状态仍以交付计划为准。
 
+媒体删除与写回隔离的公共面见 [S1 / C-M 1.0](s1/spec.md)，设计追溯见 [S1 对齐记录](s1-alignment.md)，实现与 Windows G-M 证据见 [S1 执行记录](s1-execution.md)。后续切片复用该有效性、锁序和资源准备接缝。
+
 <a id="module-map"></a>
 ### 模块责任矩阵
 

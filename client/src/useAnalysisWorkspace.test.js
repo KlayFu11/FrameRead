@@ -81,6 +81,24 @@ test('terminal stream errors return the analysis panel to a visible retry state'
   assert.equal(workspace.sidebar.value.error, '没有权限读取任务')
 })
 
+test('media not found clears the open report, playback and metadata instead of keeping deleted content', async () => {
+  globalThis.fetch = async url => {
+    if (url.startsWith('/analysis/analysis-status')) return json({ state: 'COMPLETED', result: 'private report' })
+    if (url.startsWith('/media/playback')) return json('https://example.com/video.mp4')
+    return json(null)
+  }
+  const workspace = setup()
+  await workspace.openAgent(item)
+  workspace.sidebar.value.plan = { tasks: ['private plan'] }
+  workspace.sidebar.value.followUp = 'question'
+  globalThis.fetch = async () => new Response('媒体不存在', { status: 404 })
+  await workspace.submitFollowUp()
+  assert.equal(workspace.sidebar.value.mediaId, null)
+  assert.equal(workspace.sidebar.value.content, '')
+  assert.equal(workspace.sidebar.value.playbackUrl, '')
+  assert.equal(workspace.sidebar.value.plan, null)
+})
+
 test('closing an evidence search releases its busy state and discards the late result', async () => {
   const evidence = deferred()
   globalThis.fetch = async url => url.startsWith('/analysis/evidence-search')
@@ -94,6 +112,18 @@ test('closing an evidence search releases its busy state and discards the late r
   evidence.resolve(json([{ snippet: 'late result' }]))
   await searching
   assert.deepEqual(workspace.sidebar.value.evidenceResults, [])
+})
+
+test('media deletion event discards the workspace and rejects a buffered completion', async () => {
+  globalThis.fetch = async () => json({ state: 'NOT_STARTED' })
+  const workspace = setup()
+  await workspace.openAgent(item)
+  await workspace.submitAgent()
+  const onEvent = workspace.starts[0][4]
+  await onEvent({ type: 'media_deleted' })
+  await onEvent({ state: 'COMPLETED', result: 'late report' })
+  assert.equal(workspace.sidebar.value.mediaId, null)
+  assert.equal(workspace.sidebar.value.content, '')
 })
 
 test('switching panels while transcription is submitted keeps its background stream', async () => {
@@ -117,6 +147,27 @@ test('switching panels while transcription is submitted keeps its background str
   assert.equal(workspace.starts.length, 1)
   assert.equal(workspace.starts[0][0], 7)
   assert.equal(workspace.starts[0][1], 'text')
+})
+
+test('a late accepted transcription cannot reopen a stream after media deletion', async () => {
+  const submission = deferred()
+  let submitted
+  const started = new Promise(resolve => { submitted = resolve })
+  globalThis.fetch = async url => {
+    if (url.startsWith('/analysis/transcribe?')) {
+      submitted()
+      return submission.promise
+    }
+    return json({ state: 'NOT_STARTED' })
+  }
+  const workspace = setup()
+  const transcribing = workspace.transcribe(item.id)
+  await started
+  workspace.discardMediaWorkspace(item.id)
+  submission.resolve(json(null))
+  await transcribing
+  assert.equal(workspace.starts.length, 0)
+  assert.equal(workspace.sidebar.value.mediaId, null)
 })
 
 test('a late follow-up from the previous plan cannot append to a revision of the same goal', async () => {

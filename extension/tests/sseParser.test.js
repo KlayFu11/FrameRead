@@ -36,6 +36,16 @@ test('terminal completion cancels a stream even when the server leaves it open',
 })
 
 const encoder = new TextEncoder()
+
+test('media deletion closes the stream before a buffered report can be rendered', async () => {
+  const body = new ReadableStream({ start(controller) {
+    controller.enqueue(encoder.encode('event: media_deleted\ndata:\n\ndata: {"state":"COMPLETED","result":"private"}\n\n'))
+  } })
+  const events = []
+  assert.equal(await consumeTaskStream(body, event => events.push(event), new AbortController().signal), true)
+  assert.deepEqual(events, [{ type: 'media_deleted' }])
+  assert.equal(body.locked, false)
+})
 const toStream = text => new ReadableStream({
   start(controller) {
     controller.enqueue(encoder.encode(text))
@@ -108,7 +118,8 @@ test('端到端：从 ReadableStream 消费直到终态', async () => {
   assert.equal(events.at(-1).result, '# 分析报告')
 })
 
-test('终态判定只认 COMPLETED 与 FAILED', () => {
+test('终态包括任务完成、失败和媒体删除', () => {
+  assert.equal(isTerminalTaskEvent({ type: 'media_deleted' }), true)
   assert.equal(isTerminalTaskEvent({ state: 'COMPLETED' }), true)
   assert.equal(isTerminalTaskEvent({ state: 'FAILED' }), true)
   assert.equal(isTerminalTaskEvent({ state: 'PROCESSING', stage: 'PLAN_COMPLETED' }), false)

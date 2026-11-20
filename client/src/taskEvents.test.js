@@ -18,6 +18,23 @@ test('SSE only retries recoverable HTTP statuses', () => {
   assert.equal(isTerminalStatus(500), false)
 })
 
+test('media_deleted terminates before a buffered completion and releases the stream', async () => {
+  globalThis.localStorage = { getItem: () => 'token' }
+  let cancelled = false
+  globalThis.fetch = async () => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('event: media_deleted\ndata:\n\ndata: {"state":"COMPLETED"}\n\n'))
+    },
+    cancel() { cancelled = true }
+  }), { headers: { 'Content-Type': 'text/event-stream' } })
+  const streams = createTaskStreams()
+  const events = []
+  streams.start(7, 'ai', '', '/events', event => events.push(event))
+  await until(() => cancelled)
+  assert.deepEqual(events, [{ type: 'media_deleted' }])
+  assert.equal(streams.hasMedia(7), false)
+})
+
 test('stopping during an event drops remaining buffered events and cancels the reader', async () => {
   globalThis.localStorage = { getItem: () => 'token' }
   let cancelled = false

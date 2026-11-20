@@ -1,6 +1,7 @@
 package com.example.server.service;
 
 import com.example.server.dto.VideoContext;
+import com.example.server.dto.MediaCleanupResource;
 import com.example.server.dto.TranscriptSegment;
 import com.example.server.utils.MinioUtils;
 import com.example.server.utils.OcrUtils;
@@ -14,6 +15,7 @@ import javax.imageio.ImageIO;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.File;
+import java.time.Duration;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -48,19 +50,22 @@ public class VideoContextService {
     private final ThreadPoolTaskExecutor asrExecutor;
     private final ThreadPoolTaskExecutor ocrExecutor;
     private final AgentTelemetry telemetry;
+    private final MediaLifecycleService lifecycle;
 
     public VideoContextService(SegmentedTranscriptionService transcriptionService,
                                OcrUtils ocrUtils,
                                MinioUtils minioUtils,
                                @Qualifier("asrExecutor") ThreadPoolTaskExecutor asrExecutor,
                                @Qualifier("ocrExecutor") ThreadPoolTaskExecutor ocrExecutor,
-                               AgentTelemetry telemetry) {
+                               AgentTelemetry telemetry,
+                               MediaLifecycleService lifecycle) {
         this.transcriptionService = transcriptionService;
         this.ocrUtils = ocrUtils;
         this.minioUtils = minioUtils;
         this.asrExecutor = asrExecutor;
         this.ocrExecutor = ocrExecutor;
         this.telemetry = telemetry;
+        this.lifecycle = lifecycle;
     }
 
     public VideoContext build(String videoPath, String userGoal) {
@@ -68,6 +73,11 @@ public class VideoContextService {
     }
 
     public VideoContext build(String videoPath, String userGoal, String traceId) {
+        throw new IllegalArgumentException("VideoContext 构建必须指定媒体");
+    }
+
+    public VideoContext build(Long mediaId, String videoPath, String userGoal, String traceId) {
+        lifecycle.requireActive(mediaId);
         String readableVideoPath = minioUtils.readableSource(videoPath);
         Path workDir = Path.of(System.getProperty("java.io.tmpdir"), "video-context-" + UUID.randomUUID());
         List<String> uploadedEvidenceFrames = new CopyOnWriteArrayList<>();
@@ -85,7 +95,7 @@ public class VideoContextService {
                     ocrExecutor,
                     branchesFinished,
                     () -> extractKeyFrames(
-                            readableVideoPath, workDir.resolve("frames"), traceId, uploadedEvidenceFrames));
+                            mediaId, readableVideoPath, workDir.resolve("frames"), traceId, uploadedEvidenceFrames));
             try {
                 long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(60);
                 BranchResult<TranscriptSegment> transcriptResult = awaitBranch(transcriptFuture, deadline);
@@ -104,7 +114,11 @@ public class VideoContextService {
                 throw new IllegalStateException("VideoContext 分支执行失败", e.getCause());
             }
         } catch (Exception e) {
-            deleteEvidenceFrames(uploadedEvidenceFrames);
+            try {
+                deleteEvidenceFrames(uploadedEvidenceFrames);
+            } catch (RuntimeException cleanupFailure) {
+                e.addSuppressed(cleanupFailure);
+            }
             throw new IllegalStateException("VideoContext 构建失败", e);
         } finally {
             if (cleanupWorkDir) {
@@ -124,16 +138,16 @@ public class VideoContextService {
     }
 
     private void deleteEvidenceFrames(List<String> frames) {
-        frames.stream()
-                .filter(frame -> minioUtils.isManagedFile(frame, EVIDENCE_OBJECT_PREFIX))
-                .distinct()
-                .forEach(frame -> {
-                    try {
-                        minioUtils.removeFile(frame);
-                    } catch (RuntimeException e) {
-                        log.warn("evidence_frame_cleanup_failed frame={}", frame, e);
-                    }
-                });
+        RuntimeException failure = null;
+        for (String frame : frames.stream().filter(minioUtils::isEvidenceFrame).distinct().toList()) {
+            try {
+                minioUtils.removeFile(frame);
+            } catch (RuntimeException e) {
+                if (failure == null) failure = new IllegalStateException("关键帧清理失败", e);
+                else failure.addSuppressed(e);
+            }
+        }
+        if (failure != null) throw failure;
     }
 
     private VideoContext finishContext(String videoPath,
@@ -171,12 +185,18 @@ public class VideoContextService {
             return executor.submit(() -> {
                 try {
                     return BranchResult.success(work.get());
+                } catch (EvidenceLifecycleException e) {
+                    // 媒体失效和持久登记失败不能降级为缺少 OCR 的正常上下文。
+                    throw e;
                 } catch (Exception e) {
                     return BranchResult.failure(e);
                 } finally {
                     branchesFinished.countDown();
                 }
             });
+        } catch (EvidenceLifecycleException e) {
+            branchesFinished.countDown();
+            return CompletableFuture.failedFuture(e);
         } catch (RuntimeException e) {
             branchesFinished.countDown();
             return CompletableFuture.completedFuture(BranchResult.failure(e));
@@ -202,7 +222,7 @@ public class VideoContextService {
         }
     }
 
-    private List<FramePart> extractKeyFrames(String videoPath,
+    private List<FramePart> extractKeyFrames(Long mediaId, String videoPath,
                                              Path frameDir,
                                              String traceId,
                                              List<String> uploadedEvidenceFrames) throws Exception {
@@ -243,25 +263,50 @@ public class VideoContextService {
                         frameFiles.get(i).getFileName(), timestampMs, e);
                 continue;
             }
-            String frameUrl;
-            try {
-                frameUrl = minioUtils.uploadLocalFile(
-                        frameFiles.get(i).toFile(),
-                        frameFiles.get(i).getFileName().toString(),
-                        EVIDENCE_OBJECT_PREFIX);
-                uploadedEvidenceFrames.add(frameUrl);
-            } catch (Exception e) {
-                telemetry.increment(traceId, "frameUploadFailures", 1);
-                log.warn("evidence_frame_upload_failed frame={} timestampMs={}",
-                        frameFiles.get(i).getFileName(), timestampMs, e);
-                frameUrl = videoPath + "#timestampMs=" + timestampMs;
-            }
+            String frameUrl = uploadEvidenceFrame(mediaId, frameFiles.get(i).toFile(), videoPath,
+                    timestampMs, traceId, uploadedEvidenceFrames);
             result.add(new FramePart(timestampMs, ocrText, frameUrl));
         }
         if (result.isEmpty() && failedFrames > 0) {
             throw new IllegalStateException("所有 OCR 关键帧均处理失败");
         }
         return result;
+    }
+
+    private String uploadEvidenceFrame(Long mediaId, File file, String videoPath, long timestampMs,
+                                       String traceId, List<String> uploadedEvidenceFrames) {
+        String objectName = "media/" + mediaId + "/" + EVIDENCE_OBJECT_PREFIX + "/" + UUID.randomUUID() + ".jpg";
+        String frameUrl = minioUtils.objectUrl(objectName);
+        String token;
+        try {
+            token = lifecycle.reserveResource(mediaId,
+                    new MediaCleanupResource("OBJECT", frameUrl), Duration.ofSeconds(120));
+        } catch (RuntimeException e) {
+            throw new EvidenceLifecycleException(e);
+        }
+        try {
+            try {
+                minioUtils.uploadLocalObject(file, objectName);
+                uploadedEvidenceFrames.add(frameUrl);
+                return frameUrl;
+            } catch (Exception e) {
+                telemetry.increment(traceId, "frameUploadFailures", 1);
+                log.warn("evidence_frame_upload_failed frame={} timestampMs={}", file.getName(), timestampMs, e);
+                return videoPath + "#timestampMs=" + timestampMs;
+            }
+        } finally {
+            try {
+                lifecycle.settleResource(mediaId, token);
+            } catch (RuntimeException e) {
+                throw new EvidenceLifecycleException(e);
+            }
+        }
+    }
+
+    private static class EvidenceLifecycleException extends IllegalStateException {
+        EvidenceLifecycleException(RuntimeException cause) {
+            super("关键帧资源生命周期操作失败", cause);
+        }
     }
 
     private List<VideoContext.VideoSegment> merge(List<TranscriptSegment> transcripts, List<FramePart> frames) {
@@ -306,7 +351,7 @@ public class VideoContextService {
         return hash;
     }
 
-    private void runCommand(List<String> command, List<Long> timestamps) throws Exception {
+    void runCommand(List<String> command, List<Long> timestamps) throws Exception {
         Path logPath = Files.createTempFile("dovideo-ffmpeg-", ".log");
         Process process = null;
         try {

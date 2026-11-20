@@ -10,6 +10,7 @@ import io.minio.http.Method;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -27,13 +28,16 @@ public class MinioUtils {
     private static final Logger log = LoggerFactory.getLogger(MinioUtils.class);
 
     private final MinioClient minioClient;
+    private final MinioClient boundedMinioClient;
     private final String bucketName;
     private final String endpoint;
 
-    public MinioUtils(MinioClient minioClient,
+    public MinioUtils(@Qualifier("minioClient") MinioClient minioClient,
+                      @Qualifier("boundedMinioClient") MinioClient boundedMinioClient,
                       @Value("${minio.bucketName}") String bucketName,
                       @Value("${minio.endpoint}") String endpoint) {
         this.minioClient = minioClient;
+        this.boundedMinioClient = boundedMinioClient;
         this.bucketName = bucketName;
         this.endpoint = endpoint.replaceAll("/+$", "");
     }
@@ -97,6 +101,20 @@ public class MinioUtils {
         return objectUrl(objectName);
     }
 
+    public String uploadLocalObject(File file, String objectName) throws Exception {
+        if (file == null || !file.isFile()) throw new IllegalArgumentException("local file does not exist");
+        validateObjectName(objectName);
+        String contentType = Files.probeContentType(file.toPath());
+        try (InputStream stream = new FileInputStream(file)) {
+            boundedMinioClient.putObject(PutObjectArgs.builder()
+                    .bucket(bucketName).object(objectName)
+                    .stream(stream, file.length(), -1)
+                    .contentType(contentType == null ? "application/octet-stream" : contentType)
+                    .build());
+        }
+        return objectUrl(objectName);
+    }
+
     public void copyObjectTo(String objectName, OutputStream outputStream) {
         validateObjectName(objectName);
         try (GetObjectResponse inputStream = minioClient.getObject(GetObjectArgs.builder()
@@ -118,7 +136,7 @@ public class MinioUtils {
     public void removeObject(String objectName) {
         validateObjectName(objectName);
         try {
-            minioClient.removeObject(RemoveObjectArgs.builder()
+            boundedMinioClient.removeObject(RemoveObjectArgs.builder()
                     .bucket(bucketName)
                     .object(objectName)
                     .build());
@@ -136,6 +154,17 @@ public class MinioUtils {
         if (!isManagedFile(fileUrl)) return false;
         try {
             return objectName(fileUrl).startsWith(objectPrefix + "/");
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    public boolean isEvidenceFrame(String fileUrl) {
+        if (!isManagedFile(fileUrl) || fileUrl.contains("#")) return false;
+        try {
+            String name = objectName(fileUrl);
+            return name.startsWith("evidence-frames/")
+                    || name.matches("media/[0-9]+/evidence-frames/[^/]+");
         } catch (IllegalArgumentException e) {
             return false;
         }

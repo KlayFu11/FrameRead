@@ -15,6 +15,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -39,13 +41,16 @@ public class AgentCheckpointService {
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
     private final AgentCheckpointRepository checkpointRepository;
+    private final MediaLifecycleService lifecycle;
 
     public AgentCheckpointService(StringRedisTemplate redisTemplate,
                                   ObjectMapper objectMapper,
-                                  AgentCheckpointRepository checkpointRepository) {
+                                  AgentCheckpointRepository checkpointRepository,
+                                  MediaLifecycleService lifecycle) {
         this.redisTemplate = redisTemplate;
         this.objectMapper = objectMapper;
         this.checkpointRepository = checkpointRepository;
+        this.lifecycle = lifecycle;
     }
 
     public VideoContext loadContext(Long mediaId) {
@@ -187,6 +192,7 @@ public class AgentCheckpointService {
         rememberGoalKey(mediaId, key);
     }
 
+    @Transactional
     public boolean beginStagedRevision(Long mediaId, String goal) {
         return beginStagedRevision(mediaId, goal, AnalysisMode.GENERAL);
     }
@@ -200,13 +206,19 @@ public class AgentCheckpointService {
     @Transactional
     public boolean beginStagedRevision(Long mediaId, String goal, AnalysisMode mode) {
         String key = revisionKey(mediaId, goal, mode);
-        RevisionCheckpoint revision = checkpointRepository.read(
-                mediaId, revisionCheckpoint(goal, mode), key, "revision", RevisionCheckpoint.class);
+        RevisionCheckpoint revision = checkpointRepository.readLocked(
+                mediaId, revisionCheckpoint(goal, mode), RevisionCheckpoint.class);
         if (revision == null) return false;
         if (revision.applied()) return true;
 
         checkpointRepository.deleteByPrefix(mediaId, goalCheckpoint(goal, mode, ""));
-        redisTemplate.delete(goalKey(mediaId, goal, mode));
+        afterCommit(() -> {
+            try {
+                redisTemplate.delete(goalKey(mediaId, goal, mode));
+            } catch (RuntimeException e) {
+                log.warn("agent_revision_cache_reset_failed mediaId={}", mediaId, e);
+            }
+        });
         if (revision.plan() != null) savePlan(mediaId, goal, mode, revision.plan());
         checkpointRepository.writeStandalone(
                 mediaId,
@@ -234,16 +246,19 @@ public class AgentCheckpointService {
 
     public void saveFeedback(AgentFeedback feedback) {
         try {
-            redisTemplate.opsForList().rightPush(
-                    feedbackKey(feedback.mediaId()), objectMapper.writeValueAsString(feedback.normalized()));
-            redisTemplate.opsForList().trim(feedbackKey(feedback.mediaId()), -MAX_FEEDBACK_SAMPLES, -1);
-            redisTemplate.expire(feedbackKey(feedback.mediaId()), FEEDBACK_TTL);
+            String payload = objectMapper.writeValueAsString(feedback.normalized());
+            afterCommit(() -> lifecycle.writeRuntimeProjection(feedback.mediaId(), () -> {
+                redisTemplate.opsForList().rightPush(feedbackKey(feedback.mediaId()), payload);
+                redisTemplate.opsForList().trim(feedbackKey(feedback.mediaId()), -MAX_FEEDBACK_SAMPLES, -1);
+                redisTemplate.expire(feedbackKey(feedback.mediaId()), FEEDBACK_TTL);
+            }));
         } catch (Exception e) {
             throw new IllegalStateException("保存 Agent 用户反馈失败", e);
         }
     }
 
     public List<AgentFeedback> loadFeedback(Long mediaId) {
+        lifecycle.requireActive(mediaId);
         List<String> values = redisTemplate.opsForList().range(feedbackKey(mediaId), 0, -1);
         if (values == null) return List.of();
         return values.stream().map(value -> {
@@ -264,9 +279,11 @@ public class AgentCheckpointService {
         String key = goalKey(mediaId, goal, mode);
         checkpointRepository.writeStage(
                 mediaId, goalCheckpoint(goal, mode, "stage"), key, TaskStage.FAILED);
-        redisTemplate.opsForHash().put(key, "failedStage", failedStage.name());
-        redisTemplate.opsForHash().put(key, "errorType", error.getClass().getSimpleName());
-        redisTemplate.expire(key, Duration.ofDays(7));
+        afterCommit(() -> lifecycle.writeRuntimeProjection(mediaId, () -> {
+            redisTemplate.opsForHash().put(key, "failedStage", failedStage.name());
+            redisTemplate.opsForHash().put(key, "errorType", error.getClass().getSimpleName());
+            redisTemplate.expire(key, Duration.ofDays(7));
+        }));
         rememberGoalKey(mediaId, key);
     }
 
@@ -286,12 +303,29 @@ public class AgentCheckpointService {
     }
 
     private void rememberGoalKey(Long mediaId, String key) {
+        afterCommit(() -> rememberGoalKeyNow(mediaId, key));
+    }
+
+    private void rememberGoalKeyNow(Long mediaId, String key) {
         try {
-            redisTemplate.opsForSet().add(goalIndexKey(mediaId), key);
-            redisTemplate.expire(goalIndexKey(mediaId), Duration.ofDays(7));
+            lifecycle.writeRuntimeProjection(mediaId, () -> {
+                redisTemplate.opsForSet().add(goalIndexKey(mediaId), key);
+                redisTemplate.expire(goalIndexKey(mediaId), Duration.ofDays(7));
+            });
         } catch (RuntimeException e) {
             log.warn("agent_checkpoint_index_write_failed mediaId={} key={}", mediaId, key, e);
         }
+    }
+
+    private void afterCommit(Runnable action) {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            action.run();
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() { action.run(); }
+        });
     }
 
     private String checkpointKey(Long mediaId) {

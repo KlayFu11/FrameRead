@@ -43,4 +43,18 @@ public class MinioConfig {
             throw new IllegalStateException("MinIO 初始化失败", e);
         }
     }
+
+    @Bean
+    public MinioClient boundedMinioClient(
+            @Value("${minio.endpoint}") String endpoint,
+            @Value("${minio.accessKey}") String accessKey,
+            @Value("${minio.secretKey}") String secretKey) {
+        // 生命周期租约只约束小证据对象和清理，不限制大视频传输。
+        return MinioClient.builder()
+                .endpoint(endpoint)
+                .credentials(accessKey, secretKey)
+                .httpClient(new okhttp3.OkHttpClient.Builder()
+                        .callTimeout(java.time.Duration.ofSeconds(30)).build())
+                .build();
+    }
 }

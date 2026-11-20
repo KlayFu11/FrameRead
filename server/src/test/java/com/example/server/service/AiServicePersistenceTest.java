@@ -31,7 +31,7 @@ class AiServicePersistenceTest {
         AiService service = new AiService(mapper, mock(VideoContextService.class),
                 mock(LongVideoContextService.class), mock(AgentLoopService.class), checkpoints, mock(AgentTelemetry.class),
                 mock(MediaService.class), mock(TaskEventService.class), mock(RedissonClient.class),
-                mock(StringRedisTemplate.class), mock(ModeRegistry.class), mock(DeepSeekUtils.class), new ObjectMapper());
+                mock(StringRedisTemplate.class), mock(ModeRegistry.class), mock(DeepSeekUtils.class), new ObjectMapper(), activeLifecycle(media));
         AgentState result = new AgentState("goal", null,
                 new AnalysisResult("summary", List.of("done"), List.of(), List.of(), List.of()), null, 1);
 
@@ -64,7 +64,7 @@ class AiServicePersistenceTest {
         AiService service = new AiService(mapper, mock(VideoContextService.class),
                 mock(LongVideoContextService.class), loop, checkpoints, mock(AgentTelemetry.class),
                 mock(MediaService.class), mock(TaskEventService.class), mock(RedissonClient.class),
-                mock(StringRedisTemplate.class), mock(ModeRegistry.class), mock(DeepSeekUtils.class), new ObjectMapper());
+                mock(StringRedisTemplate.class), mock(ModeRegistry.class), mock(DeepSeekUtils.class), new ObjectMapper(), activeLifecycle(oldSnapshot));
 
         service.asyncAnalyze(7L, "goal", AnalysisMode.GENERAL);
 
@@ -79,5 +79,42 @@ class AiServicePersistenceTest {
         assertTrue(transcript.getValue().getTranscriptText().contains("context transcript"));
         assertTrue(condition.getValue().getSqlSegment().contains("transcript_text IS NULL"));
         assertTrue(condition.getValue().getSqlSegment().contains("id ="));
+    }
+
+    private MediaLifecycleService activeLifecycle(MediaFile media) {
+        MediaLifecycleService lifecycle = mock(MediaLifecycleService.class);
+        when(lifecycle.requireActive(7L)).thenReturn(media);
+        when(lifecycle.isActive(anyLong())).thenReturn(true);
+        doAnswer(call -> { ((Runnable) call.getArgument(1)).run(); return null; })
+                .when(lifecycle).writeRuntimeProjection(anyLong(), any());
+        when(lifecycle.withActiveMedia(eq(7L), any())).thenAnswer(call ->
+                ((java.util.function.Supplier<?>) call.getArgument(1)).get());
+        return lifecycle;
+    }
+
+    @Test
+    void deletionDuringAgentRunPreventsSummaryAndTranscriptWriteback() {
+        MediaFileMapper mapper = mock(MediaFileMapper.class);
+        MediaFile media = new MediaFile(); media.setId(7L);
+        MediaLifecycleService lifecycle = activeLifecycle(media);
+        AgentCheckpointService checkpoints = mock(AgentCheckpointService.class);
+        VideoContext context = new VideoContext("source", "goal", List.of());
+        when(checkpoints.loadContext(7L)).thenReturn(context);
+        AgentLoopService loop = mock(AgentLoopService.class);
+        AgentState result = new AgentState("goal", null,
+                new AnalysisResult("summary", List.of("done"), List.of(), List.of(), List.of()), null, 1);
+        when(loop.run(eq(7L), any(VideoContext.class), any())).thenAnswer(call -> {
+            doThrow(new java.util.NoSuchElementException("deleted")).when(lifecycle).withActiveMedia(eq(7L), any());
+            return result;
+        });
+        AiService service = new AiService(mapper, mock(VideoContextService.class),
+                mock(LongVideoContextService.class), loop, checkpoints, mock(AgentTelemetry.class),
+                mock(MediaService.class), mock(TaskEventService.class), mock(RedissonClient.class),
+                mock(StringRedisTemplate.class), mock(ModeRegistry.class), mock(DeepSeekUtils.class), new ObjectMapper(), lifecycle);
+
+        assertThrows(IllegalStateException.class, () -> service.asyncAnalyze(7L, "goal"));
+
+        verify(mapper, never()).updateById(any(MediaFile.class));
+        verify(mapper, never()).update(any(MediaFile.class), any(Wrapper.class));
     }
 }

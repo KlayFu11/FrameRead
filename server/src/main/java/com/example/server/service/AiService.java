@@ -60,6 +60,7 @@ public class AiService {
     private final ModeRegistry modeRegistry;
     private final DeepSeekUtils deepSeekUtils;
     private final ObjectMapper objectMapper;
+    private final MediaLifecycleService lifecycle;
 
     public AiService(MediaFileMapper mediaFileMapper,
                      VideoContextService videoContextService,
@@ -73,7 +74,8 @@ public class AiService {
                      StringRedisTemplate redisTemplate,
                      ModeRegistry modeRegistry,
                      DeepSeekUtils deepSeekUtils,
-                     ObjectMapper objectMapper) {
+                     ObjectMapper objectMapper,
+                     MediaLifecycleService lifecycle) {
         this.mediaFileMapper = mediaFileMapper;
         this.videoContextService = videoContextService;
         this.longVideoContextService = longVideoContextService;
@@ -87,6 +89,7 @@ public class AiService {
         this.modeRegistry = modeRegistry;
         this.deepSeekUtils = deepSeekUtils;
         this.objectMapper = objectMapper;
+        this.lifecycle = lifecycle;
     }
 
     /** 兼容旧调用方:未指定模式时按 GENERAL 分析。 */
@@ -95,16 +98,11 @@ public class AiService {
     }
 
     public void asyncAnalyze(Long mediaId, String userGoal, AnalysisMode mode) {
+        MediaFile mediaFile = lifecycle.requireActive(mediaId);
         AnalysisMode resolvedMode = mode == null ? AnalysisMode.GENERAL : mode;
         String traceId = telemetry.start(mediaId, userGoal, resolvedMode);
         telemetry.bind(traceId);
         TaskStage currentStage = TaskStage.VIDEO_CONTEXT;
-        MediaFile mediaFile = mediaFileMapper.selectById(mediaId);
-        if (mediaFile == null) {
-            telemetry.flush(traceId);
-            telemetry.clear();
-            throw new IllegalArgumentException("media does not exist: " + mediaId);
-        }
 
         try {
             // Checkpoint 键 = (mediaId, goalDigest(goal, mode)):不同模式的同一目标互不串键,
@@ -240,7 +238,7 @@ public class AiService {
                 TaskStage.VIDEO_CONTEXT);
         long started = System.nanoTime();
         try {
-            VideoContext context = videoContextService.build(mediaFile.getFilePath(), userGoal, traceId);
+            VideoContext context = videoContextService.build(mediaFile.getId(), mediaFile.getFilePath(), userGoal, traceId);
             try {
                 checkpointService.saveContext(mediaFile.getId(), context);
             } catch (RuntimeException e) {
@@ -272,11 +270,12 @@ public class AiService {
     }
 
     private void rememberContextOwner(String contentHash, Long mediaId) {
+        if (!lifecycle.isActive(mediaId)) return;
         try {
-            redisTemplate.opsForValue().set(
+            lifecycle.writeRuntimeProjection(mediaId, () -> redisTemplate.opsForValue().set(
                     AnalysisTaskKeys.contextOwner(contentHash),
                     String.valueOf(mediaId),
-                    CONTEXT_OWNER_TTL);
+                    CONTEXT_OWNER_TTL));
         } catch (RuntimeException e) {
             log.warn("context_owner_write_failed contentHash={} mediaId={}", contentHash, mediaId, e);
         }
@@ -290,6 +289,7 @@ public class AiService {
                            String originalGoal,
                            String question,
                            AnalysisMode mode) {
+        lifecycle.requireActive(mediaId);
         AnalysisMode resolvedMode = mode == null ? AnalysisMode.GENERAL : mode;
         VideoContext context = checkpointService.loadContext(mediaId);
         if (context == null) throw new VideoContextNotReadyException();
@@ -309,6 +309,7 @@ public class AiService {
                 String answer = agentLoopService.run(
                         mediaId, followUpContext, modeRegistry.of(resolvedMode)).result().toMarkdown();
                 saveFollowUpHistory(historyKey, mediaId, question, answer);
+                lifecycle.requireActive(mediaId);
                 return answer;
             });
         } finally {
@@ -318,6 +319,7 @@ public class AiService {
     }
 
     public List<VideoEvidenceHit> searchEvidence(Long mediaId, String query) {
+        lifecycle.requireActive(mediaId);
         VideoContext context = checkpointService.loadContext(mediaId);
         if (context == null) throw new VideoContextNotReadyException();
 
@@ -330,6 +332,7 @@ public class AiService {
             List<VideoEvidenceHit> hits =
                     longVideoContextService.searchEvidence(mediaId, searchContext);
             telemetry.stage(traceId, TaskStage.RETRIEVAL.name(), started, true);
+            lifecycle.requireActive(mediaId);
             return hits;
         } catch (RuntimeException e) {
             telemetry.stage(traceId, TaskStage.RETRIEVAL.name(), started, false);
@@ -346,6 +349,7 @@ public class AiService {
     }
 
     public void stageRevision(AgentFeedback feedback, AnalysisMode mode) {
+        lifecycle.requireActive(feedback.mediaId());
         AnalysisMode resolvedMode = mode == null ? AnalysisMode.GENERAL : mode;
         AgentFeedback normalized = feedback.normalized(resolvedMode);
         checkpointService.saveFeedback(normalized);
@@ -380,8 +384,8 @@ public class AiService {
     }
 
     public boolean reuseResult(Long mediaId, Long sourceMediaId, AgentState state, AnalysisMode mode) {
-        MediaFile mediaFile = mediaFileMapper.selectById(mediaId);
-        if (mediaFile == null) throw new IllegalArgumentException("media does not exist: " + mediaId);
+        MediaFile mediaFile = lifecycle.requireActive(mediaId);
+        if (!lifecycle.isActive(sourceMediaId)) return false;
 
         VideoContext sourceContext = checkpointService.loadContext(sourceMediaId);
         if (sourceContext == null) return false;
@@ -441,11 +445,14 @@ public class AiService {
     }
 
     private void saveFollowUpHistory(String key, Long mediaId, String question, String answer) {
+        lifecycle.requireActive(mediaId);
         try {
             String entry = "问：" + question + "\n答：" + answer;
-            redisTemplate.opsForList().rightPush(key, entry);
-            redisTemplate.opsForList().trim(key, -FOLLOW_UP_HISTORY_MAX, -1);
-            redisTemplate.expire(key, FOLLOW_UP_HISTORY_TTL);
+            lifecycle.writeRuntimeProjection(mediaId, () -> {
+                redisTemplate.opsForList().rightPush(key, entry);
+                redisTemplate.opsForList().trim(key, -FOLLOW_UP_HISTORY_MAX, -1);
+                redisTemplate.expire(key, FOLLOW_UP_HISTORY_TTL);
+            });
         } catch (Exception e) {
             log.warn("保存追问历史失败 mediaId={}", mediaId, e);
         }
@@ -540,16 +547,18 @@ public class AiService {
         update.setId(mediaFile.getId());
         update.setAiSummary(agentState.result().toMarkdown());
         // Do not write back the stale transcript loaded before the long-running analysis.
-        mediaFileMapper.updateById(update);
-        // Preserve the existing analysis-to-transcript behavior without overwriting
-        // a separate transcription that completed while the Agent was running.
-        if (transcript != null && !transcript.isBlank()) {
-            MediaFile transcriptUpdate = new MediaFile();
-            transcriptUpdate.setTranscriptText(transcript);
-            mediaFileMapper.update(transcriptUpdate, new UpdateWrapper<MediaFile>()
-                    .eq("id", mediaFile.getId())
-                    .and(query -> query.isNull("transcript_text").or().eq("transcript_text", "")));
-        }
+        lifecycle.withActiveMedia(mediaFile.getId(), () -> {
+            mediaFileMapper.updateById(update);
+            // 独立转写并发完成时，分析只填补空文本。
+            if (transcript != null && !transcript.isBlank()) {
+                MediaFile transcriptUpdate = new MediaFile();
+                transcriptUpdate.setTranscriptText(transcript);
+                mediaFileMapper.update(transcriptUpdate, new UpdateWrapper<MediaFile>()
+                        .eq("id", mediaFile.getId())
+                        .and(query -> query.isNull("transcript_text").or().eq("transcript_text", "")));
+            }
+            return null;
+        });
         mediaService.invalidateUserList(mediaFile.getUserId());
     }
 }

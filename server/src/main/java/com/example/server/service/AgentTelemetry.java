@@ -33,10 +33,13 @@ public class AgentTelemetry {
     private final ThreadLocal<String> currentTrace = new ThreadLocal<>();
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
+    private final MediaLifecycleService lifecycle;
 
-    public AgentTelemetry(StringRedisTemplate redisTemplate, ObjectMapper objectMapper) {
+    public AgentTelemetry(StringRedisTemplate redisTemplate, ObjectMapper objectMapper,
+                          MediaLifecycleService lifecycle) {
         this.redisTemplate = redisTemplate;
         this.objectMapper = objectMapper;
+        this.lifecycle = lifecycle;
     }
 
     public String start(Long taskId, String goal) {
@@ -44,6 +47,7 @@ public class AgentTelemetry {
     }
 
     public String start(Long taskId, String goal, AnalysisMode mode) {
+        if (taskId != null && taskId > 0) lifecycle.requireActive(taskId);
         String goalDigest = AnalysisTaskKeys.goalDigest(goal, mode);
         String taskKey = taskKey(taskId, goalDigest);
         if (traces.size() >= MAX_TRACES) {
@@ -149,6 +153,7 @@ public class AgentTelemetry {
     }
 
     public Map<String, Object> latest(Long taskId, String goal, AnalysisMode mode) {
+        if (!readable(taskId)) return Map.of();
         String goalDigest = AnalysisTaskKeys.goalDigest(goal, mode);
         String taskKey = taskKey(taskId, goalDigest);
         String traceId = latestTraceByTask.get(taskKey);
@@ -195,17 +200,33 @@ public class AgentTelemetry {
     }
 
     private void persist(TraceData trace) {
+        if (!readable(trace.taskId)) {
+            discard(trace);
+            return;
+        }
         try {
-            redisTemplate.opsForValue().set(
-                    traceKey(trace.traceId), objectMapper.writeValueAsString(trace.snapshot()), TRACE_TTL);
-            String latestKey = latestTraceKey(trace.taskId, trace.goalDigest);
-            redisTemplate.opsForValue().set(
-                    latestKey, trace.traceId, TRACE_TTL);
-            redisTemplate.opsForSet().add(traceIndexKey(trace.taskId), latestKey);
-            redisTemplate.expire(traceIndexKey(trace.taskId), TRACE_TTL);
+            String snapshot = objectMapper.writeValueAsString(trace.snapshot());
+            Runnable write = () -> {
+                redisTemplate.opsForValue().set(traceKey(trace.traceId), snapshot, TRACE_TTL);
+                String latestKey = latestTraceKey(trace.taskId, trace.goalDigest);
+                redisTemplate.opsForValue().set(latestKey, trace.traceId, TRACE_TTL);
+                redisTemplate.opsForSet().add(traceIndexKey(trace.taskId), latestKey);
+                redisTemplate.expire(traceIndexKey(trace.taskId), TRACE_TTL);
+            };
+            if (trace.taskId < 0) write.run();
+            else lifecycle.writeRuntimeProjection(trace.taskId, write);
         } catch (Exception e) {
             log.warn("agent_trace_persist_failed traceId={} taskId={}", trace.traceId, trace.taskId, e);
         }
+    }
+
+    private boolean readable(Long taskId) {
+        return taskId != null && (taskId < 0 || lifecycle.isActive(taskId));
+    }
+
+    private void discard(TraceData trace) {
+        traces.remove(trace.traceId, trace);
+        latestTraceByTask.remove(trace.taskKey, trace.traceId);
     }
 
     private String traceKey(String traceId) {

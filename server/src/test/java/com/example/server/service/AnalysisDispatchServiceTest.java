@@ -32,10 +32,11 @@ class AnalysisDispatchServiceTest {
         when(redisson.getRateLimiter(anyString())).thenReturn(limiter);
         when(limiter.tryAcquire()).thenReturn(true);
         MediaService media = mock(MediaService.class);
+        when(media.exists(anyLong())).thenReturn(true);
         when(media.contentHash(anyLong())).thenReturn("a".repeat(32));
         RocketMQTemplate mq = mock(RocketMQTemplate.class);
         AnalysisDispatchService dispatch = new AnalysisDispatchService(mock(AiService.class), media, redis,
-                mq, redisson, mock(TaskEventService.class), "analysis");
+                mq, redisson, mock(TaskEventService.class), activeLifecycle(), "analysis");
         MediaFile first = new MediaFile(); first.setId(7L); first.setUserId(1L);
         MediaFile second = new MediaFile(); second.setId(8L); second.setUserId(2L);
 
@@ -48,5 +49,28 @@ class AnalysisDispatchServiceTest {
         assertTrue(dispatch.isActive(7L, "goal"));
         assertTrue(dispatch.isActive(8L, "goal"));
         verify(mq, times(2)).convertAndSend(eq("analysis"), any(AnalysisTaskMsg.class));
+    }
+
+    @Test
+    void deletedMediaCannotSubmitRevisionOrReadAnActiveHint() {
+        MediaService media = mock(MediaService.class);
+        when(media.requireOwnedMedia(7L, 1L)).thenThrow(new java.util.NoSuchElementException("deleted"));
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        RocketMQTemplate mq = mock(RocketMQTemplate.class);
+        AnalysisDispatchService dispatch = new AnalysisDispatchService(mock(AiService.class), media, redis,
+                mq, mock(RedissonClient.class), mock(TaskEventService.class), activeLifecycle(), "analysis");
+        MediaFile record = new MediaFile(); record.setId(7L); record.setUserId(1L);
+
+        assertThrows(java.util.NoSuchElementException.class,
+                () -> dispatch.submit(record, "goal", mock(AgentFeedback.class)));
+        assertFalse(dispatch.isActive(7L, "goal"));
+        verifyNoInteractions(redis, mq);
+    }
+
+    private MediaLifecycleService activeLifecycle() {
+        MediaLifecycleService lifecycle = mock(MediaLifecycleService.class);
+        doAnswer(call -> { ((Runnable) call.getArgument(1)).run(); return null; })
+                .when(lifecycle).writeRuntimeProjection(anyLong(), any());
+        return lifecycle;
     }
 }

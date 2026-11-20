@@ -84,6 +84,7 @@ export function useAnalysisWorkspace({
   onAnswerAppended = () => {}
 }) {
   const sidebar = ref(createSidebarState())
+  const discardedMedia = new Set()
   let evidenceRequestVersion = 0
   let historyRequestVersion = 0
   let metadataRequestVersion = 0
@@ -102,6 +103,19 @@ export function useAnalysisWorkspace({
     && sidebar.value.type === type
     && (goal === null || sidebar.value.goal === goal)
     && (analysisMode === null || sidebar.value.analysisMode === analysisMode)
+
+  const invalidateMedia = id => {
+    discardMediaWorkspace(id)
+    showMessage('媒体已删除或不可用', true)
+    Promise.resolve(refreshMediaList()).catch(error => console.warn('Media list refresh failed', error))
+  }
+
+  const mediaRequest = async (id, path, options) => {
+    const isCurrentSession = captureAuthSession()
+    const response = await apiRequest(path, options)
+    if (response.status === 404 && isCurrentSession()) invalidateMedia(id)
+    return response
+  }
 
   const openSidebar = (type, title) => {
     workspaceVersion += 1
@@ -137,7 +151,7 @@ export function useAnalysisWorkspace({
     sidebar.value.playbackLoading = true
     sidebar.value.playbackError = ''
     try {
-      const response = await apiRequest(`/media/playback?id=${id}`)
+      const response = await mediaRequest(id, `/media/playback?id=${id}`)
       const url = await response.text()
       if (!response.ok) throw new Error(url || '视频加载失败')
       if (isCurrent() && sidebar.value.mediaId === id) {
@@ -165,10 +179,10 @@ export function useAnalysisWorkspace({
     const version = ++metadataRequestVersion
     const params = new URLSearchParams({ id: String(id), goal, mode: analysisMode })
     const requests = [
-      apiRequest(`/analysis/agent-plan?${params}`),
-      apiRequest(`/analysis/agent-trace?${params}`)
+      mediaRequest(id, `/analysis/agent-plan?${params}`),
+      mediaRequest(id, `/analysis/agent-trace?${params}`)
     ]
-    if (includeEvaluation) requests.push(apiRequest(`/analysis/agent-evaluation?${params}`))
+    if (includeEvaluation) requests.push(mediaRequest(id, `/analysis/agent-evaluation?${params}`))
 
     const settled = await Promise.allSettled(requests)
     const [plan, trace, evaluation] = await Promise.all(settled.map(readSettledJson))
@@ -180,6 +194,7 @@ export function useAnalysisWorkspace({
   }
 
   const startTaskStream = (id, type, goal = '', analysisMode = 'GENERAL') => {
+    if (discardedMedia.has(String(id))) return
     const isCurrentSession = captureAuthSession()
     const resolvedMode = analysisMode || 'GENERAL'
     const scope = type === 'ai' ? analysisScope(goal, resolvedMode) : ''
@@ -188,7 +203,7 @@ export function useAnalysisWorkspace({
       && (type !== 'ai' || sidebar.value.mode === 'result')
     const taskLabel = type === 'ai' ? 'AI 分析' : '文字提取'
     const finish = async (result, failed = false, signal) => {
-      if (!isCurrentSession() || signal?.aborted) return
+      if (!isCurrentSession() || signal?.aborted || discardedMedia.has(String(id))) return
       const watching = sidebar.value.visible && isCurrentTask()
       if (watching) {
         sidebar.value.content = failed ? '' : result
@@ -200,7 +215,7 @@ export function useAnalysisWorkspace({
         if (failed && type === 'ai') sidebar.value.mode = 'compose'
         if (type === 'ai' && !failed) await refreshAgentMeta(id, goal, true, resolvedMode)
       }
-      if (!isCurrentSession() || signal?.aborted) return
+      if (!isCurrentSession() || signal?.aborted || discardedMedia.has(String(id))) return
       // 用户可能已经关掉面板去看别的视频，带上文件名才知道是哪个任务结束了。
       const filename = watching ? '' : findMediaItem(id)?.filename || ''
       const suffix = filename ? ` · ${filename}` : ''
@@ -223,6 +238,10 @@ export function useAnalysisWorkspace({
 
     taskStreams.start(id, type, scope, path, async (status, signal) => {
       if (!isCurrentSession() || signal?.aborted) return
+      if (status.type === 'media_deleted' || status.stage === 'MEDIA_DELETED') {
+        invalidateMedia(id)
+        return
+      }
       if (isCurrentTask()) {
         // 收到任何事件都说明连接是通的，先把“重连中”提示撤掉。
         sidebar.value.streamOffline = false
@@ -242,6 +261,10 @@ export function useAnalysisWorkspace({
         await finish(status.message || '任务执行失败', true, signal)
       }
     }, (error, attempt, terminal = false) => {
+      if (terminal && error?.status === 404 && isCurrentSession()) {
+        invalidateMedia(id)
+        return
+      }
       // isCurrentTask 保证用户已切换视频或关闭面板时，旧任务的错误不会写到新页面上。
       if (terminal) {
         console.warn('task event stream stopped', error)
@@ -283,7 +306,7 @@ export function useAnalysisWorkspace({
     const isCurrentSession = captureAuthSession()
     sidebar.value.statusMessage = '提取任务已提交，正在识别语音'
     try {
-      const current = await apiRequest(`/analysis/transcription-status?id=${id}`)
+      const current = await mediaRequest(id, `/analysis/transcription-status?id=${id}`)
       if (!current.ok) throw new Error(await current.text())
       const currentStatus = await current.json()
       if (!isCurrentSession()) return
@@ -302,7 +325,7 @@ export function useAnalysisWorkspace({
         startTaskStream(id, 'text')
         return
       }
-      const response = await apiRequest(`/analysis/transcribe?id=${id}`, { method: 'POST' })
+      const response = await mediaRequest(id, `/analysis/transcribe?id=${id}`, { method: 'POST' })
       if (!response.ok) throw new Error(await response.text())
       if (!isCurrentSession()) return
       startTaskStream(id, 'text')
@@ -336,7 +359,7 @@ export function useAnalysisWorkspace({
     sidebar.value.streamRetry = 0
     try {
       const params = new URLSearchParams({ id: String(id), goal, mode: resolvedMode })
-      const response = await apiRequest(`/analysis/ai?${params}`, { method: 'POST' })
+      const response = await mediaRequest(id, `/analysis/ai?${params}`, { method: 'POST' })
       const message = await response.text()
       if (!isCurrentSession()) return
       if (response.status === 409) {
@@ -387,7 +410,7 @@ export function useAnalysisWorkspace({
     loadPlayback(item.id)
     try {
       const params = new URLSearchParams({ id: String(item.id), goal, mode: sidebar.value.analysisMode || 'GENERAL' })
-      const response = await apiRequest(`/analysis/analysis-status?${params}`)
+      const response = await mediaRequest(item.id, `/analysis/analysis-status?${params}`)
       if (!response.ok) {
         const detail = await response.text()
         throw new Error(detail || '历史分析状态加载失败')
@@ -552,7 +575,7 @@ export function useAnalysisWorkspace({
     sidebar.value.rerunLoading = true
     try {
       const reviseParams = new URLSearchParams({ mode: analysisMode })
-      const response = await apiRequest(`/analysis/agent-revise?${reviseParams}`, {
+      const response = await mediaRequest(mediaId, `/analysis/agent-revise?${reviseParams}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -610,7 +633,7 @@ export function useAnalysisWorkspace({
         goal,
         mode: analysisMode
       })
-      const response = await apiRequest(`/analysis/follow-up?${params}`, { method: 'POST' })
+      const response = await mediaRequest(mediaId, `/analysis/follow-up?${params}`, { method: 'POST' })
       const answer = await response.text()
       if (!response.ok) throw new Error(answer || '追问失败')
       if (isCurrent() && isCurrentWorkspace(mediaId, 'ai', goal, analysisMode)) {
@@ -655,7 +678,7 @@ export function useAnalysisWorkspace({
         id: String(mediaId),
         query
       })
-      const response = await apiRequest(`/analysis/evidence-search?${params}`)
+      const response = await mediaRequest(mediaId, `/analysis/evidence-search?${params}`)
       if (!response.ok) {
         const detail = await response.text()
         throw new Error(detail || '视频证据检索失败')
@@ -690,7 +713,7 @@ export function useAnalysisWorkspace({
     const analysisMode = sidebar.value.analysisMode || 'GENERAL'
     sidebar.value.feedbackLoading = true
     try {
-      const response = await apiRequest('/analysis/agent-feedback', {
+      const response = await mediaRequest(mediaId, '/analysis/agent-feedback', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mediaId, goal, mode: analysisMode, rating })
@@ -729,6 +752,7 @@ export function useAnalysisWorkspace({
   }
 
   const discardMediaWorkspace = mediaId => {
+    discardedMedia.add(String(mediaId))
     taskStreams.stopMedia(mediaId)
     try {
       localStorage.removeItem(goalDraftKey(mediaId))

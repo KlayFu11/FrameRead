@@ -36,10 +36,13 @@ public class TaskEventService implements MessageListener {
             new ConcurrentHashMap<>();
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
+    private final MediaLifecycleService lifecycle;
 
-    public TaskEventService(StringRedisTemplate redisTemplate, ObjectMapper objectMapper) {
+    public TaskEventService(StringRedisTemplate redisTemplate, ObjectMapper objectMapper,
+                            MediaLifecycleService lifecycle) {
         this.redisTemplate = redisTemplate;
         this.objectMapper = objectMapper;
+        this.lifecycle = lifecycle;
     }
 
     public SseEmitter subscribe(Long mediaId,
@@ -62,9 +65,10 @@ public class TaskEventService implements MessageListener {
     /** Register before querying state so completion during the query cannot fall into a gap. */
     public SseEmitter subscribe(Long mediaId, String type, String goal, AnalysisMode mode,
                                 Supplier<TaskEvent> initialEvent) {
+        lifecycle.requireActive(mediaId);
         String key = key(mediaId, type, goal, mode);
         SseEmitter emitter = new SseEmitter(STREAM_TIMEOUT_MS);
-        Subscription subscription = new Subscription(emitter);
+        Subscription subscription = new Subscription(mediaId, emitter);
         emitter.onCompletion(() -> remove(key, subscription));
         emitter.onTimeout(() -> remove(key, subscription));
         emitter.onError(error -> remove(key, subscription));
@@ -103,6 +107,7 @@ public class TaskEventService implements MessageListener {
     }
 
     private void publish(String key, TaskEvent event) {
+        if (!lifecycle.isActive(mediaId(key))) return;
         try {
             String payload = objectMapper.createObjectNode()
                     .put("key", key)
@@ -120,6 +125,10 @@ public class TaskEventService implements MessageListener {
     public void onMessage(Message message, byte[] pattern) {
         try {
             JsonNode payload = objectMapper.readTree(message.getBody());
+            if (payload.has("deletedMediaId")) {
+                closeLocal(payload.path("deletedMediaId").asLong());
+                return;
+            }
             publishLocal(
                     payload.path("key").asText(),
                     objectMapper.treeToValue(payload.path("event"), TaskEvent.class));
@@ -137,6 +146,10 @@ public class TaskEventService implements MessageListener {
     private void send(String key, Subscription subscription, TaskEvent event, boolean initial) {
         synchronized (subscription) {
             if (subscription.closed || (initial && subscription.liveEventDelivered)) return;
+            if (!lifecycle.isActive(subscription.mediaId)) {
+                closeDeleted(key, subscription);
+                return;
+            }
             if (!initial) subscription.liveEventDelivered = true;
             try {
                 subscription.emitter.send(SseEmitter.event().name("task-status").data(event));
@@ -163,11 +176,49 @@ public class TaskEventService implements MessageListener {
     }
 
     private static final class Subscription {
+        private final Long mediaId;
         private final SseEmitter emitter;
         private boolean liveEventDelivered;
         private boolean closed;
 
-        private Subscription(SseEmitter emitter) { this.emitter = emitter; }
+        private Subscription(Long mediaId, SseEmitter emitter) {
+            this.mediaId = mediaId;
+            this.emitter = emitter;
+        }
+    }
+
+    public void closeMedia(Long mediaId) {
+        closeLocal(mediaId);
+        try {
+            redisTemplate.convertAndSend(REDIS_CHANNEL,
+                    objectMapper.createObjectNode().put("deletedMediaId", mediaId).toString());
+        } catch (RuntimeException e) {
+            log.warn("media_deleted_event_publish_failed mediaId={}", mediaId, e);
+        }
+    }
+
+    private void closeLocal(Long mediaId) {
+        subscribers.forEach((key, subscriptions) -> subscriptions.forEach(subscription -> {
+            if (mediaId.equals(subscription.mediaId)) closeDeleted(key, subscription);
+        }));
+    }
+
+    private void closeDeleted(String key, Subscription subscription) {
+        synchronized (subscription) {
+            if (subscription.closed) return;
+            try {
+                subscription.emitter.send(SseEmitter.event().name("media_deleted").data(""));
+                subscription.emitter.complete();
+            } catch (IOException | RuntimeException e) {
+                subscription.emitter.completeWithError(e);
+            } finally {
+                remove(key, subscription);
+            }
+        }
+    }
+
+    private Long mediaId(String key) {
+        return Long.valueOf(key.split(":", 3)[1]);
     }
 
     private String key(Long mediaId, String type, String goal, AnalysisMode mode) {

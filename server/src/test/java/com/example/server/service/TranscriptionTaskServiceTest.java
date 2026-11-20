@@ -22,7 +22,7 @@ class TranscriptionTaskServiceTest {
         when(values.get("transcription:state:7")).thenThrow(new IllegalStateException("Redis unavailable"));
         MediaFile media = new MediaFile(); media.setId(7L); media.setTranscriptText("saved transcript");
         TranscriptionTaskService service = new TranscriptionTaskService(mock(MediaFileMapper.class),
-                mock(VideoTranscriptionService.class), mock(MediaService.class), redis, mock(TaskEventService.class));
+                mock(VideoTranscriptionService.class), mock(MediaService.class), redis, mock(TaskEventService.class), activeLifecycle(media));
 
         assertEquals(TaskStatus.completed("saved transcript"), service.status(media));
         media.setTranscriptText(null);
@@ -38,7 +38,7 @@ class TranscriptionTaskServiceTest {
         when(redis.hasKey("transcription:active:7")).thenReturn(true);
         MediaFile media = new MediaFile(); media.setId(7L); media.setTranscriptText("previous transcript");
         TranscriptionTaskService service = new TranscriptionTaskService(mock(MediaFileMapper.class),
-                mock(VideoTranscriptionService.class), mock(MediaService.class), redis, mock(TaskEventService.class));
+                mock(VideoTranscriptionService.class), mock(MediaService.class), redis, mock(TaskEventService.class), activeLifecycle(media));
         assertEquals(TaskStatus.State.PROCESSING, service.status(media).state());
         when(values.get("transcription:state:7")).thenReturn("COMPLETED");
         assertEquals(TaskStatus.State.COMPLETED, service.status(media).state());
@@ -67,7 +67,7 @@ class TranscriptionTaskServiceTest {
         when(transcriber.transcribe("readable")).thenReturn("new transcript");
         when(mapper.updateById(any(MediaFile.class))).thenReturn(1);
 
-        new TranscriptionTaskService(mapper, transcriber, media, redis, events).transcribe(7L);
+        new TranscriptionTaskService(mapper, transcriber, media, redis, events, activeLifecycle(oldSnapshot)).transcribe(7L);
 
         ArgumentCaptor<MediaFile> update = ArgumentCaptor.forClass(MediaFile.class);
         verify(mapper).updateById(update.capture());
@@ -82,16 +82,55 @@ class TranscriptionTaskServiceTest {
     @Test
     void failedDatabaseLookupReleasesTheActiveFlagAndReportsFailure() {
         MediaFileMapper mapper = mock(MediaFileMapper.class);
-        when(mapper.selectById(7L)).thenThrow(new IllegalStateException("DB unavailable"));
+        MediaLifecycleService lifecycle = activeLifecycle(new MediaFile());
+        when(lifecycle.requireActive(7L)).thenThrow(new IllegalStateException("DB unavailable"));
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
         when(redis.opsForValue()).thenReturn(mock(ValueOperations.class));
         TaskEventService events = mock(TaskEventService.class);
         TranscriptionTaskService service = new TranscriptionTaskService(mapper,
-                mock(VideoTranscriptionService.class), mock(MediaService.class), redis, events);
+                mock(VideoTranscriptionService.class), mock(MediaService.class), redis, events, lifecycle);
 
         assertDoesNotThrow(() -> service.transcribe(7L));
         verify(redis).delete("transcription:active:7");
         verify(events).publishTranscription(eq(7L),
                 argThat(status -> status.state() == TaskStatus.State.FAILED), eq(TaskStage.FAILED));
+    }
+
+    @Test
+    void deletionWhileAsrRunsPreventsTranscriptWriteAndCompletion() {
+        MediaFileMapper mapper = mock(MediaFileMapper.class);
+        VideoTranscriptionService transcriber = mock(VideoTranscriptionService.class);
+        MediaService media = mock(MediaService.class);
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        when(redis.opsForValue()).thenReturn(mock(ValueOperations.class));
+        TaskEventService events = mock(TaskEventService.class);
+        MediaFile snapshot = new MediaFile();
+        snapshot.setId(7L); snapshot.setFilePath("source");
+        MediaLifecycleService lifecycle = activeLifecycle(snapshot);
+        when(media.readableSource("source")).thenReturn("readable");
+        when(transcriber.transcribe("readable")).thenAnswer(call -> {
+            when(lifecycle.isActive(7L)).thenReturn(false);
+            doThrow(new java.util.NoSuchElementException("deleted"))
+                    .when(lifecycle).withActiveMedia(eq(7L), any());
+            return "late transcript";
+        });
+
+        new TranscriptionTaskService(mapper, transcriber, media, redis, events, lifecycle).transcribe(7L);
+
+        verify(mapper, never()).updateById(any(MediaFile.class));
+        verify(events, never()).publishTranscription(eq(7L),
+                argThat(status -> status.state() == TaskStatus.State.COMPLETED || status.state() == TaskStatus.State.FAILED), any());
+        verify(redis).delete("transcription:active:7");
+    }
+
+    private MediaLifecycleService activeLifecycle(MediaFile media) {
+        MediaLifecycleService lifecycle = mock(MediaLifecycleService.class);
+        when(lifecycle.isActive(7L)).thenReturn(true);
+        doAnswer(call -> { ((Runnable) call.getArgument(1)).run(); return null; })
+                .when(lifecycle).writeRuntimeProjection(anyLong(), any());
+        when(lifecycle.requireActive(7L)).thenReturn(media);
+        when(lifecycle.withActiveMedia(eq(7L), any())).thenAnswer(call ->
+                ((java.util.function.Supplier<?>) call.getArgument(1)).get());
+        return lifecycle;
     }
 }

@@ -2,6 +2,7 @@ package com.example.server.repository;
 
 import com.example.server.dto.TaskStage;
 import com.example.server.mapper.AgentCheckpointMapper;
+import com.example.server.service.MediaLifecycleService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
@@ -24,13 +25,16 @@ public class AgentCheckpointRepository {
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
     private final AgentCheckpointMapper checkpointMapper;
+    private final MediaLifecycleService lifecycle;
 
     public AgentCheckpointRepository(StringRedisTemplate redisTemplate,
                                      ObjectMapper objectMapper,
-                                     AgentCheckpointMapper checkpointMapper) {
+                                     AgentCheckpointMapper checkpointMapper,
+                                     MediaLifecycleService lifecycle) {
         this.redisTemplate = redisTemplate;
         this.objectMapper = objectMapper;
         this.checkpointMapper = checkpointMapper;
+        this.lifecycle = lifecycle;
     }
 
     public <T> T read(Long mediaId,
@@ -52,6 +56,7 @@ public class AgentCheckpointRepository {
     }
 
     public TaskStage readStage(Long mediaId, String checkpointName, String redisKey) {
+        if (!lifecycle.isActive(mediaId)) return null;
         try {
             Object cached = redisTemplate.opsForHash().get(redisKey, "stage");
             if (cached != null) {
@@ -63,7 +68,7 @@ public class AgentCheckpointRepository {
             log.warn("agent_checkpoint_stage_cache_read_failed mediaId={}", mediaId, e);
         }
         String persisted = checkpointMapper.findStage(mediaId, checkpointName);
-        if (persisted != null) cacheStage(redisKey, persisted);
+        if (persisted != null) afterCommit(() -> cacheStage(mediaId, redisKey, persisted));
         return TaskStage.from(persisted);
     }
 
@@ -75,12 +80,13 @@ public class AgentCheckpointRepository {
                       String field,
                       TaskStage stage,
                       Object value) {
+        lifecycle.lockActive(mediaId);
         try {
             String payload = objectMapper.writeValueAsString(value);
             // 数据库是恢复真源，缓存失效只影响速度，不影响用户继续任务。
             checkpointMapper.upsert(mediaId, checkpointName, stage.name(), payload);
             checkpointMapper.upsert(mediaId, stageCheckpointName, stage.name(), null);
-            afterCommit(() -> cacheField(redisKey, field, payload, stage.name()));
+            afterCommit(() -> cacheField(mediaId, redisKey, field, payload, stage.name()));
         } catch (Exception e) {
             throw new IllegalStateException("保存 Agent Checkpoint 失败", e);
         }
@@ -93,29 +99,46 @@ public class AgentCheckpointRepository {
                                 String field,
                                 TaskStage stage,
                                 Object value) {
+        lifecycle.lockActive(mediaId);
         try {
             String payload = objectMapper.writeValueAsString(value);
             checkpointMapper.upsert(mediaId, checkpointName, stage.name(), payload);
-            afterCommit(() -> cacheField(redisKey, field, payload, stage.name()));
+            afterCommit(() -> cacheField(mediaId, redisKey, field, payload, stage.name()));
         } catch (Exception e) {
             throw new IllegalStateException("保存 Agent Checkpoint 失败", e);
         }
     }
 
+    @Transactional
     public void writeStage(Long mediaId,
                            String checkpointName,
                            String redisKey,
                            TaskStage stage) {
+        lifecycle.lockActive(mediaId);
         checkpointMapper.upsert(mediaId, checkpointName, stage.name(), null);
-        cacheStage(redisKey, stage.name());
+        afterCommit(() -> cacheStage(mediaId, redisKey, stage.name()));
     }
 
+    @Transactional
     public void deleteByPrefix(Long mediaId, String checkpointPrefix) {
+        lifecycle.lockActive(mediaId);
         checkpointMapper.deleteByPrefix(mediaId, checkpointPrefix);
+    }
+
+    public <T> T readLocked(Long mediaId, String checkpointName, Class<T> type) {
+        lifecycle.lockActive(mediaId);
+        String payload = checkpointMapper.findPayload(mediaId, checkpointName);
+        if (payload == null) return null;
+        try {
+            return objectMapper.readValue(payload, type);
+        } catch (Exception e) {
+            throw new IllegalStateException("读取 Agent Checkpoint 失败: " + checkpointName, e);
+        }
     }
 
     @Transactional
     public void delete(Long mediaId, String checkpointName, String redisKey) {
+        lifecycle.lockActive(mediaId);
         checkpointMapper.delete(mediaId, checkpointName);
         afterCommit(() -> {
             try {
@@ -135,6 +158,7 @@ public class AgentCheckpointRepository {
                        String redisKey,
                        String field,
                        JsonReader<T> reader) {
+        if (!lifecycle.isActive(mediaId)) return null;
         try {
             Object cached = redisTemplate.opsForHash().get(redisKey, field);
             if (cached != null) return reader.read(cached.toString());
@@ -148,28 +172,32 @@ public class AgentCheckpointRepository {
             T value = reader.read(payload);
             // A plan/result row records when that particular value was written, not the
             // current workflow stage. Rehydrating an older field must not rewind progress.
-            cacheField(redisKey, field, payload, null);
+            afterCommit(() -> cacheField(mediaId, redisKey, field, payload, null));
             return value;
         } catch (Exception e) {
             throw new IllegalStateException("读取 Agent Checkpoint 失败: " + checkpointName, e);
         }
     }
 
-    private void cacheField(String key, String field, String payload, String stage) {
+    private void cacheField(Long mediaId, String key, String field, String payload, String stage) {
         try {
-            redisTemplate.opsForHash().put(key, field, payload);
-            if (stage != null) redisTemplate.opsForHash().put(key, "stage", stage);
-            redisTemplate.expire(key, CACHE_TTL);
+            lifecycle.writeRuntimeProjection(mediaId, () -> {
+                redisTemplate.opsForHash().put(key, field, payload);
+                if (stage != null) redisTemplate.opsForHash().put(key, "stage", stage);
+                redisTemplate.expire(key, CACHE_TTL);
+            });
         } catch (RuntimeException e) {
             log.warn("agent_checkpoint_cache_write_failed key={} field={}", key, field, e);
             evictFields(key, e, field, "stage");
         }
     }
 
-    private void cacheStage(String key, String stage) {
+    private void cacheStage(Long mediaId, String key, String stage) {
         try {
-            redisTemplate.opsForHash().put(key, "stage", stage);
-            redisTemplate.expire(key, CACHE_TTL);
+            lifecycle.writeRuntimeProjection(mediaId, () -> {
+                redisTemplate.opsForHash().put(key, "stage", stage);
+                redisTemplate.expire(key, CACHE_TTL);
+            });
         } catch (RuntimeException e) {
             log.warn("agent_checkpoint_stage_cache_write_failed key={}", key, e);
             evictFields(key, e, "stage");

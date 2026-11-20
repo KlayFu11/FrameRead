@@ -1,0 +1,170 @@
+package com.example.server.service;
+
+import com.example.server.dto.MediaCleanupManifest;
+import com.example.server.entity.MediaFile;
+import com.example.server.mapper.MediaFileMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.Map;
+import java.util.NoSuchElementException;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+@Service
+@EnableScheduling
+public class MediaCleanupService {
+    private static final Logger log = LoggerFactory.getLogger(MediaCleanupService.class);
+    private final MediaFileMapper mapper;
+    private final MediaLifecycleService lifecycle;
+    private final TransactionTemplate transactions;
+    private final Map<String, MediaCleanupHandler> handlers;
+    private final int maxAttempts;
+    private final long baseDelayMs;
+    private static final long CLAIM_MS = 120_000;
+
+    public MediaCleanupService(MediaFileMapper mapper, MediaLifecycleService lifecycle,
+                               PlatformTransactionManager manager, List<MediaCleanupHandler> handlers,
+                               @Value("${frameread.cleanup.max-attempts:5}") int maxAttempts,
+                               @Value("${frameread.cleanup.base-delay-ms:1000}") long baseDelayMs) {
+        if (maxAttempts < 1 || maxAttempts > 20 || baseDelayMs < 1 || baseDelayMs > 60_000) {
+            throw new IllegalArgumentException("媒体清理重试参数无效");
+        }
+        this.mapper = mapper;
+        this.lifecycle = lifecycle;
+        this.transactions = new TransactionTemplate(manager);
+        this.handlers = handlers.stream().collect(Collectors.toMap(MediaCleanupHandler::kind, Function.identity()));
+        this.maxAttempts = maxAttempts;
+        this.baseDelayMs = baseDelayMs;
+    }
+
+    @Scheduled(fixedDelayString = "${frameread.cleanup.scan-delay-ms:5000}")
+    public void scan() {
+        for (Long mediaId : mapper.findCleanupDue(LocalDateTime.now(), 20)) {
+            try {
+                cleanupNow(mediaId);
+            } catch (RuntimeException e) {
+                log.error("media_cleanup_scan_failed mediaId={} type={}", mediaId, e.getClass().getSimpleName());
+            }
+        }
+    }
+
+    public void cleanupNow(Long mediaId) {
+        MediaFile snapshot = mapper.selectTombstone(mediaId);
+        if (snapshot == null || !Boolean.TRUE.equals(snapshot.getDeleted())
+                || !"PENDING".equals(snapshot.getCleanupStatus())) return;
+        for (MediaCleanupManifest.Item item : lifecycle.manifest(snapshot).items) {
+            Claim claim = claim(mediaId, item.token);
+            if (claim == null) continue;
+            String error = null;
+            try {
+                MediaCleanupHandler handler = handlers.get(claim.kind);
+                if (handler == null) throw new IllegalStateException("MissingCleanupHandler");
+                handler.clean(mediaId, claim.reference);
+            } catch (RuntimeException e) {
+                // 外部异常可能带签名 URL 或连接信息，持久诊断只保存异常类型与根因类型。
+                Throwable root = e;
+                while (root.getCause() != null && root.getCause() != root) root = root.getCause();
+                error = e.getClass().getSimpleName() + ":" + root.getClass().getSimpleName();
+            }
+            complete(mediaId, claim, error);
+        }
+        refresh(mediaId);
+    }
+
+    public void retryExhausted(Long mediaId) {
+        transactions.executeWithoutResult(status -> {
+            MediaFile row = mapper.lockById(mediaId);
+            if (row == null || !Boolean.TRUE.equals(row.getDeleted())) throw new NoSuchElementException("已删除媒体不存在");
+            if (!"EXHAUSTED".equals(row.getCleanupStatus())) throw new IllegalStateException("仅允许重试耗尽的清理");
+            MediaCleanupManifest manifest = lifecycle.manifest(row);
+            for (MediaCleanupManifest.Item item : manifest.items) {
+                if (!item.done) {
+                    item.attempts = 0;
+                    item.nextAt = 0;
+                    item.claim = null;
+                }
+            }
+            row.setCleanupStatus("PENDING");
+            row.setCleanupNextAt(LocalDateTime.now());
+            lifecycle.save(row, manifest);
+        });
+    }
+
+    private Claim claim(Long mediaId, String token) {
+        return transactions.execute(status -> {
+            MediaFile row = mapper.lockById(mediaId);
+            if (row == null || !Boolean.TRUE.equals(row.getDeleted()) || !"PENDING".equals(row.getCleanupStatus())) return null;
+            MediaCleanupManifest manifest = lifecycle.manifest(row);
+            MediaCleanupManifest.Item item = find(manifest, token);
+            long now = System.currentTimeMillis();
+            if (item == null || item.done || item.attempts >= maxAttempts || item.nextAt > now
+                    || (!item.settled && item.leaseUntil > now)) return null;
+            item.attempts++;
+            item.claim = UUID.randomUUID().toString();
+            item.nextAt = now + CLAIM_MS;
+            lifecycle.save(row, manifest);
+            return new Claim(item.token, item.claim, item.resource.kind(), item.resource.reference());
+        });
+    }
+
+    private void complete(Long mediaId, Claim claim, String error) {
+        transactions.executeWithoutResult(status -> {
+            MediaFile row = mapper.lockById(mediaId);
+            if (row == null) return;
+            MediaCleanupManifest manifest = lifecycle.manifest(row);
+            MediaCleanupManifest.Item item = find(manifest, claim.token);
+            if (item == null || !Objects.equals(item.claim, claim.claim)) return;
+            item.claim = null;
+            item.done = error == null;
+            item.error = error;
+            item.nextAt = System.currentTimeMillis() + Math.min(60_000, baseDelayMs * (1L << Math.min(item.attempts - 1, 16)));
+            lifecycle.save(row, manifest);
+        });
+    }
+
+    private void refresh(Long mediaId) {
+        transactions.executeWithoutResult(status -> {
+            MediaFile row = mapper.lockById(mediaId);
+            if (row == null || !Boolean.TRUE.equals(row.getDeleted()) || !"PENDING".equals(row.getCleanupStatus())) return;
+            MediaCleanupManifest manifest = lifecycle.manifest(row);
+            long now = System.currentTimeMillis();
+            long due = Long.MAX_VALUE;
+            boolean pending = false;
+            boolean exhausted = false;
+            for (MediaCleanupManifest.Item item : manifest.items) {
+                if (item.done) continue;
+                if (item.attempts >= maxAttempts && (item.claim == null || item.nextAt <= now)) {
+                    exhausted = true;
+                } else {
+                    pending = true;
+                    due = Math.min(due, Math.max(item.nextAt, item.settled ? 0 : item.leaseUntil));
+                }
+            }
+            row.setCleanupStatus(pending ? "PENDING" : exhausted ? "EXHAUSTED" : "DONE");
+            row.setCleanupNextAt(pending ? LocalDateTime.ofInstant(Instant.ofEpochMilli(Math.max(due, now)), ZoneId.systemDefault()) : null);
+            lifecycle.save(row, manifest);
+            if ("EXHAUSTED".equals(row.getCleanupStatus())) {
+                log.error("media_cleanup_exhausted mediaId={} action=local_cleanup_retry_required", mediaId);
+            }
+        });
+    }
+
+    private MediaCleanupManifest.Item find(MediaCleanupManifest manifest, String token) {
+        return manifest.items.stream().filter(item -> Objects.equals(item.token, token)).findFirst().orElse(null);
+    }
+
+    private record Claim(String token, String claim, String kind, String reference) { }
+}

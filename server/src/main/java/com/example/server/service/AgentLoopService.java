@@ -30,6 +30,7 @@ public class AgentLoopService {
     private final AgentTelemetry telemetry;
     private final EvidenceVerificationService evidenceVerificationService;
     private final TaskEventService taskEventService;
+    private final MediaLifecycleService lifecycle;
     private final int maxRounds;
     private final long maxDurationMs;
     private final long maxEstimatedTokens;
@@ -41,6 +42,7 @@ public class AgentLoopService {
                             AgentTelemetry telemetry,
                             EvidenceVerificationService evidenceVerificationService,
                             TaskEventService taskEventService,
+                            MediaLifecycleService lifecycle,
                             @Value("${agent.budget.max-rounds:2}") int maxRounds,
                             @Value("${agent.budget.max-duration-ms:120000}") long maxDurationMs,
                             @Value("${agent.budget.max-estimated-tokens:50000}") long maxEstimatedTokens,
@@ -51,6 +53,7 @@ public class AgentLoopService {
         this.telemetry = telemetry;
         this.evidenceVerificationService = evidenceVerificationService;
         this.taskEventService = taskEventService;
+        this.lifecycle = lifecycle;
         if (maxRounds < 1 || maxDurationMs < 1 || maxEstimatedTokens < 1 || maxEstimatedCost < 0) {
             throw new IllegalArgumentException("Agent 终止预算配置无效");
         }
@@ -74,6 +77,7 @@ public class AgentLoopService {
      * 拼接后 prompt 与引入模式体系前完全一致,因此默认行为不变。
      */
     public AgentState run(Long mediaId, VideoContext context, ModeProfile profile) {
+        requireActive(mediaId);
         validateContext(context);
         return executeWithinBudget(() -> runWithinBudget(mediaId, context, profile));
     }
@@ -169,10 +173,12 @@ public class AgentLoopService {
         if (plan == null && savedState != null) plan = savedState.plan();
         boolean shouldPersist = false;
         if (plan == null) {
+            requireActive(mediaId);
             plan = deepSeekUtils.plan(context, planInstruction(profile));
             shouldPersist = true;
         }
         if (!isPlanValid(plan)) {
+            requireActive(mediaId);
             plan = deepSeekUtils.repairPlan(context, plan, planInstruction(profile));
             telemetry.incrementCurrent("planStructureRepairs", 1);
             shouldPersist = true;
@@ -193,6 +199,7 @@ public class AgentLoopService {
                                     ModeProfile profile) {
         publishStage(mediaId, context.userGoal(), modeOf(profile),
                 "Executor 正在按计划生成结构化产物", TaskStage.EXECUTOR_STARTED);
+        requireActive(mediaId);
         AnalysisResult result = deepSeekUtils.execute(context, plan, previousCritique, executeInstruction(profile));
         AgentState draft = new AgentState(context.userGoal(), plan, result, null, round);
         if (mediaId != null) {
@@ -212,6 +219,7 @@ public class AgentLoopService {
                                      ModeProfile profile) {
         publishStage(mediaId, context.userGoal(), modeOf(profile),
                 "Critic 正在核验目标覆盖与时间戳证据", TaskStage.CRITIC_STARTED);
+        requireActive(mediaId);
         AgentState.CriticResult critique = normalizeCritique(
                 deepSeekUtils.critique(context, plan, result, criticInstruction(profile)));
         critique = enforceStructureBounds(result, critique, profile);
@@ -402,7 +410,7 @@ public class AgentLoopService {
                                                     AgentState.CriticResult critique,
                                                     ModeProfile profile) {
         if (critique == null || safeList(critique.missingRequirements()).isEmpty()) return currentPlan;
-
+        requireActive(mediaId);
         try {
             AgentState.AgentPlan revisedPlan = deepSeekUtils.replan(
                     context, currentPlan, critique, planInstruction(profile));
@@ -416,10 +424,15 @@ public class AgentLoopService {
             }
             return revisedPlan;
         } catch (RuntimeException e) {
+            requireActive(mediaId);
             telemetry.incrementCurrent("planRevisionFallbacks", 1);
             log.warn("agent_replan_failed mediaId={}, fallback to current plan", mediaId, e);
             return currentPlan;
         }
+    }
+
+    private void requireActive(Long mediaId) {
+        if (mediaId != null) lifecycle.requireActive(mediaId);
     }
 
     private void publishStage(Long mediaId,

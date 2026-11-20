@@ -178,6 +178,16 @@ function stopStream() {
   streamController = null
 }
 
+function invalidateMedia() {
+  operationVersion += 1
+  stopStream()
+  sourceVideoUrl = ''
+  resetRunningView()
+  setBusy(false)
+  showView('ready')
+  showNotice('媒体已删除或不可用，请重新导入视频', true)
+}
+
 function setTopStatus(text) {
   els.topStatus.textContent = text
 }
@@ -221,6 +231,10 @@ async function seekTo(seconds) {
 }
 
 function handleTaskEvent(event) {
+  if (event.type === 'media_deleted' || event.stage === 'MEDIA_DELETED') {
+    invalidateMedia()
+    return
+  }
   const { state, stage, message, result } = event
   const progressStage = analysisStageOf(stage)
   if (progressStage) {
@@ -287,6 +301,10 @@ function startStream(mediaId, goal, mode) {
             (await response.text()) || `事件流连接失败（HTTP ${response.status}）`)
           if (!isActive()) return
           if (isTerminalStatus(response.status)) {
+            if (response.status === 404) {
+              invalidateMedia()
+              return
+            }
             finishRunning({ failed: true, text: error.message })
             return
           }

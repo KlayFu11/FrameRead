@@ -12,6 +12,10 @@ export function createSseFrameParser() {
       buffer = frames.pop() || ''
       const events = []
       for (const frame of frames) {
+        if (frame.split(/\r?\n/).some(line => /^event:\s*media_deleted\s*$/.test(line))) {
+          events.push({ type: 'media_deleted' })
+          continue
+        }
         const data = frame.split(/\r?\n/)
           .filter(line => line.startsWith('data:'))
           .map(line => line.slice(5).trimStart())
@@ -25,11 +29,11 @@ export function createSseFrameParser() {
 }
 
 /**
- * 后端 task-status 事件的终态判定：COMPLETED / FAILED 表示本轮任务结束，
+ * 后端 task-status 的 COMPLETED / FAILED 及 media_deleted 都会结束当前订阅，
  * 调用方收到后应停止重连循环。
  */
 export function isTerminalTaskEvent(event) {
-  return event?.state === 'COMPLETED' || event?.state === 'FAILED'
+  return event?.type === 'media_deleted' || event?.state === 'COMPLETED' || event?.state === 'FAILED'
 }
 
 /** 消费到终态或取消；释放 reader 前取消流，避免结束后仍占用连接。 */

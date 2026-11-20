@@ -37,6 +37,7 @@ public class AnalysisDispatchService {
     private final RedissonClient redissonClient;
     private final TaskEventService taskEventService;
     private final String analysisTopic;
+    private final MediaLifecycleService lifecycle;
 
     public AnalysisDispatchService(AiService aiService,
                                    MediaService mediaService,
@@ -44,6 +45,7 @@ public class AnalysisDispatchService {
                                    RocketMQTemplate rocketMQTemplate,
                                    RedissonClient redissonClient,
                                    TaskEventService taskEventService,
+                                   MediaLifecycleService lifecycle,
                                    @Value("${rocketmq.topic.video-analysis:video-analysis-topic}")
                                    String analysisTopic) {
         this.aiService = aiService;
@@ -52,6 +54,7 @@ public class AnalysisDispatchService {
         this.rocketMQTemplate = rocketMQTemplate;
         this.redissonClient = redissonClient;
         this.taskEventService = taskEventService;
+        this.lifecycle = lifecycle;
         this.analysisTopic = analysisTopic;
     }
 
@@ -63,15 +66,17 @@ public class AnalysisDispatchService {
     public SubmissionResult submit(MediaFile mediaFile, String goal, AgentFeedback revision, AnalysisMode mode) {
         AnalysisMode resolvedMode = mode == null ? AnalysisMode.GENERAL : mode;
         Long mediaId = mediaFile.getId();
+        mediaService.requireOwnedMedia(mediaId, mediaFile.getUserId());
         String action = revision == null
                 ? AnalysisTaskMsg.START_ANALYSIS
                 : AnalysisTaskMsg.REVISE_ANALYSIS;
         String contentHash = revision == null ? contentHash(mediaId) : "media-" + mediaId;
         String goalDigest = AnalysisTaskKeys.goalDigest(goal, resolvedMode);
         String activeKey = AnalysisTaskKeys.active(AnalysisTaskKeys.mediaScope(mediaId), goalDigest);
-        Boolean accepted = redisTemplate.opsForValue().setIfAbsent(
-                activeKey, String.valueOf(mediaId), ACTIVE_TTL);
-        if (!Boolean.TRUE.equals(accepted)) return SubmissionResult.DUPLICATE;
+        java.util.concurrent.atomic.AtomicReference<Boolean> accepted = new java.util.concurrent.atomic.AtomicReference<>();
+        lifecycle.writeRuntimeProjection(mediaId, () -> accepted.set(redisTemplate.opsForValue().setIfAbsent(
+                activeKey, String.valueOf(mediaId), ACTIVE_TTL)));
+        if (!Boolean.TRUE.equals(accepted.get())) return SubmissionResult.DUPLICATE;
 
         try {
             if (!tryAcquireQuota(mediaFile.getUserId())) {
@@ -106,6 +111,7 @@ public class AnalysisDispatchService {
     }
 
     public boolean isActive(Long mediaId, String goal, AnalysisMode mode) {
+        if (!mediaService.exists(mediaId)) return false;
         String goalDigest = AnalysisTaskKeys.goalDigest(goal, mode);
         return Boolean.TRUE.equals(redisTemplate.hasKey(
                 AnalysisTaskKeys.active(AnalysisTaskKeys.mediaScope(mediaId), goalDigest)));

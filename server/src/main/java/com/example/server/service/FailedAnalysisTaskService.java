@@ -42,17 +42,20 @@ public class FailedAnalysisTaskService {
     private final StringRedisTemplate redisTemplate;
     private final TaskEventService taskEventService;
     private final String analysisTopic;
+    private final MediaLifecycleService lifecycle;
 
     public FailedAnalysisTaskService(FailedAnalysisTaskMapper taskMapper,
                                      RocketMQTemplate rocketMQTemplate,
                                      StringRedisTemplate redisTemplate,
                                      TaskEventService taskEventService,
+                                     MediaLifecycleService lifecycle,
                                      @Value("${rocketmq.topic.video-analysis:video-analysis-topic}")
                                      String analysisTopic) {
         this.taskMapper = taskMapper;
         this.rocketMQTemplate = rocketMQTemplate;
         this.redisTemplate = redisTemplate;
         this.taskEventService = taskEventService;
+        this.lifecycle = lifecycle;
         this.analysisTopic = analysisTopic;
     }
 
@@ -105,15 +108,17 @@ public class FailedAnalysisTaskService {
         if (isPlaceholderRecord(task)) {
             throw new IllegalArgumentException("该记录来自非法任务消息，缺少可重放的原始参数");
         }
+        lifecycle.requireActive(task.getMediaId());
 
         AnalysisMode mode = AnalysisMode.fromNullable(task.getMode());
         String contentHash = AnalysisTaskKeys.normalizeContentHash(task.getMediaId(), task.getContentHash());
         String goalDigest = AnalysisTaskKeys.goalDigest(task.getUserGoal(), mode);
         String taskScope = AnalysisTaskKeys.mediaScope(task.getMediaId());
         String activeKey = AnalysisTaskKeys.active(taskScope, goalDigest);
-        Boolean accepted = redisTemplate.opsForValue().setIfAbsent(
-                activeKey, String.valueOf(task.getMediaId()), ACTIVE_TTL);
-        if (!Boolean.TRUE.equals(accepted)) throw new IllegalArgumentException("相同任务正在处理中");
+        java.util.concurrent.atomic.AtomicReference<Boolean> accepted = new java.util.concurrent.atomic.AtomicReference<>();
+        lifecycle.writeRuntimeProjection(task.getMediaId(), () -> accepted.set(redisTemplate.opsForValue().setIfAbsent(
+                activeKey, String.valueOf(task.getMediaId()), ACTIVE_TTL)));
+        if (!Boolean.TRUE.equals(accepted.get())) throw new IllegalArgumentException("相同任务正在处理中");
 
         boolean dispatched = false;
         try {

@@ -36,8 +36,11 @@ class VideoAnalysisConsumerTest {
         when(lock.isHeldByCurrentThread()).thenReturn(true);
         when(redis.opsForValue()).thenReturn(values);
         when(values.increment(anyString())).thenReturn(1L);
+        MediaLifecycleService lifecycle = mock(MediaLifecycleService.class);
+        doAnswer(call -> { ((Runnable) call.getArgument(1)).run(); return null; })
+                .when(lifecycle).writeRuntimeProjection(anyLong(), any());
         consumer = new VideoAnalysisConsumer(ai, redisson, redis, checkpoints, mq,
-                mock(FailedAnalysisTaskService.class), media, events, "dead-letter");
+                mock(FailedAnalysisTaskService.class), media, events, lifecycle, "dead-letter");
     }
 
     @Test
@@ -72,6 +75,7 @@ class VideoAnalysisConsumerTest {
 
     @Test
     void interruptionWhileWaitingRetainsTaskForRetryAndReleasesOnlyOwnedLocks() throws Exception {
+        when(media.exists(7L)).thenReturn(true);
         String hash = "a".repeat(32);
         RLock contentLock = mock(RLock.class);
         when(redisson.getLock(AnalysisTaskKeys.lock(hash, AnalysisTaskKeys.goalDigest("goal"))))
@@ -87,6 +91,23 @@ class VideoAnalysisConsumerTest {
         } finally {
             Thread.interrupted();
         }
+    }
+
+    @Test
+    void deletionDuringAnalysisDiscardsFailureWithoutRetryOrDeadLetter() {
+        when(media.exists(7L)).thenReturn(true);
+        doAnswer(call -> {
+            when(media.exists(7L)).thenReturn(false);
+            throw new IllegalStateException("late analysis failure");
+        }).when(ai).asyncAnalyze(eq(7L), eq("goal"), eq(AnalysisMode.GENERAL));
+
+        assertDoesNotThrow(() -> consumer.onMessage(new AnalysisTaskMsg(
+                7L, AnalysisTaskMsg.START_ANALYSIS, "media-7", "goal")));
+
+        verify(mq, never()).convertAndSend(anyString(), any(Object.class));
+        verify(checkpoints, never()).saveStage(7L, "goal", AnalysisMode.GENERAL, TaskStage.RETRYING);
+        verify(checkpoints, never()).saveStage(7L, "goal", AnalysisMode.GENERAL, TaskStage.DEAD_LETTERED);
+        verify(lock).unlock();
     }
 
     @Test

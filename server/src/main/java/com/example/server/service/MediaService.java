@@ -2,8 +2,10 @@ package com.example.server.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.example.server.entity.MediaFile;
-import com.example.server.dto.VideoContext;
 import com.example.server.mapper.MediaFileMapper;
+import com.example.server.mapper.AgentCheckpointMapper;
+import com.example.server.dto.MediaCleanupResource;
+import com.example.server.dto.VideoContext;
 import com.example.server.utils.MinioUtils;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -22,8 +24,6 @@ import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.NoSuchElementException;
-import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -37,10 +37,10 @@ public class MediaService {
     private final StringRedisTemplate redisTemplate;
     private final MinioUtils minioUtils;
     private final ObjectMapper objectMapper;
-    private final AgentCheckpointService checkpointService;
-    private final AgentTelemetry telemetry;
-    private final QdrantVectorStore vectorStore;
-    private final VideoContextService videoContextService;
+    private final MediaLifecycleService lifecycle;
+    private final MediaCleanupService cleanup;
+    private final AgentCheckpointMapper checkpointMapper;
+    private final TaskEventService taskEvents;
 
     private static final String MEDIA_MD5_KEY_PREFIX = "media:md5:";
     private static final Set<String> VIDEO_SUFFIXES = Set.of(
@@ -50,18 +50,18 @@ public class MediaService {
                         StringRedisTemplate redisTemplate,
                         MinioUtils minioUtils,
                         ObjectMapper objectMapper,
-                        AgentCheckpointService checkpointService,
-                        AgentTelemetry telemetry,
-                        QdrantVectorStore vectorStore,
-                        VideoContextService videoContextService) {
+                        MediaLifecycleService lifecycle,
+                        MediaCleanupService cleanup,
+                        AgentCheckpointMapper checkpointMapper,
+                        TaskEventService taskEvents) {
         this.mediaFileMapper = mediaFileMapper;
         this.redisTemplate = redisTemplate;
         this.minioUtils = minioUtils;
         this.objectMapper = objectMapper;
-        this.checkpointService = checkpointService;
-        this.telemetry = telemetry;
-        this.vectorStore = vectorStore;
-        this.videoContextService = videoContextService;
+        this.lifecycle = lifecycle;
+        this.cleanup = cleanup;
+        this.checkpointMapper = checkpointMapper;
+        this.taskEvents = taskEvents;
     }
 
     public String calculateMd5(MultipartFile file) throws IOException {
@@ -79,7 +79,8 @@ public class MediaService {
     public void rememberContentHash(Long mediaId, String md5) {
         if (mediaId == null || md5 == null || md5.isBlank()) return;
         try {
-            redisTemplate.opsForValue().set(MEDIA_MD5_KEY_PREFIX + mediaId, md5);
+            lifecycle.writeRuntimeProjection(mediaId,
+                    () -> redisTemplate.opsForValue().set(MEDIA_MD5_KEY_PREFIX + mediaId, md5));
         } catch (RuntimeException e) {
             log.warn("media_hash_cache_write_failed mediaId={}", mediaId, e);
         }
@@ -110,7 +111,13 @@ public class MediaService {
             cacheKey = currentListCacheKey(userId);
             String cached = cacheKey == null ? null : redisTemplate.opsForValue().get(cacheKey);
             if (cached != null) {
-                return objectMapper.readValue(cached, new TypeReference<List<MediaFile>>() { });
+                List<MediaFile> list = objectMapper.readValue(cached, new TypeReference<List<MediaFile>>() { });
+                List<Long> ids = list.stream().map(MediaFile::getId).toList();
+                if (ids.isEmpty()) return list;
+                Set<Long> activeIds = mediaFileMapper.selectList(new QueryWrapper<MediaFile>()
+                        .select("id").eq("user_id", userId).in("id", ids)).stream()
+                        .map(MediaFile::getId).collect(java.util.stream.Collectors.toSet());
+                return list.stream().filter(media -> activeIds.contains(media.getId())).toList();
             }
         } catch (Exception e) {
             log.warn("media_list_cache_read_failed userId={}", userId, e);
@@ -133,6 +140,7 @@ public class MediaService {
     }
 
     public String contentHash(Long mediaId) {
+        if (!lifecycle.isActive(mediaId)) return null;
         try {
             String cached = redisTemplate.opsForValue().get(MEDIA_MD5_KEY_PREFIX + mediaId);
             if (cached != null && !cached.isBlank()) return cached;
@@ -147,48 +155,45 @@ public class MediaService {
     }
 
     public void deleteOwnedMedia(Long mediaId, Long userId) {
-        MediaFile mediaFile = requireOwnedMedia(mediaId, userId);
-        mediaFileMapper.deleteById(mediaId);
-        if (mediaFile.getFilePath() != null && mediaFile.getFilePath().startsWith("http")) {
-            try {
-                minioUtils.removeFile(mediaFile.getFilePath());
-            } catch (RuntimeException e) {
-                log.warn("media_object_cleanup_failed mediaId={} path={}",
-                        mediaId, mediaFile.getFilePath(), e);
+        List<MediaCleanupResource> resources = new java.util.ArrayList<>();
+        lifecycle.markDeleted(mediaId, userId, resources, () -> {
+            MediaFile row = mediaFileMapper.lockById(mediaId);
+            if (row.getFilePath() != null && row.getFilePath().startsWith("http")) {
+                resources.add(new MediaCleanupResource("OBJECT", row.getFilePath()));
             }
+            String contextPayload = checkpointMapper.findPayload(mediaId, "media:context");
+            if (contextPayload != null) {
+                VideoContext context;
+                try {
+                    context = objectMapper.readValue(contextPayload, VideoContext.class);
+                } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+                    throw new IllegalStateException("无法保存历史清理引用", e);
+                }
+                context.segments().stream().flatMap(segment -> segment.evidenceFrames().stream())
+                        .filter(frame -> !frame.contains("#timestampMs="))
+                        .distinct().forEach(frame -> resources.add(new MediaCleanupResource(
+                                !frame.contains("#") && minioUtils.isManagedFile(frame,
+                                        "media/" + mediaId + "/evidence-frames")
+                                        ? "OBJECT" : "RETAINED_UNKNOWN_OWNERSHIP", frame)));
+            }
+            resources.add(new MediaCleanupResource("RUNTIME_REDIS", mediaId.toString()));
+            resources.add(new MediaCleanupResource("VECTOR", mediaId.toString()));
+            checkpointMapper.deleteByMediaId(mediaId);
+        });
+        try {
+            taskEvents.closeMedia(mediaId);
+        } catch (RuntimeException e) {
+            log.warn("media_stream_close_failed mediaId={} type={}", mediaId, e.getClass().getSimpleName());
         }
-        purgeRuntimeArtifacts(mediaId);
         invalidateUserList(userId);
     }
 
     public boolean exists(Long mediaId) {
-        return mediaId != null && mediaFileMapper.selectById(mediaId) != null;
+        return lifecycle.isActive(mediaId);
     }
 
     public void purgeRuntimeArtifacts(Long mediaId) {
-        VideoContext context = null;
-        try {
-            context = checkpointService.loadContext(mediaId);
-        } catch (RuntimeException e) {
-            log.warn("media_evidence_manifest_read_failed mediaId={}", mediaId, e);
-        }
-        VideoContext evidenceContext = context;
-        cleanupArtifact(mediaId, "evidence_frames", () -> videoContextService.deleteEvidenceFrames(evidenceContext));
-        cleanupArtifact(mediaId, "redis", () -> redisTemplate.delete(List.of(
-                    MEDIA_MD5_KEY_PREFIX + mediaId,
-                    "transcription:active:" + mediaId,
-                    "transcription:state:" + mediaId)));
-        cleanupArtifact(mediaId, "checkpoints", () -> checkpointService.deleteMedia(mediaId));
-        cleanupArtifact(mediaId, "telemetry", () -> telemetry.deleteTask(mediaId));
-        cleanupArtifact(mediaId, "vectors", () -> vectorStore.deleteMedia(mediaId));
-    }
-
-    private void cleanupArtifact(Long mediaId, String artifact, Runnable cleanup) {
-        try {
-            cleanup.run();
-        } catch (RuntimeException e) {
-            log.warn("media_runtime_cleanup_failed mediaId={} artifact={}", mediaId, artifact, e);
-        }
+        cleanup.cleanupNow(mediaId);
     }
 
     public void invalidateUserList(Long userId) {
@@ -224,12 +229,7 @@ public class MediaService {
     }
 
     public MediaFile requireOwnedMedia(Long mediaId, Long userId) {
-        MediaFile mediaFile = mediaFileMapper.selectById(mediaId);
-        if (mediaFile == null) throw new NoSuchElementException("文件不存在");
-        if (!Objects.equals(mediaFile.getUserId(), userId)) {
-            throw new SecurityException("无权访问该文件");
-        }
-        return mediaFile;
+        return lifecycle.requireOwned(mediaId, userId);
     }
 
     private String calculateMd5(InputStream inputStream) throws IOException {

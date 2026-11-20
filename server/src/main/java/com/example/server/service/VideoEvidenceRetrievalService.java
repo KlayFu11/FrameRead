@@ -1,6 +1,7 @@
 package com.example.server.service;
 
 import com.example.server.dto.VideoChunk;
+import com.example.server.dto.MediaCleanupResource;
 import com.example.server.dto.VideoContext;
 import com.example.server.dto.VideoEvidenceHit;
 import com.example.server.dto.VideoRetrievalIntent;
@@ -12,6 +13,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.time.Duration;
 
 /** 查询感知的视频证据检索：语义召回负责“说了什么”，OCR 通道负责“画面写了什么”。 */
 @Service
@@ -25,15 +27,18 @@ public class VideoEvidenceRetrievalService {
     private final EmbeddingUtils embeddingUtils;
     private final QdrantVectorStore vectorStore;
     private final AgentTelemetry telemetry;
+    private final MediaLifecycleService lifecycle;
 
     public VideoEvidenceRetrievalService(DeepSeekUtils deepSeekUtils,
                                          EmbeddingUtils embeddingUtils,
                                          QdrantVectorStore vectorStore,
-                                         AgentTelemetry telemetry) {
+                                         AgentTelemetry telemetry,
+                                         MediaLifecycleService lifecycle) {
         this.deepSeekUtils = deepSeekUtils;
         this.embeddingUtils = embeddingUtils;
         this.vectorStore = vectorStore;
         this.telemetry = telemetry;
+        this.lifecycle = lifecycle;
     }
 
     public List<VideoContext.VideoSegment> retrieve(Long mediaId,
@@ -80,12 +85,16 @@ public class VideoEvidenceRetrievalService {
     }
 
     public void index(Long mediaId, List<VideoChunk> chunks) {
+        String token = lifecycle.reserveResource(mediaId,
+                new MediaCleanupResource("VECTOR", String.valueOf(mediaId)), Duration.ofSeconds(120));
         try {
             vectorStore.upsert(mediaId, chunks);
             telemetry.incrementCurrent("vectorStoreWrites", chunks.size());
         } catch (RuntimeException e) {
             // 向量库挂了仍可走内存向量和关键词，别让检索基础设施拖垮分析主链路。
             telemetry.incrementCurrent("vectorStoreFallbacks", 1);
+        } finally {
+            lifecycle.settleResource(mediaId, token);
         }
     }
 

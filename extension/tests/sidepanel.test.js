@@ -72,3 +72,42 @@ test('401 during import or automatic routing keeps the login view and stops subm
     assert.equal(requests.some(url => url.includes('/analysis/ai?')), false)
   }
 })
+
+for (const deletion of ['http', 'event']) test(`media deletion via ${deletion} clears results and returns to the ready view without reconnecting`, async () => {
+  const elements = new Map()
+  const element = id => {
+    if (!elements.has(id)) elements.set(id, new Element())
+    return elements.get(id)
+  }
+  globalThis.document = { getElementById: element, createElement: () => new Element() }
+  globalThis.chrome = {
+    storage: { local: { get: async () => ({ authToken: 'token' }) } },
+    tabs: { query: async () => [] }
+  }
+  let streamRequests = 0
+  globalThis.fetch = async url => {
+    if (url.includes('/media/upload-url')) return Response.json({ code: 0, message: 'success', data: { id: 7 } })
+    if (url.includes('/analysis/ai?')) return new Response('', { status: 202 })
+    if (url.includes('/analysis/analysis-events')) {
+      streamRequests++
+      return deletion === 'http'
+        ? new Response('媒体不存在', { status: 404 })
+        : new Response('event: media_deleted\ndata: {}\n\n', { headers: { 'Content-Type': 'text/event-stream' } })
+    }
+    throw new Error(`unexpected request: ${url}`)
+  }
+  await import(`../sidepanel.js?deleted-media=${deletion}`)
+  await flush()
+  element('video-url').value = 'https://vimeo.com/1234'
+  element('goal').value = 'summarize'
+  element('mode').value = 'GENERAL'
+  await element('submit-btn').handlers.get('click')()
+  await flush()
+  assert.equal(streamRequests, 1)
+  assert.equal(element('running-view').hidden, true)
+  assert.equal(element('ready-view').hidden, false)
+  assert.equal(element('result').className, 'result')
+  assert.equal(element('result').children.length, 0)
+  assert.equal(element('submit-btn').disabled, false)
+  assert.match(element('notice').textContent, /媒体.*(删除|不可用)/)
+})

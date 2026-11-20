@@ -9,8 +9,6 @@ import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -24,7 +22,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Service
 public class QdrantVectorStore {
 
-    private static final Logger log = LoggerFactory.getLogger(QdrantVectorStore.class);
     private static final MediaType JSON_MEDIA_TYPE = MediaType.parse("application/json; charset=utf-8");
 
     private final boolean enabled;
@@ -33,6 +30,7 @@ public class QdrantVectorStore {
     private final String collection;
     private final AtomicBoolean collectionReady = new AtomicBoolean();
     private final OkHttpClient client = new OkHttpClient.Builder()
+            .callTimeout(20, TimeUnit.SECONDS)
             .connectTimeout(3, TimeUnit.SECONDS)
             .readTimeout(10, TimeUnit.SECONDS)
             .build();
@@ -133,11 +131,21 @@ public class QdrantVectorStore {
             filter.put("must", List.of(condition));
             JSONObject body = new JSONObject();
             body.put("filter", filter);
-            execute(new Request.Builder()
+            executeCleanup(new Request.Builder()
                     .url(baseUrl + "/collections/" + collection + "/points/delete?wait=true")
                     .post(RequestBody.create(body.toString(), JSON_MEDIA_TYPE)));
         } catch (RuntimeException e) {
-            log.warn("qdrant_media_cleanup_failed mediaId={}", mediaId, e);
+            throw new IllegalStateException("Qdrant 媒体清理失败", e);
+        }
+    }
+
+    private void executeCleanup(Request.Builder request) {
+        try (Response response = client.newCall(withApiKey(request).build()).execute()) {
+            if (!response.isSuccessful() && response.code() != 404) {
+                throw new IllegalStateException("Qdrant cleanup failed: " + response.code());
+            }
+        } catch (Exception e) {
+            throw new IllegalStateException("Qdrant cleanup request failed", e);
         }
     }
 
