@@ -1,6 +1,6 @@
 # S2：分片续传与唯一完成执行记录
 
-日期：2026-11-21。分支：`wincodex/s2-upload-alignment`，基线：`91486761aad1f683b8282f587a92d7dc43df0b66`。用户已确认 Q1～Q7、整体设计并授权 implement。已完成 C-U 1.0、Ticket 01～03 的实现、自动化和本地 Windows 运行验收，本次经用户授权形成本地 S2 提交；未 push 或合并。原有 `.gitignore` 修改不纳入提交，已有 worktree 保留。
+初次验收：2026-11-21；提交前复核：2026-11-22，Asia/Shanghai。分支：`wincodex/s2-upload-alignment`，实施基线：`91486761aad1f683b8282f587a92d7dc43df0b66`。用户已确认 Q1～Q7、整体设计并授权 implement。已完成 C-U 1.0、Ticket 01～03 的实现、自动化和本地 Windows 运行验收，2026-11-22 经用户授权形成本地 S2 提交 `3a86e56`；未 push 或合并。原有 `.gitignore` 修改不纳入提交，已有 worktree 保留。
 
 依据：[正式交付计划 S2](delivery-plan.md#delivery-slices)、[C-U 1.0](s2/spec.md)、[对齐及 S1 前置复核](s2-alignment.md)、[ADR 0005](../../docs/adr/0005-persist-upload-sessions-before-media.md)。S3/S4/S6、扩展本地上传和模型执行未纳入本次范围。
 
@@ -24,7 +24,7 @@ Windows、PowerShell 7.6.9、JDK 21.0.13；复用项目 Maven wrapper、`runtime
 | Web 测试及构建 | `client/` 下 `npm.cmd test`：39/39；`npm.cmd run build` 成功。 | [测试](../../tmp/s2-verification/client-tests.log) · [构建](../../tmp/s2-verification/client-build.log)。 |
 | 扩展协议回归 | `extension/` 下 `node --test tests/*.test.js`：57/57；扩展源码未改，复用本任务已保存结果。 | [日志](../../tmp/s2-alignment/extension-tests.log)。 |
 | 提交前缺陷回归 | 增强现有提交确认丢失集成测试，先断言失败，再验证修复后通过。`complete` 的全部成功出口统一使用户列表缓存失效。 | [修复前](../../tmp/s2-verification/review-red-lost-commit-cache.log) · [修复后](../../tmp/s2-verification/review-green-lost-commit-cache.log)。真实 MySQL，列表缓存使用可控 Redis 替身。 |
-| 修复后全量测试与打包 | `./tmp/s2-verification/verify-backend.ps1 -Package -LogName review-full-backend-2026-11-22`；109 项，0 失败、0 错误、0 跳过，package 成功。 | [完整日志](../../tmp/s2-verification/review-full-backend-2026-11-22.log)。日志名沿用本机日期，记录日期采用会话的 America/Los_Angeles 日期。 |
+| 修复后全量测试与打包 | `./tmp/s2-verification/verify-backend.ps1 -Package -LogName review-full-backend-2026-11-22`；109 项，0 失败、0 错误、0 跳过，package 成功。 | [完整日志](../../tmp/s2-verification/review-full-backend-2026-11-22.log)。日期采用本地 Asia/Shanghai。 |
 
 真实 MySQL 的 11 项上传集成测试覆盖服务重建、并发完成、失效分片、合并接管、关闭/发布/清理交错、未知写入、删除后 PUT 结算、提交确认丢失、墓碑及分片损坏。外部对象在这些并发测试中使用可控替身；真实 MinIO 行为另由下面的运行探针证明。7 项历史切换集成测试核对可信回填、墓碑、归属、唯一性、原子导入、失败重试、超大片与过期元数据。
 
