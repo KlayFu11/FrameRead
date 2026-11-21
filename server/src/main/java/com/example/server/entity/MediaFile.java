@@ -21,6 +21,10 @@ public class MediaFile {
     private String status;
     private String filePath;
     private String contentHash;
+    @JsonIgnore
+    private String uploadId;
+    @JsonIgnore
+    private Integer uploadTotalChunks;
 
     private String aiSummary;
     private String transcriptText;

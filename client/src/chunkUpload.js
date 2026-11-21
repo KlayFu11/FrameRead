@@ -116,12 +116,12 @@ export async function uploadVideoInChunks(file, onProgress = () => {}, signal, u
 
   const totalBytes = file.size
   const totalChunks = Math.ceil(totalBytes / CHUNK_SIZE)
-  const { uploadId, uploadedChunks } = await resolveUploadSession(file, totalChunks, signal, userId)
+  const { uploadId, uploadedChunks, completed } = await resolveUploadSession(file, totalChunks, signal, userId)
 
   const pendingChunks = []
   let uploadedBytes = 0
   for (let index = 0; index < totalChunks; index += 1) {
-    if (uploadedChunks.has(index)) uploadedBytes += chunkSize(file, index)
+    if (completed || uploadedChunks.has(index)) uploadedBytes += chunkSize(file, index)
     else pendingChunks.push(index)
   }
 
@@ -191,31 +191,31 @@ export async function uploadVideoInChunks(file, onProgress = () => {}, signal, u
   throwIfAborted(signal)
 
   emit('merging')
-  const params = new URLSearchParams({ uploadId })
-  const response = await uploadRequest(`/media/complete-upload?${params}`, {
-    method: 'POST',
-    signal
+  const media = await completeUploadWithRetry(uploadId, signal, attempt => {
+    retrying.set('complete', attempt)
+    emit('merging')
   })
-  if (!response.ok) {
-    throwIfAborted(signal)
-    throw new Error(await readErrorText(response) || '分片合并失败，可重新选择同一文件继续')
-  }
-  const media = await response.json()
   forgetUploadProgress(file, userId)
   return media
 }
 
-/**
- * 只有服务端明确表示凭据不存在、已过期或格式损坏时，才丢弃本地续传进度。
- * 后端这两种情况都以 400 返回（见 ChunkUploadService 的 requireUpload / validateUploadId）：
- *   "uploadId does not exist or has expired" / "invalid uploadId"
- */
-function isDeadUploadSession(status, detail) {
-  if (status !== 400) return false
-  const text = (detail || '').toLowerCase()
-  return text.includes('does not exist')
-    || text.includes('has expired')
-    || text.includes('invalid uploadid')
+async function completeUploadWithRetry(uploadId, signal, onRetry) {
+  const params = new URLSearchParams({ uploadId })
+  for (let attempt = 1; attempt <= CHUNK_MAX_ATTEMPTS; attempt += 1) {
+    throwIfAborted(signal)
+    const response = await uploadRequest(`/media/complete-upload?${params}`, {
+      method: 'POST',
+      signal
+    })
+    throwIfAborted(signal)
+    if (response.ok) return response.json()
+    const error = new Error(await readErrorText(response) || '分片合并失败，可重新选择同一文件继续')
+    error.status = response.status
+    error.code = response.code
+    if (error.code !== 40901 || attempt === CHUNK_MAX_ATTEMPTS) throw error
+    onRetry(attempt)
+    await sleep(retryDelay(attempt), signal)
+  }
 }
 
 async function resolveUploadSession(file, totalChunks, signal, userId) {
@@ -244,16 +244,21 @@ async function resolveUploadSession(file, totalChunks, signal, userId) {
       const uploadedChunks = new Set((Array.isArray(indexes) ? indexes : [])
         .map(Number)
         .filter(index => Number.isInteger(index) && index >= 0 && index < totalChunks))
-      return { uploadId: storedUploadId, uploadedChunks }
+      return {
+        uploadId: storedUploadId,
+        uploadedChunks,
+        completed: response.headers.get('X-Upload-State') === 'COMPLETED'
+      }
     }
 
     const detail = await readErrorText(response)
     const belongsToAnotherUser = Boolean(legacyUploadId) && response.status === 403
-    if (!belongsToAnotherUser && !isDeadUploadSession(response.status, detail)) {
+    if (!belongsToAnotherUser && response.code !== 40002) {
       // 401 / 403 / 429 / 5xx：凭据本身可能仍然有效，一律保留，交由用户稍后重试。
       const error = new Error(detail
         || `暂时无法确认上传进度（HTTP ${response.status}）。续传进度已保留，请稍后继续上传`)
       error.status = response.status
+      error.code = response.code
       throw error
     }
     if (legacyUploadId) {
@@ -277,7 +282,12 @@ async function initializeUpload(filename, totalChunks, signal) {
     signal
   })
   const body = (await response.text()).trim()
-  if (!response.ok) throw new Error(body || '上传初始化失败，请稍后重试')
+  if (!response.ok) {
+    const error = new Error(body || '上传初始化失败，请稍后重试')
+    error.status = response.status
+    error.code = response.code
+    throw error
+  }
   return body
 }
 
@@ -296,9 +306,13 @@ async function uploadChunkWithRetry(file, uploadId, chunkIndex, totalChunks, sig
       await sleep(retryDelay(attempt), signal)
     }
   }
-  throw new Error(
-    `分片 ${chunkIndex + 1}/${totalChunks} 上传失败：${lastError?.message || '网络异常'}`
+  const error = new Error(
+    `分片 ${chunkIndex + 1}/${totalChunks} 上传失败：${lastError?.message || '网络异常'}`,
+    { cause: lastError }
   )
+  error.status = lastError?.status
+  error.code = lastError?.code
+  throw error
 }
 
 async function uploadChunk(file, uploadId, chunkIndex, totalChunks, signal) {
@@ -317,11 +331,13 @@ async function uploadChunk(file, uploadId, chunkIndex, totalChunks, signal) {
   if (response.ok) return
   const error = new Error(await readErrorText(response) || '服务端未接收该分片')
   error.status = response.status
+  error.code = response.code
   throw error
 }
 
 /** 只重试网络抖动与服务端临时故障；参数或鉴权错误重试没有意义。 */
 function isRetriable(error) {
+  if (error?.code === 40901) return true
   const status = error?.status
   if (status === undefined) return true
   if (status === 408 || status === 429) return true

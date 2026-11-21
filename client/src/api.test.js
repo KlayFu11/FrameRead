@@ -53,3 +53,18 @@ test('SSE and binary responses are never consumed by JSON unwrapping', async () 
     assert.equal(response.bodyUsed, false)
   }
 })
+
+test('JSON envelopes expose business codes without consuming the raw response or hiding headers', async () => {
+  const raw = Response.json({ code: 40901, message: 'busy', data: null }, {
+    status: 409, headers: { 'X-Upload-State': 'COMPLETED' }
+  })
+  globalThis.fetch = async () => raw
+  const response = await apiRequest('/media/upload-status')
+  assert.equal(response.code, 40901)
+  assert.equal(response.status, 409)
+  assert.equal(response.headers.get('X-Upload-State'), 'COMPLETED')
+  assert.equal(await response.text(), 'busy')
+  assert.equal(await response.json(), null)
+  assert.equal(response.raw, raw)
+  assert.equal(raw.bodyUsed, false)
+})

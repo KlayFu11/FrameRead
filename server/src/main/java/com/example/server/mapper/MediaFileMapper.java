@@ -11,6 +11,9 @@ import java.util.List;
 
 @Mapper
 public interface MediaFileMapper extends BaseMapper<MediaFile> {
+    @Select("SELECT * FROM media_files WHERE upload_id = #{uploadId}")
+    MediaFile selectByUploadId(@Param("uploadId") String uploadId);
+
     @Select("SELECT * FROM media_files WHERE id = #{id} FOR UPDATE")
     MediaFile lockById(@Param("id") Long id);
 

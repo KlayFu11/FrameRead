@@ -58,6 +58,7 @@ function unwrap(response, envelope) {
   const payload = envelope.data ?? null
 
   return {
+    code: envelope.code,
     ok: response.ok,
     status: response.status,
     statusText: response.statusText,

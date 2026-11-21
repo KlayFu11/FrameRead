@@ -18,6 +18,8 @@ Label: wayfinder:map
 
 媒体删除与写回隔离的公共面见 [S1 / C-M 1.0](s1/spec.md)，设计追溯见 [S1 对齐记录](s1-alignment.md)，实现与 Windows G-M 证据见 [S1 执行记录](s1-execution.md)。后续切片复用该有效性、锁序和资源准备接缝。
 
+持久分片上传、唯一完成和准备资源回收的公共面见 [S2 / C-U 1.0](s2/spec.md)，决定见 [ADR 0005](../../docs/adr/0005-persist-upload-sessions-before-media.md)，实现及 Windows 验收见 [S2 执行记录](s2-execution.md)。已采用原件交给 C-M；阶段进度仍以交付计划为准。
+
 <a id="module-map"></a>
 ### 模块责任矩阵
 

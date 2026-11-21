@@ -48,8 +48,11 @@ public class MediaController {
     @GetMapping("/upload-status")
     public Result<Set<Integer>> uploadStatus(
             @RequestParam String uploadId,
-            @RequestAttribute(AuthService.REQUEST_USER_ID) Long userId) {
-        return Result.ok(chunkUploadService.uploadedChunks(uploadId, userId));
+            @RequestAttribute(AuthService.REQUEST_USER_ID) Long userId,
+            jakarta.servlet.http.HttpServletResponse response) {
+        ChunkUploadService.UploadStatus status = chunkUploadService.status(uploadId, userId);
+        if (status.completed()) response.setHeader("X-Upload-State", "COMPLETED");
+        return Result.ok(status.indexes());
     }
 
     @PostMapping("/upload-chunk")

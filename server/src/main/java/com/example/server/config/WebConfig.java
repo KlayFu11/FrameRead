@@ -31,6 +31,7 @@ public class WebConfig implements WebMvcConfigurer {
                 .allowedOrigins(allowedOrigins)
                 .allowedMethods("GET", "POST", "DELETE", "OPTIONS")
                 .allowedHeaders("*")
+                .exposedHeaders("X-Upload-State")
                 .allowCredentials(true)
                 .maxAge(3600);
     }
