@@ -4,7 +4,7 @@ Type: task
 Status: claimed
 Implementation: implemented
 Automation: passed
-Runtime: partial; full process-restart and unknown remote-write recovery pending
+Runtime: process-restart and declared fault seams passed; combined S3 acceptance pending
 Slice: S3
 Blocked by: none
 Contract: C-S 1.0 §1～2、4～6；C-M 1.0；与 01 共享已冻结发布契约，合验消费 01 产物。
@@ -20,3 +20,4 @@ Trace: R3-01、R3-03、R3-10～R3-14；A3-01、A3-06、A3-18～A3-20。
 
 - 2026-11-22：已领取，与 01 独立公共面并行，合验须完整贯通。
 - 2026-11-22：归属、删除、唯一绑定、真实 MySQL/MinIO 和迟到 SDK/HTTP 接缝通过；完整跨进程重启/远端未知写入运行出口仍未齐全，保留 claimed。见 [执行记录](../../s3-execution.md)。
+- 2026-11-22：补齐独立 JVM 强杀和恢复 4 项：存活 owner 不释放名额、死亡后只清理、UNKNOWN 对象与五次预算跨两个恢复 JVM 保留、已采用绑定保留、删除墓碑不复活。真实数据库和 MinIO，准备状态为明确故障注入，恢复路径禁止 resolve/download。未以此声称真实远端未知写入已结算；合验仍等待 01 的真实平台出口。

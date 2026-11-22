@@ -119,6 +119,7 @@ def stop_group(process):
         except ProcessLookupError:
             pass
     for _ in range(40):
+        remaining = run(["ip", "netns", "pids", "source"]).stdout.strip()
         # PID 1 接管的下载器孙进程必须回收，僵尸进程不能误判为仍在运行。
         while True:
             try:
@@ -127,7 +128,8 @@ def stop_group(process):
                     break
             except ChildProcessError:
                 break
-        if not run(["ip", "netns", "pids", "source"]).stdout.strip():
+        # 先采样 namespace，再回收退出进程，避免采样期间退出的孙进程留为僵尸。
+        if not remaining:
             return
         time.sleep(0.05)
     raise RuntimeError("source process tree not settled")

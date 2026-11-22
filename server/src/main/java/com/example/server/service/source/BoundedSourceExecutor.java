@@ -83,6 +83,7 @@ public class BoundedSourceExecutor implements SourceExecutor {
             List<String> create = new ArrayList<>(List.of(properties.getDockerExecutable(), "create", "--name", name,
                     "--read-only", "--cap-drop", "ALL", "--cap-add", "NET_ADMIN", "--cap-add", "SYS_ADMIN",
                     "--cap-add", "SETUID", "--cap-add", "SETGID", "--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE",
+                    "--cap-add", "KILL", "--cap-add", "SYS_PTRACE",
                     "--security-opt", "seccomp=unconfined", "--pids-limit", "64", "--memory", "6g", "--cpus", "2",
                     "--tmpfs", "/run:rw,nosuid,nodev,size=16m", "--tmpfs", "/tmp:rw,nosuid,nodev,size=16m",
                     "--tmpfs", "/etc/netns:rw,nosuid,nodev,size=1m",

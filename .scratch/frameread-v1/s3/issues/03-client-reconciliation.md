@@ -4,7 +4,7 @@ Type: task
 Status: claimed
 Implementation: implemented
 Automation: passed
-Runtime: partial; real pages with API fixtures passed, real platform and MV3 install pending
+Runtime: real pages and unpacked MV3 with API fixtures passed; real platform end-to-end pending
 Slice: S3
 Blocked by: none
 Contract: C-S 1.0 §1、5～6；合验需 01/02 的实际 API，开发可用明确标记的 API 夹具。
@@ -20,3 +20,4 @@ Trace: R3-01、R3-03、R3-10～R3-14；A3-06、A3-18～A3-20。
 
 - 2026-11-22：已领取，客户端文件由独立 worker 拥有；不改分析受理业务。
 - 2026-11-22：Web 39 项及 build、扩展 70 项通过；真实页面夹具交互、截图和跨窗口锁通过。扩展使用 Chrome API shim，双平台与真实 MV3 安装未验收，保留 claimed。见 [执行记录](../../s3-execution.md)。
+- 2026-11-22：独立 Chromium 156.0.8078.4 实际加载 unpacked MV3，service worker 的 side panel 行为登记成功；使用真实 chrome.storage 和扩展页完成丢响应、手选候选、实际模式持久化、关页重开、零重复导入/路由及退出清理。API 为显式故障夹具，sidepanel 文档在扩展标签页验证，未冒称真实平台端到端或浏览器侧栏容器点击通过。
