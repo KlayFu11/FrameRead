@@ -27,7 +27,7 @@ public interface MediaFileMapper extends BaseMapper<MediaFile> {
     int saveLifecycle(@Param("row") MediaFile row, @Param("version") long version);
 
     @Update("UPDATE media_files SET filename='', file_path='', content_hash=NULL, ai_summary=NULL, " +
-            "transcript_text=NULL, cover_url=NULL WHERE id=#{id} AND deleted=1")
+            "transcript_text=NULL, cover_url=NULL, source_identity=NULL, source_sha256=NULL WHERE id=#{id} AND deleted=1")
     int clearDeletedPayload(@Param("id") Long id);
 
     @Select("SELECT id FROM media_files WHERE deleted=1 AND cleanup_status='PENDING' " +

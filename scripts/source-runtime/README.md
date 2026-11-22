@@ -1,0 +1,28 @@
+# Source 受限运行入口
+
+契约见 [C-S](../../.scratch/frameread-v1/s3/spec.md)。Java 来源获取通过本目录镜像运行工具；镜像未配置、Docker 不可用或 namespace/nftables 配置失败时，返回 `SOURCE_FETCH_UNAVAILABLE`，不回退到宿主工具。
+
+在仓库根目录构建并验证：
+
+```powershell
+docker build -f scripts/source-runtime/Dockerfile -t frameread-source:2026.10.26 .
+./scripts/source-runtime/verify.ps1
+```
+
+通过项目环境变量 `SOURCE_RUNTIME_IMAGE` 指定构建后的镜像名，对应 Spring 配置项 `frameread.source.runtime-image`。`frameread.source.docker-executable` 默认为 `docker`。`SOURCE_DENIED_NETWORKS` 需包含部署环境额外保留的公网入口 CIDR；私网、回环、链路本地、保留地址、容器直连路由和网关自动拒绝。`dns-servers` 默认为 `1.1.1.1`、`1.0.0.1`，只允许公网上的 IPv4 DNS。
+
+运行入口需要 Linux Docker Engine 的 network namespace、veth、nftables 与 namespace mount 能力。Windows 使用 Linux containers；受限入口运行在 Docker 的 Linux 内核中。Java 仅绑定当前任务目录，不绑定应用配置、宿主 Docker socket 或用户目录。容器根文件系统只读，工具以 UID 65534、清空附加组、`no-new-privs` 运行。NET_ADMIN/SYS_ADMIN 等能力仅供容器内的可信初始化进程建 namespace 与挂载 DNS，工具不能取得这些能力。
+
+每次 inspect/download 都创建独立容器和 namespace，父、子 namespace 同时约束出口。工具只允许经批准 DNS 查询和公网 TCP；IPv6 完全拒绝。重定向、清单引用、片段下载及 FFmpeg 子进程继承该边界。Java 自身的平台接口和短链 HTTP 客户端另外逐跳固定已批准 DNS 地址，保留 TLS 原主机校验，禁止代理和自动跳转。
+
+默认解析 60 秒，来源阶段共 30 分钟，单次 HTTP 30 秒。Java 仅对明确瞬态最多 3 次尝试；工具的通用 HTTP/分片/extractor 重试器设为单次，避免重试未知限制。`http_budget.py` 覆盖连接及响应体的绝对期限，持续慢速响应超时即结束本次工具，父入口回收整个进程树。原生下载器处理 HTTP/HLS/DASH；镜像的 FFmpeg 包装入口只允许本地 file/pipe，用于合并和处理。FFprobe 核验真实容器及视频流，文件后缀本身不能证明格式。
+
+单个视频上限 2 GiB，任务目录与工具工作区合计 6 GiB，元数据和日志分别 1 MiB。容器内工作区 tmpfs、文件大小 rlimit、日志限额、任务总量和期限共同约束下载。外层还限制内存、CPU 和 PID 数量。Java 先确认整个容器已停止才消费结果；create/start 回执丢失也按精确容器名回收，停止状态未知时保留容器引用供恢复检查。
+
+`verify.ps1` 创建一次性任务目录并运行实际网络 probe，检查公网连通、IPv4 私网/回环/元数据阻断、IPv6 阻断及子进程继承，随后确认容器停止。结果写到任务专属临时目录，不含来源 URL 或凭证。它只证明该探针覆盖的 E1 行为，不代替双平台实际下载、资源预算、进程树与 S3 完整验收。
+
+工具固定为 `yt-dlp==2026.10.26`；其 Bilibili extractor 的成员 id 为 `BVID_pN`，Java 同时通过 view API 独立确认对应 cid。FFmpeg、Node.js 和基础镜像由本次实际构建版本确定，验收记录应保存镜像 ID 与版本输出。未挂载用户 cookies，未知平台工具错误统一作为解析/下载失败，不能据文案猜测平台权限限制。
+
+本目录为自主实现的工程适配，不复制第三方 extractor 源码。镜像安装 yt-dlp（Unlicense）、FFmpeg 和系统软件包，分发镜像时应保留各自软件包的许可证与 notices。
+
+工具回归可在镜像内运行本目录 `test_*.py`，使用只读测试挂载、`--network none` 和临时 `/tmp` tmpfs；测试自身回环 HTTP 仅验证慢速响应和计时器，不代表生产出网边界。实际通过/未通过项见 [运行证据](VALIDATION.md) 与 [S3 执行记录](../../.scratch/frameread-v1/s3-execution.md)。

@@ -57,4 +57,17 @@ public class MinioConfig {
                         .callTimeout(java.time.Duration.ofSeconds(30)).build())
                 .build();
     }
+
+    @Bean
+    public MinioClient urlImportMinioClient(
+            @Value("${minio.endpoint}") String endpoint,
+            @Value("${minio.accessKey}") String accessKey,
+            @Value("${minio.secretKey}") String secretKey,
+            com.example.server.config.UrlImportProperties properties) {
+        properties.validate();
+        return MinioClient.builder().endpoint(endpoint).credentials(accessKey, secretKey)
+                .httpClient(new okhttp3.OkHttpClient.Builder()
+                        .retryOnConnectionFailure(false)
+                        .callTimeout(java.time.Duration.ofMillis(properties.getObjectMs())).build()).build();
+    }
 }

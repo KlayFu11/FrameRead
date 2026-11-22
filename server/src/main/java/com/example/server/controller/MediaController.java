@@ -7,6 +7,8 @@ import com.example.server.service.AuthService;
 import com.example.server.service.ChunkUploadService;
 import com.example.server.service.MediaIngestService;
 import com.example.server.service.MediaService;
+import com.example.server.service.MediaSourceService;
+import com.example.server.dto.MediaSourceSummary;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -26,13 +28,15 @@ public class MediaController {
     private final ChunkUploadService chunkUploadService;
     private final MediaIngestService mediaIngestService;
     private final MediaService mediaService;
+    private final MediaSourceService mediaSourceService;
 
     public MediaController(ChunkUploadService chunkUploadService,
                            MediaIngestService mediaIngestService,
-                           MediaService mediaService) {
+                           MediaService mediaService, MediaSourceService mediaSourceService) {
         this.chunkUploadService = chunkUploadService;
         this.mediaIngestService = mediaIngestService;
         this.mediaService = mediaService;
+        this.mediaSourceService = mediaSourceService;
     }
 
     // 说明：下列方法上的 throws 源于 service 层声明了受检异常（throws Exception/IOException）。
@@ -97,6 +101,12 @@ public class MediaController {
                                    @RequestAttribute(AuthService.REQUEST_USER_ID) Long userId) {
         MediaFile mediaFile = mediaService.requireOwnedMedia(id, userId);
         return Result.ok(mediaService.readableSource(mediaFile.getFilePath()));
+    }
+
+    @GetMapping("/source")
+    public Result<MediaSourceSummary> source(@RequestParam Long id,
+                                             @RequestAttribute(AuthService.REQUEST_USER_ID) Long userId) {
+        return Result.ok(mediaSourceService.read(id, userId));
     }
 
     @DeleteMapping("/delete")

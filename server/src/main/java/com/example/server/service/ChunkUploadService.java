@@ -149,8 +149,9 @@ public class ChunkUploadService implements AutoCloseable {
         try (Progress progress = new Progress(id, operation)) {
             local = temporary.create(id, operation.getId());
             MessageDigest md5 = digest("MD5");
+            MessageDigest sha256 = digest("SHA-256");
             try (OutputStream file = Files.newOutputStream(local);
-                 DigestOutputStream hashed = new DigestOutputStream(file, md5);
+                 DigestOutputStream hashed = new DigestOutputStream(new DigestOutputStream(file, sha256), md5);
                  OutputStream output = progress.output(hashed)) {
                 for (UploadLedger.Part part : reservation.parts) copyConfirmedPart(part, output);
             }
@@ -158,12 +159,13 @@ public class ChunkUploadService implements AutoCloseable {
             try (InputStream input = Files.newInputStream(local)) { objects.put(operation.getKey(), progress.input(input), Files.size(local), true); }
             settled = true;
             String hash = HexFormat.of().formatHex(md5.digest());
+            String sourceHash = HexFormat.of().formatHex(sha256.digest());
             Long mediaId = store.locked(id, userId, session -> {
                 UploadState.advance(session, UploadSessionStore.now());
                 UploadLedger.Operation current = session.ledger.getOperations().get(operation.getId());
                 current.setWriteState("SETTLED");
                 if (!current.eligible(UploadSessionStore.now()) || !"MERGING".equals(session.state) || !operation.getId().equals(session.ledger.getMergeOperation())) { current.setValid(false); return null; }
-                MediaFile row = store.insertMedia(session, objects.url(current.getKey()), hash);
+                MediaFile row = store.insertMedia(session, objects.url(current.getKey()), hash, sourceHash);
                 current.setAdopted(true);
                 session.ledger.getOperations().values().forEach(op -> op.setValid(false));
                 session.state = "COMPLETED";

@@ -48,6 +48,20 @@
         </select>
       </label>
       <button id="submit-btn" type="button" class="primary">提交分析</button>
+      <button id="logout-btn" type="button" class="ghost">退出登录</button>
+      <section id="import-review" hidden aria-label="导入结果核对">
+        <h3>已保存或待核对导入</h3>
+        <p>请核对具体视频后继续。重新核对只读取媒体，不会再次导入。</p>
+        <p id="clue-warning" role="status"></p>
+        <div id="import-clues"></div>
+        <div id="candidate-review" hidden>
+          <label class="field">候选视频<select id="import-candidate"></select></label>
+          <button id="inspect-source" type="button" class="ghost">查看此视频来源</button>
+          <p id="candidate-source" class="hint"></p>
+          <button id="confirm-import" type="button" class="primary" disabled>确认是此视频，提交分析</button>
+          <button id="refresh-import" type="button" class="ghost">重新核对</button>
+        </div>
+      </section>
     </section>
 
     <section id="running-view" hidden>

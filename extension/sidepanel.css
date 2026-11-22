@@ -416,3 +416,7 @@ a {
 .timestamp:disabled {
   opacity: 0.5;
 }
+/* 来源显示按纯文本换行，长规范地址不能撑出侧栏。 */
+#import-review { margin-top: 20px; overflow-wrap: anywhere; }
+#import-review button { margin-bottom: 8px; }
+#import-candidate { max-width: 100%; }

@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /usr/bin/ffmpeg -protocol_whitelist file,pipe "$@"

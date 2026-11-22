@@ -76,13 +76,15 @@ public class UploadSessionStore {
         return media.selectByUploadId(id);
     }
 
-    public MediaFile insertMedia(Session session, String url, String hash) {
+    public MediaFile insertMedia(Session session, String url, String hash, String sourceSha256) {
         if (!TransactionSynchronizationManager.isActualTransactionActive()) throw new IllegalStateException("Upload publication requires a transaction");
         MediaFile row = new MediaFile();
         row.setUserId(session.userId);
         row.setFilename(session.filename);
         row.setFilePath(url);
         row.setContentHash(hash);
+        row.setSourceType("LOCAL");
+        row.setSourceSha256(sourceSha256);
         row.setStatus("COMPLETED");
         row.setUploadTime(java.time.LocalDateTime.now());
         row.setUploadId(session.id);

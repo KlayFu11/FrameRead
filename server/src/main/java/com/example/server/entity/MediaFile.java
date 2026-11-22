@@ -22,6 +22,12 @@ public class MediaFile {
     private String filePath;
     private String contentHash;
     @JsonIgnore
+    private String sourceType;
+    @JsonIgnore
+    private String sourceIdentity;
+    @JsonIgnore
+    private String sourceSha256;
+    @JsonIgnore
     private String uploadId;
     @JsonIgnore
     private Integer uploadTotalChunks;

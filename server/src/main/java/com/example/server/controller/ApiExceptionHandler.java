@@ -3,6 +3,8 @@ package com.example.server.controller;
 import com.example.server.common.ErrorCode;
 import com.example.server.common.Result;
 import com.example.server.exception.BusinessException;
+import com.example.server.exception.SourceException;
+import com.example.server.dto.SourceFailure;
 import com.example.server.service.AgentLoopService;
 import com.example.server.service.VideoContextNotReadyException;
 import jakarta.validation.ConstraintViolationException;
@@ -42,6 +44,12 @@ public class ApiExceptionHandler {
     public ResponseEntity<Result<Void>> business(BusinessException error) {
         ErrorCode code = error.errorCode();
         return build(code.httpStatus(), code.code(), safe(error.getMessage(), "请求处理失败"));
+    }
+
+    @ExceptionHandler(SourceException.class)
+    public ResponseEntity<Result<SourceFailure>> source(SourceException error) {
+        return ResponseEntity.status(error.errorCode().httpStatus()).body(new Result<>(error.errorCode().code(),
+                safe(error.getMessage(), "来源处理失败"), new SourceFailure(error.reason(), error.stage())));
     }
 
     // ---- 请求体 Bean Validation 失败 → 400，返回字段级错误 ----

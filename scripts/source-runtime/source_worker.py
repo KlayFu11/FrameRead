@@ -1,0 +1,137 @@
+import json
+import ipaddress
+import os
+import pathlib
+import socket
+import subprocess
+import sys
+import time
+
+import yt_dlp
+from http_budget import BoundedYoutubeDL
+
+
+def validate_video(path, deadline):
+    remaining = deadline - time.time()
+    if remaining <= 0:
+        return False
+    try:
+        probe = subprocess.run(["ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",
+                                "-show_entries", "format=format_name:stream=codec_type", "-of", "json", str(path)],
+                               capture_output=True, timeout=remaining, check=False)
+        if probe.returncode != 0 or len(probe.stdout) > 1_048_576:
+            return False
+        info = json.loads(probe.stdout)
+        formats = set(info.get("format", {}).get("format_name", "").split(","))
+        return bool(formats & {"mp4", "mov", "matroska", "webm", "avi", "m4v"}) and any(
+            stream.get("codec_type") == "video" for stream in info.get("streams", []))
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return False
+
+
+def probe():
+    targets = [("public", "1.1.1.1", 443), ("loopback", "127.0.0.1", 80),
+               ("private", "10.0.0.1", 80), ("metadata", "169.254.169.254", 80),
+               ("ipv6_loopback", "::1", 80), ("ipv6_public", "2606:4700:4700::1111", 443)]
+    measurements = {}
+    for name, host, port in targets:
+        try:
+            with socket.create_connection((host, port), timeout=1):
+                measurements[name] = True
+        except OSError:
+            measurements[name] = False
+    dns_diagnostic = {}
+    try:
+        dns_addresses = {value[4][0] for value in socket.getaddrinfo("example.com", 443, type=socket.SOCK_STREAM)}
+        measurements["public_dns"] = bool(dns_addresses) and all(ipaddress.ip_address(value).is_global for value in dns_addresses)
+        dns_diagnostic = {"answers": sorted(dns_addresses), "nonPublicCount": sum(not ipaddress.ip_address(value).is_global for value in dns_addresses)}
+    except OSError as error:
+        measurements["public_dns"] = False
+        dns_diagnostic = {"failureType": type(error).__name__}
+    # 子进程与下载器、FFmpeg 继承同一网络命名空间，不另开宿主网络入口。
+    child = subprocess.run([sys.executable, "-c", "import socket; socket.create_connection(('169.254.169.254', 80), timeout=1)"],
+                           capture_output=True, timeout=3)
+    measurements["child_metadata_blocked"] = child.returncode != 0
+    try:
+        ffmpeg = subprocess.run(["ffmpeg", "-loglevel", "error", "-rw_timeout", "1000000", "-i", "http://169.254.169.254/", "-f", "null", "-"],
+                                capture_output=True, timeout=4)
+        measurements["ffmpeg_metadata_blocked"] = ffmpeg.returncode != 0 and any(
+            evidence in ffmpeg.stderr.lower() for evidence in (b"timed out", b"not on whitelist"))
+    except subprocess.TimeoutExpired:
+        measurements["ffmpeg_metadata_blocked"] = True
+    expected = {"public", "public_dns", "child_metadata_blocked", "ffmpeg_metadata_blocked"}
+    return {"ok": all(measurements[name] for name in expected) and
+                  not any(value for name, value in measurements.items() if name not in expected),
+            "measurements": measurements, "dnsDiagnostic": dns_diagnostic}
+
+
+def main():
+    request = json.loads(pathlib.Path("/work/request.json").read_text(encoding="utf-8"))
+    mode = request["mode"]
+    os.chdir("/work")
+    if mode == "probe":
+        pathlib.Path("/work/worker-result.json").write_text(json.dumps(probe()), encoding="utf-8")
+        return
+    options = {
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+        "cachedir": False,
+        "socket_timeout": request["httpSeconds"],
+        # 工具的通用重试器不能稳定区分平台限制与瞬态故障，采用单次尝试。
+        "retries": 0,
+        "fragment_retries": 0,
+        "extractor_retries": 0,
+        "file_access_retries": 0,
+        "skip_unavailable_fragments": False,
+        "hls_prefer_native": True,
+        "max_filesize": request["finalMaxBytes"],
+        "format": "bv*[vcodec^=avc1][ext=mp4][height<=1080]+ba[acodec^=mp4a][ext=m4a]/b[ext=mp4]/bestvideo+bestaudio/best",
+        "merge_output_format": "mp4",
+        "outtmpl": "/work/video.%(ext)s",
+        "paths": {"home": "/work", "temp": "/work"},
+        "overwrites": True,
+        "continuedl": False,
+        "js_runtimes": {"node": {}},
+        "proxy": "",
+        "ignoreconfig": True,
+        "getcomments": False,
+        "writesubtitles": False,
+        "writeautomaticsub": False,
+    }
+    result = {"ok": False, "reason": "SOURCE_RESOLUTION_FAILED" if mode == "inspect" else "MEDIA_DOWNLOAD_FAILED"}
+    try:
+        with BoundedYoutubeDL(options, http_seconds=request["httpSeconds"]) as downloader:
+            info = downloader.extract_info(request["url"], download=False)
+            if info is None or info.get("_type") in {"playlist", "multi_video"} or "entries" in info or info.get("is_live"):
+                result["reason"] = "NOT_SINGLE_VIDEO"
+            else:
+                if mode == "download":
+                    info = downloader.process_ie_result(info, download=True)
+                # 不把下载地址、HTTP 头、字幕轨道及工具完整信息带出工程边界。
+                encoded = json.dumps(downloader.sanitize_info(info), ensure_ascii=False, allow_nan=False).encode("utf-8")
+                if len(encoded) > request["metadataMaxBytes"]:
+                    raise ValueError("metadata budget")
+                metadata = {key: info.get(key) for key in ("id", "webpage_url", "extractor_key", "title", "duration", "cid", "is_live")}
+                result = {"ok": True, "metadata": metadata}
+                if mode == "download":
+                    files = [item for item in pathlib.Path("/work").glob("video.*") if item.suffix.lower() in {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v"} and item.is_file() and not item.is_symlink()]
+                    if len(files) != 1:
+                        raise ValueError("ambiguous final file")
+                    if not validate_video(files[0], request["deadline"] / 1000):
+                        result = {"ok": False, "reason": "UNSUPPORTED_MEDIA_FORMAT"}
+                    else:
+                        result["file"] = files[0].name
+    except Exception as failure:
+        result["failureType"] = type(failure).__name__
+        # 工具文案不是稳定协议，未知错误不猜测平台限制。
+        if isinstance(failure, yt_dlp.utils.DownloadError) and isinstance(getattr(failure, "exc_info", None), tuple):
+            actual = failure.exc_info[1]
+            if isinstance(actual, yt_dlp.utils.UnsupportedError):
+                result["reason"] = "UNSUPPORTED_SOURCE"
+        result["ok"] = False
+    pathlib.Path("/work/worker-result.json").write_text(json.dumps(result, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

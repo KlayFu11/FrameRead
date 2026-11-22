@@ -129,6 +129,33 @@
             <button type="button" @click="resumeUpload">继续上传</button>
             <button type="button" @click="discardResumableUpload">重新开始</button>
           </div>
+          <section v-if="importClues.length || importClueWarning" class="source-review" aria-label="导入结果核对">
+            <h3>已保存或待核对的链接导入</h3>
+            <p>结果不明时先核对已有视频。来源与时间仅供参考，请确认具体视频后继续。</p>
+            <p v-if="importClueWarning" role="status">{{ importClueWarning }}</p>
+            <div v-for="clue in importClues" :key="clue.id" class="source-clue">
+              <span>{{ clue.hint }} · {{ clue.mediaId ? `已保存 #${clue.mediaId}` : '结果待核对' }}</span>
+              <button type="button" :disabled="sourceBusy" @click="reviewImport(clue)">核对已有视频</button>
+              <button type="button" @click="dismissImport(clue)">移除此线索</button>
+            </div>
+            <template v-if="reviewingImport">
+              <p v-if="!importCandidates.length">尚无可核对视频。重新核对只读取资料库，不会再次导入。</p>
+              <label>选择候选视频
+                <select v-model="candidateId" :disabled="sourceBusy" @change="candidateSource = null">
+                  <option value="">请选择，不会自动判定匹配</option>
+                  <option v-for="item in importCandidates" :key="item.id" :value="String(item.id)">{{ item.filename }} (#{{ item.id }})</option>
+                </select>
+              </label>
+              <button type="button" :disabled="!candidateId || sourceBusy" @click="inspectCandidate">查看此视频来源</button>
+              <p v-if="candidateSource" role="status">{{ sourceSummaryText(candidateSource) }}</p>
+              <button type="button" :disabled="!candidateSource || sourceBusy" @click="confirmImportCandidate">确认是此视频，进入工作区</button>
+              <button type="button" :disabled="sourceBusy" @click="reviewImport(reviewingImport)">重新核对</button>
+            </template>
+          </section>
+          <section v-if="sourceOverview" class="source-review" aria-label="媒体来源">
+            <p>{{ sourceSummaryText(sourceOverview) }}</p>
+            <button type="button" @click="sourceOverview = null">收起来源</button>
+          </section>
         </div>
         <transition name="toast-pop">
           <div
@@ -176,6 +203,7 @@
               </div>
               <div class="meta-info">
                 <div class="filename-mask" :title="item.filename">{{ item.filename }}</div>
+                <button type="button" class="source-link" @click="showMediaSource(item)">查看来源</button>
                 <div class="meta-tags">
                   <span class="time-tag">{{ formatTime(item.uploadTime) }}</span>
                   <span
@@ -501,7 +529,8 @@
 
 <script setup>
 import { computed, nextTick, ref, watch, onMounted, onUnmounted } from 'vue'
-import { apiRequest, captureAuthSession, clearAuthToken, hasAuthToken, setAuthToken } from './api'
+import { API_BASE, apiRequest, captureAuthSession, clearAuthToken, hasAuthToken, setAuthToken } from './api'
+import { createImportJournal, needsImportReconciliation, sourceErrorText, sourceSummaryText } from '../../extension/lib/sourceImport.js'
 import {
   forgetUploadProgress,
   formatBytes,
@@ -519,6 +548,21 @@ const DEMO_MODE = new URLSearchParams(window.location.search).has('demo')
 const MESSAGE_TIMEOUT_MS = 4000
 const file = ref(null)
 const videoUrl = ref('')
+const importClues = ref([])
+const importClueWarning = ref('')
+const reviewingImport = ref(null)
+const importCandidates = ref([])
+const candidateId = ref('')
+const candidateSource = ref(null)
+const sourceOverview = ref(null)
+const sourceBusy = ref(false)
+let importJournal = null
+let importReviewVersion = 0
+const clueStorage = {
+  get: async key => JSON.parse(localStorage.getItem(key) || '[]'),
+  set: async (key, value) => localStorage.setItem(key, JSON.stringify(value)),
+  remove: async key => localStorage.removeItem(key)
+}
 const message = ref('')
 const messageIsError = ref(false)
 const uploading = ref(false)
@@ -849,15 +893,27 @@ const handleUrlUpload = async () => {
 
   const formData = new FormData()
   formData.append('url', normalizedUrl)
+  const journal = importJournal || await loadImportClues()
+  const clue = await journal.add(normalizedUrl)
+  await refreshImportClues(journal)
 
   try {
+    if (!isCurrentUpload()) return
     const res = await apiRequest('/media/upload-url', {
       method: 'POST',
       body: formData
     })
-    if (!res.ok) throw new Error(await res.text())
+    if (!res.ok) {
+      const error = new Error(await res.text())
+      Object.assign(error, { status: res.status, ...(await res.json().catch(() => null)) })
+      throw error
+    }
     const uploadedMedia = await res.json()
     if (!isCurrentUpload()) return
+    if (!uploadedMedia?.id) throw new Error('导入响应未包含媒体 ID，结果待核对')
+    await journal.patch(clue.id, { state: 'SAVED', mediaId: uploadedMedia.id })
+    if (!isCurrentUpload()) return
+    await refreshImportClues(journal)
 
     showMsg('✅ 链接资源已入库')
     videoUrl.value = ''
@@ -865,14 +921,121 @@ const handleUrlUpload = async () => {
     if (!isCurrentUpload()) return
     openAgent(uploadedMedia)
   } catch (error) {
-    console.error(error)
     if (!isCurrentUpload()) return
-    let errMsg = error.message
-    if (errMsg.includes("Unsupported URL")) errMsg = "不支持该平台链接"
-    showMsg('❌ 解析失败: ' + errMsg, true)
+    if (needsImportReconciliation(error)) {
+      showMsg('导入结果待核对，请核对已有视频后再决定下一步；系统不会自动再次导入。', true)
+    } else {
+      await journal.remove(clue.id)
+      await refreshImportClues(journal)
+      showMsg(sourceErrorText(error), true)
+    }
   } finally {
     if (isCurrentUpload()) uploading.value = false
   }
+}
+
+const refreshImportClues = async journal => {
+  const result = await journal.list()
+  if (journal !== importJournal) return
+  importClues.value = result.records
+  importClueWarning.value = result.discarded ? '部分本地线索已过期、被淘汰或无法保存；这不代表服务端导入失败。' :
+    result.sessionOnly ? '当前线索仅保留在本次会话。' : ''
+}
+
+const loadImportClues = async () => {
+  const journal = createImportJournal(clueStorage, API_BASE || window.location.origin, currentUser.value?.id)
+  importJournal = journal
+  await refreshImportClues(journal)
+  return journal
+}
+
+const dismissImport = async clue => {
+  const journal = importJournal
+  if (!journal) return
+  await journal.remove(clue.id)
+  if (reviewingImport.value?.id === clue.id) {
+    importReviewVersion += 1
+    reviewingImport.value = null
+    candidateSource.value = null
+    sourceBusy.value = false
+  }
+  await refreshImportClues(journal)
+}
+
+const reviewImport = async clue => {
+  const current = captureAuthSession()
+  const review = ++importReviewVersion
+  sourceBusy.value = true
+  reviewingImport.value = clue
+  candidateId.value = ''
+  candidateSource.value = null
+  const media = await fetchList({ notify: true })
+  if (!current() || review !== importReviewVersion) return
+  sourceBusy.value = false
+  importCandidates.value = media || []
+}
+
+const readMediaSource = async id => {
+  const response = await apiRequest(`/media/source?id=${encodeURIComponent(id)}`)
+  if (!response.ok) {
+    const error = new Error(await response.text())
+    error.status = response.status
+    throw error
+  }
+  return response.json()
+}
+
+const inspectCandidate = async () => {
+  if (!candidateId.value || sourceBusy.value) return
+  const id = candidateId.value
+  const current = captureAuthSession()
+  const review = importReviewVersion
+  sourceBusy.value = true
+  candidateSource.value = null
+  try {
+    const source = await readMediaSource(id)
+    if (current() && review === importReviewVersion && candidateId.value === id) candidateSource.value = source
+  } catch (error) {
+    if (!current() || review !== importReviewVersion) return
+    candidateId.value = ''
+    showMsg(error.message || '候选已删除或无权访问，已停止本次核对', true)
+  } finally { if (current() && review === importReviewVersion) sourceBusy.value = false }
+}
+
+const confirmImportCandidate = async () => {
+  if (!candidateSource.value || sourceBusy.value || !reviewingImport.value) return
+  const id = candidateId.value
+  const clue = reviewingImport.value
+  const journal = importJournal
+  const current = captureAuthSession()
+  const review = importReviewVersion
+  sourceBusy.value = true
+  try {
+    await readMediaSource(id)
+    if (!current() || review !== importReviewVersion) return
+    const item = importCandidates.value.find(value => String(value.id) === id)
+    if (!item) throw new Error('候选已不可用，请重新核对')
+    await journal.patch(clue.id, { state: 'SAVED', mediaId: item.id })
+    if (!current() || review !== importReviewVersion) return
+    await refreshImportClues(journal)
+    openAgent(item)
+    reviewingImport.value = null
+    candidateSource.value = null
+  } catch (error) {
+    if (!current() || review !== importReviewVersion) return
+    candidateSource.value = null
+    candidateId.value = ''
+    showMsg(error.message || '候选已不可用，已停止本次核对', true)
+  } finally { if (current() && review === importReviewVersion) sourceBusy.value = false }
+}
+
+const showMediaSource = async item => {
+  const current = captureAuthSession()
+  sourceOverview.value = null
+  try {
+    const source = await readMediaSource(item.id)
+    if (current()) sourceOverview.value = source
+  } catch (error) { if (current()) showMsg(error.message || '来源读取失败', true) }
 }
 
 /** 成功提示自动消失；错误提示保留到用户点掉，避免关键失败原因 4 秒后就没了。 */
@@ -1245,6 +1408,7 @@ const handleAuth = async () => {
       setAuthToken(data.token)
       currentUser.value = data.userInfo
       localStorage.setItem('user', JSON.stringify(data.userInfo))
+      await loadImportClues()
       closeAuthModal()
       showMsg(`欢迎回来，${data.userInfo.nickname}`)
       fetchList({ notify: true })
@@ -1264,6 +1428,17 @@ const handleAuth = async () => {
 }
 /** 退出与登录失效走同一套清理，避免两处漏掉不同的字段。 */
 const resetSessionState = () => {
+  importReviewVersion += 1
+  const previousJournal = importJournal
+  importJournal = null
+  previousJournal?.clear()
+  importClues.value = []
+  reviewingImport.value = null
+  importCandidates.value = []
+  candidateId.value = ''
+  candidateSource.value = null
+  sourceOverview.value = null
+  sourceBusy.value = false
   uploadRequestVersion += 1
   listRequestVersion += 1
   authRequestVersion += 1
@@ -1298,6 +1473,13 @@ const logout = () => {
 const handleAuthExpired = () => {
   resetSessionState()
   showMsg('登录状态已失效，请重新登录', true)
+  openAuthModal()
+}
+
+const handleSessionStorage = event => {
+  if (event.key !== 'authToken' && event.key !== 'user') return
+  resetSessionState()
+  showMsg('账号会话已变化，请重新登录后继续核对。', true)
   openAuthModal()
 }
 
@@ -1350,6 +1532,7 @@ watch(() => sidebar.value.loading, loading => {
 
 onMounted(() => {
   window.addEventListener('auth-expired', handleAuthExpired)
+  window.addEventListener('storage', handleSessionStorage)
   window.addEventListener('keydown', handleKeydown)
   window.addEventListener('online', handleOnline)
   window.addEventListener('offline', handleOffline)
@@ -1368,6 +1551,7 @@ onMounted(() => {
     } catch(e) {}
   }
   fetchList({ notify: Boolean(currentUser.value) })
+  if (currentUser.value) loadImportClues()
 })
 onUnmounted(() => {
   uploadRequestVersion += 1
@@ -1375,6 +1559,7 @@ onUnmounted(() => {
   authRequestVersion += 1
   resetWorkspace()
   window.removeEventListener('auth-expired', handleAuthExpired)
+  window.removeEventListener('storage', handleSessionStorage)
   window.removeEventListener('keydown', handleKeydown)
   window.removeEventListener('online', handleOnline)
   window.removeEventListener('offline', handleOffline)
@@ -1388,6 +1573,13 @@ onUnmounted(() => {
 </script>
 
 <style>
+.source-review { margin-top: 18px; padding: 16px; border: 1px solid var(--border-tech); border-radius: 8px; text-align: left; overflow-wrap: anywhere; }
+.source-review p { font-size: 13px; color: var(--text-sub); }
+.source-review button, .source-link { padding: 6px 10px; margin: 4px; cursor: pointer; color: var(--text-main); background: var(--bg-card); border: 1px solid var(--border-tech); border-radius: 5px; }
+.source-review button:disabled { opacity: 0.45; cursor: default; }
+.source-review select { max-width: 100%; padding: 8px; color: var(--text-main); background: var(--bg-card); border: 1px solid var(--border-tech); }
+.source-clue { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0; }
+.source-clue span { flex: 1 1 180px; }
 /* 字体已改为 index.html 里的非阻塞 <link> 加载，此处不再用 @import 阻塞首屏 CSSOM */
 
 :root {

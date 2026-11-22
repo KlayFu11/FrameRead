@@ -86,7 +86,7 @@ public class MediaService {
         }
     }
 
-    public MediaFile saveUploadedMedia(String filename, String fileUrl, Long userId, String md5) {
+    public MediaFile saveUploadedMedia(String filename, String fileUrl, Long userId, String md5, String sha256) {
         MediaFile mediaFile = new MediaFile();
         mediaFile.setFilename(normalizeVideoFilename(filename));
         mediaFile.setFilePath(fileUrl);
@@ -94,6 +94,8 @@ public class MediaService {
         mediaFile.setUploadTime(LocalDateTime.now());
         mediaFile.setUserId(userId);
         mediaFile.setContentHash(md5);
+        mediaFile.setSourceType("LOCAL");
+        mediaFile.setSourceSha256(sha256);
         try {
             mediaFileMapper.insert(mediaFile);
             rememberContentHash(mediaFile.getId(), md5);

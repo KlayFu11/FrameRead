@@ -94,6 +94,8 @@ class UploadSessionMysqlIntegrationTest {
         service = new ChunkUploadService(store, objects, mediaService, properties);
         service.uploadChunk(id, 1, 2, chunk(4, 5), 9000021L);
         MediaFile first = service.complete(id, 9000021L);
+        assertEquals("LOCAL", first.getSourceType());
+        assertEquals("74f81fe167d99b4cb41d6d0ccda82278caee9f3e2f25d5e5a3936ff3dcec60d0", first.getSourceSha256());
         assertEquals(first.getId(), service.complete(id, 9000021L).getId());
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM media_files WHERE upload_id=?", Integer.class, id));
         assertArrayEquals(new byte[]{1, 2, 3, 4, 5}, bytes.get(first.getFilePath().substring("http://test/media/".length())));

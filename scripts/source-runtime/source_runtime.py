@@ -1,0 +1,226 @@
+import ipaddress
+import json
+import os
+import pathlib
+import resource
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+
+SPECIAL = ["0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
+           "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "192.168.0.0/16",
+           "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4"]
+
+
+def run(arguments, **kwargs):
+    return subprocess.run(arguments, check=True, timeout=10, capture_output=True, **kwargs)
+
+
+def configure(request):
+    if os.geteuid() != 0:
+        raise RuntimeError("root setup required")
+    denied = [ipaddress.ip_network(value, strict=False) for value in SPECIAL + request["deniedNetworks"]]
+    dns = [ipaddress.ip_address(value) for value in request["dnsServers"]]
+    if not dns or any(value.version != 4 or not value.is_global or any(value in network for network in denied if network.version == 4) for value in dns):
+        raise ValueError("invalid approved DNS")
+    routes = json.loads(run(["ip", "-j", "route", "show"]).stdout)
+    denied.extend(ipaddress.ip_network(route["dst"], strict=False) for route in routes if route.get("dst") not in {None, "default"})
+    denied.extend(ipaddress.ip_network(route["gateway"] + "/32") for route in routes if route.get("gateway"))
+    blocked = ", ".join(str(value) for value in denied if value.version == 4)
+    dns_set = ", ".join(str(value) for value in dns)
+    run(["ip", "netns", "add", "source"])
+    run(["ip", "link", "add", "source-host", "type", "veth", "peer", "name", "source-job"])
+    run(["ip", "link", "set", "source-job", "netns", "source"])
+    run(["ip", "address", "add", "10.203.0.1/30", "dev", "source-host"])
+    run(["ip", "link", "set", "source-host", "up"])
+    run(["ip", "-n", "source", "address", "add", "10.203.0.2/30", "dev", "source-job"])
+    run(["ip", "-n", "source", "link", "set", "source-job", "up"])
+    run(["ip", "-n", "source", "route", "add", "default", "via", "10.203.0.1"])
+    # IPv6 在该参考入口完全关闭；不能借由映射、过渡或链路本地地址出网。
+    run(["ip", "netns", "exec", "source", "ip", "-6", "route", "flush", "table", "all"])
+    pathlib.Path("/etc/netns/source").mkdir(parents=True, exist_ok=True)
+    pathlib.Path("/etc/netns/source/resolv.conf").write_text("".join(f"nameserver {value}\n" for value in dns) + "options timeout:2 attempts:1\n", encoding="utf-8")
+    forward = pathlib.Path("/proc/sys/net/ipv4/ip_forward")
+    if forward.read_text().strip() != "1":
+        forward.write_text("1")
+    parent_rules = f"""table inet frameread {{
+ set blocked {{ type ipv4_addr; flags interval; auto-merge; elements = {{ {blocked} }} }}
+ chain input {{ type filter hook input priority -150; policy accept; iifname \"source-host\" drop; }}
+ chain forward {{ type filter hook forward priority -150; policy drop;
+  meta nfproto ipv6 drop;
+  iifname \"source-host\" ip daddr @blocked drop;
+  iifname \"source-host\" ip saddr != 10.203.0.2 drop;
+  iifname \"source-host\" ip daddr {{ {dns_set} }} udp dport 53 accept;
+  iifname \"source-host\" ip daddr {{ {dns_set} }} tcp dport 53 accept;
+  iifname \"source-host\" tcp dport != 53 accept;
+  oifname \"source-host\" ct state established,related accept;
+ }}
+ chain postcheck {{ type filter hook postrouting priority 110; policy accept;
+  oifname != \"source-host\" ip daddr @blocked drop;
+ }}
+}}
+table ip frameread_nat {{
+ chain postrouting {{ type nat hook postrouting priority srcnat; policy accept;
+  ip saddr 10.203.0.2 oifname != \"source-host\" masquerade;
+ }}
+}}
+"""
+    child_rules = f"""table inet frameread {{
+ set blocked {{ type ipv4_addr; flags interval; auto-merge; elements = {{ {blocked} }} }}
+ chain input {{ type filter hook input priority -150; policy drop; ct state established,related accept; }}
+ chain output {{ type filter hook output priority -150; policy drop;
+  meta nfproto ipv6 drop;
+  ip daddr @blocked drop;
+  ip daddr {{ {dns_set} }} udp dport 53 accept;
+  ip daddr {{ {dns_set} }} tcp dport 53 accept;
+  tcp dport != 53 accept;
+ }}
+}}
+"""
+    run(["nft", "-f", "-"], input=parent_rules.encode())
+    run(["ip", "netns", "exec", "source", "nft", "-f", "-"], input=child_rules.encode())
+    # 实际检查规则已挂入子命名空间，不把配置文件存在当作隔离可用。
+    rules = run(["ip", "netns", "exec", "source", "nft", "list", "table", "inet", "frameread"]).stdout
+    if b"hook output" not in rules or b"policy drop" not in rules:
+        raise RuntimeError("missing egress boundary")
+
+
+def used_bytes():
+    total = 0
+    for base in (pathlib.Path("/work"), pathlib.Path("/task")):
+        for path in base.rglob("*"):
+            if path.is_symlink():
+                raise RuntimeError("symlink in source directory")
+            if path.is_file():
+                total += path.stat().st_size
+    return total
+
+
+def tool_limits(request):
+    resource.setrlimit(resource.RLIMIT_FSIZE, (request["finalMaxBytes"], request["finalMaxBytes"]))
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    os.umask(0o077)
+
+
+def stop_group(process):
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    process.wait(timeout=10)
+    remaining = run(["ip", "netns", "pids", "source"]).stdout.decode().split()
+    for pid in remaining:
+        try:
+            os.kill(int(pid), signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    for _ in range(40):
+        # PID 1 接管的下载器孙进程必须回收，僵尸进程不能误判为仍在运行。
+        while True:
+            try:
+                pid, _ = os.waitpid(-1, os.WNOHANG)
+                if pid == 0:
+                    break
+            except ChildProcessError:
+                break
+        if not run(["ip", "netns", "pids", "source"]).stdout.strip():
+            return
+        time.sleep(0.05)
+    raise RuntimeError("source process tree not settled")
+
+
+def drain_log(process, logfile, maximum, exceeded):
+    with logfile.open("wb") as output:
+        used = 0
+        while True:
+            block = process.stdout.read(4096)
+            if not block:
+                return
+            remaining = maximum - used
+            if len(block) > remaining:
+                output.write(block[:max(0, remaining)])
+                exceeded.set()
+                return
+            output.write(block)
+            used += len(block)
+
+
+def main():
+    result = {"ok": False, "reason": "SOURCE_FETCH_UNAVAILABLE"}
+    process = None
+    phase = "request"
+    try:
+        request_path = pathlib.Path("/task/source-request.json")
+        if request_path.stat().st_size > 65536:
+            raise ValueError("request exceeded")
+        request = json.loads(request_path.read_text(encoding="utf-8"))
+        if request["mode"] not in {"inspect", "download", "probe"} or request["deadline"] <= time.time() * 1000:
+            raise ValueError("invalid operation")
+        phase = "network"
+        configure(request)
+        phase = "worker"
+        os.chmod("/work", 0o777)
+        work_request = pathlib.Path("/work/request.json")
+        work_request.write_text(json.dumps(request), encoding="utf-8")
+        os.chmod(work_request, 0o644)
+        logfile = pathlib.Path("/work/tool.log")
+        exceeded = threading.Event()
+        process = subprocess.Popen(["ip", "netns", "exec", "source", "setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", "--no-new-privs", "python", "/opt/source_worker.py"],
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                       env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/work", "TMPDIR": "/work", "LANG": "C.UTF-8"},
+                                       start_new_session=True, preexec_fn=lambda: tool_limits(request))
+        reader = threading.Thread(target=drain_log, args=(process, logfile, request["logMaxBytes"], exceeded), daemon=True)
+        reader.start()
+        violated = False
+        while process.poll() is None:
+            if time.time() * 1000 >= request["deadline"]:
+                result["reason"] = "SOURCE_TIMEOUT"
+                violated = True
+                break
+            if exceeded.is_set() or used_bytes() > request["taskMaxBytes"]:
+                violated = True
+                break
+            time.sleep(0.1)
+        stop_group(process)
+        reader.join(timeout=5)
+        if reader.is_alive() or exceeded.is_set():
+            violated = True
+        process = None
+        output = pathlib.Path("/work/worker-result.json")
+        if not violated and output.is_file() and not output.is_symlink() and output.stat().st_size <= request["metadataMaxBytes"]:
+            result = json.loads(output.read_text(encoding="utf-8"))
+        if result.get("ok") and request["mode"] == "download":
+            filename = result.get("file", "")
+            if filename not in {"video.mp4", "video.mov", "video.mkv", "video.avi", "video.webm", "video.m4v"}:
+                raise ValueError("invalid final file")
+            final = pathlib.Path("/work") / filename
+            if not final.is_file() or final.is_symlink() or final.stat().st_size == 0:
+                raise ValueError("missing final file")
+            if final.stat().st_size > request["finalMaxBytes"]:
+                result = {"ok": False, "reason": "MEDIA_TOO_LARGE"}
+            else:
+                # 源文件和导出复制合计受任务上限约束，不能只限制最终文件。
+                if used_bytes() + final.stat().st_size > request["taskMaxBytes"]:
+                    raise ValueError("task budget")
+                shutil.copyfile(final, pathlib.Path("/task") / filename, follow_symlinks=False)
+        result["boundary"] = "netns-nftables-v1"
+    except Exception as failure:
+        # 只保留固定阶段和异常类型，原异常可能包含带签名的来源材料。
+        result = {"ok": False, "reason": "SOURCE_FETCH_UNAVAILABLE", "phase": phase, "failureType": type(failure).__name__}
+    finally:
+        if process is not None:
+            try:
+                stop_group(process)
+            except Exception:
+                # Docker PID namespace 的停止确认仍由宿主执行器核对，失败不得发布成功结果。
+                result = {"ok": False, "reason": "SOURCE_FETCH_UNAVAILABLE"}
+        pathlib.Path("/task/source-result.json").write_text(json.dumps(result, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+    return 0 if result.get("ok") else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
