@@ -8,6 +8,15 @@ test('识别 B 站视频页并保留查询参数', () => {
   assert.equal(parsed.url, 'https://www.bilibili.com/video/BV1xx411c7mD?p=2&spm_id_from=333')
 })
 
+test('识别简体路径的视频页，定位仍区分同视频的不同 P', () => {
+  const regional = 'https://www.bilibili.com/zh-Hans/video/BV1xx411c7mD/?p=2&spm_id_from=333'
+  assert.deepEqual(parseVideoUrl(regional), { ok: true, url: regional })
+  assert.equal(videoKey(regional), 'bilibili:bv1xx411c7mD:p2')
+  assert.equal(isSameVideo(regional, 'https://www.bilibili.com/video/BV1xx411c7mD?p=2'), true)
+  assert.equal(isSameVideo(regional, 'https://www.bilibili.com/video/BV1xx411c7mD?p=1'), false)
+  assert.equal(parseVideoUrl(regional.replace('/zh-Hans/', '/unrelated/')).ok, false)
+})
+
 test('识别 B 站移动端与短链域名', () => {
   assert.equal(parseVideoUrl('https://m.bilibili.com/video/BV1xx411c7mD').ok, true)
   assert.equal(parseVideoUrl('https://b23.tv/ab12cd3').ok, true)

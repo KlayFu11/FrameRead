@@ -38,6 +38,7 @@ test('journal bounds lifetime and count; legacy account never writes storage', a
 test('safe hints never retain signed input; known stage errors differ from uncertain persistence', () => {
   assert.equal(safeSourceHint('https://youtube.com/watch?v=abcdefghijk&signature=secret'), 'youtube:abcdefghijk')
   assert.equal(safeSourceHint('https://www.bilibili.com/video/BV1234567890?p=2&token=secret'), 'bilibili:BV1234567890:p2')
+  assert.equal(safeSourceHint('https://www.bilibili.com/zh-Hans/video/BV1234567890/?p=2&token=secret'), 'bilibili:BV1234567890:p2')
   assert.equal(needsImportReconciliation({ status: 503, reason: 'SOURCE_FETCH_UNAVAILABLE' }), false)
   assert.equal(needsImportReconciliation({ status: 503, reason: 'SOURCE_PERSISTENCE_FAILED' }), true)
   assert.equal(needsImportReconciliation(new Error('lost response')), true)

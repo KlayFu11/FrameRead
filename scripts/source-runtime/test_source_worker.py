@@ -1,9 +1,15 @@
+import http.server
+import json
+import os
 import pathlib
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
+from unittest.mock import patch
 
+import source_worker
 from source_worker import validate_video
 
 
@@ -19,6 +25,96 @@ class DownloadedVideoTest(unittest.TestCase):
             subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=16x16:d=0.1", "-y", str(path)],
                            check=True, timeout=10, capture_output=True)
             self.assertTrue(validate_video(path, time.time() + 10))
+
+
+class SourceMetadataTest(unittest.TestCase):
+    def inspect(self, info):
+        request = {"mode": "inspect", "httpSeconds": 30, "finalMaxBytes": 2147483648,
+                   "metadataMaxBytes": 1048576, "url": "https://www.youtube.com/watch?v=abcdefghijk"}
+        with patch.object(pathlib.Path, "read_text", return_value=json.dumps(request)), \
+                patch.object(pathlib.Path, "write_text") as write, \
+                patch.object(source_worker.os, "chdir"), \
+                patch.object(source_worker, "BoundedYoutubeDL") as downloader:
+            tool = downloader.return_value.__enter__.return_value
+            tool.extract_info.return_value = info
+            tool.sanitize_info.side_effect = lambda value: value
+            source_worker.main()
+        return json.loads(write.call_args.args[0])
+
+    def test_unneeded_large_caption_material_does_not_reject_single_video_identity(self):
+        result = self.inspect({"id": "abcdefghijk", "title": "Public video", "duration": 45,
+                               "automatic_captions": {"unused": "x" * 12000000},
+                               "http_headers": {"Authorization": "private-test-value"}})
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["metadata"]["id"], "abcdefghijk")
+        self.assertEqual(result["metadata"]["duration"], 45)
+        self.assertNotIn("automatic_captions", result["metadata"])
+        self.assertNotIn("http_headers", result["metadata"])
+        self.assertLessEqual(len(json.dumps(result).encode("utf-8")), 1048576)
+
+    def test_projected_metadata_is_still_bounded_and_requires_finite_values(self):
+        for info in ({"id": "abcdefghijk", "title": "界" * 400000},
+                     {"id": "abcdefghijk", "duration": float("nan")}):
+            with self.subTest(field=next(key for key in info if key != "id")):
+                result = self.inspect(info)
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["reason"], "SOURCE_RESOLUTION_FAILED")
+
+
+class SourceRangeDownloadTest(unittest.TestCase):
+    def test_native_downloader_uses_range_and_preserves_actual_video_bytes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = pathlib.Path(directory) / "fixture.mp4"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=16x16:d=0.2",
+                            "-y", str(fixture)], check=True, timeout=10, capture_output=True)
+            content = fixture.read_bytes()
+            observed = []
+
+            class RangeOnlyVideo(http.server.BaseHTTPRequestHandler):
+                def log_message(self, *args):
+                    pass
+
+                def do_GET(self):
+                    header = self.headers.get("Range")
+                    observed.append(header)
+                    if not header:
+                        self.send_error(567)
+                        return
+                    start, end = header.removeprefix("bytes=").split("-", 1)
+                    start = int(start)
+                    end = min(int(end) if end else len(content) - 1, len(content) - 1)
+                    body = content[start:end + 1]
+                    self.send_response(206)
+                    self.send_header("Content-Type", "video/mp4")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{len(content)}")
+                    self.end_headers()
+                    self.wfile.write(body)
+
+            server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), RangeOnlyVideo)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            previous_directory = pathlib.Path.cwd()
+            try:
+                url = f"http://127.0.0.1:{server.server_port}/video.mp4"
+                request = {"mode": "download", "httpSeconds": 3, "finalMaxBytes": 2147483648,
+                           "metadataMaxBytes": 1048576, "url": url, "deadline": (time.time() + 20) * 1000}
+                pathlib.Path("/work/request.json").write_text(json.dumps(request), encoding="utf-8")
+                info = {"id": "range-fixture", "title": "Range fixture", "webpage_url": url,
+                        "formats": [{"format_id": "http", "url": url, "ext": "mp4",
+                                     "vcodec": "avc1", "acodec": "none", "height": 16}]}
+                with patch.object(source_worker.BoundedYoutubeDL, "extract_info", return_value=info):
+                    source_worker.main()
+                result = json.loads(pathlib.Path("/work/worker-result.json").read_text(encoding="utf-8"))
+                self.assertTrue(result["ok"], result)
+                self.assertTrue(observed)
+                self.assertTrue(all(header and header.startswith("bytes=") for header in observed))
+                self.assertEqual(pathlib.Path("/work/video.mp4").read_bytes(), content)
+            finally:
+                os.chdir(previous_directory)
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=5)
 
 
 if __name__ == "__main__":

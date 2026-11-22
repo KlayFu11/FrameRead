@@ -17,7 +17,7 @@ export function safeSourceHint(input) {
   try {
     const url = new URL(input)
     if (/(^|\.)bilibili\.com$/.test(url.hostname)) {
-      const id = /^\/video\/(BV[\w]{10}|av\d+)\/?$/.exec(url.pathname)?.[1]
+      const id = /^\/(?:zh-Hans\/)?video\/(BV[\w]{10}|av\d+)\/?$/.exec(url.pathname)?.[1]
       const part = Number(url.searchParams.get('p') || 1)
       if (id && Number.isSafeInteger(part) && part > 0) return `bilibili:${id}:p${part}`
     }

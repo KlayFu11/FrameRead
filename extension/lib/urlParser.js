@@ -36,7 +36,7 @@ export function parseVideoUrl(rawUrl) {
   if (BILI_HOST.test(url.hostname)) {
     // b23.tv 是 B 站短链，任意路径都指向视频，直接放行。
     if (url.hostname.endsWith('b23.tv')) return { ok: true, url: url.href }
-    if (url.pathname.startsWith('/video/')) return { ok: true, url: url.href }
+    if (/^\/(?:zh-Hans\/)?video\//.test(url.pathname)) return { ok: true, url: url.href }
     return { ok: false }
   }
   if (YOUTUBE_HOST.test(url.hostname)) {
@@ -74,7 +74,7 @@ export function videoKey(rawUrl) {
 
   if (BILI_HOST.test(url.hostname)) {
     if (url.hostname.endsWith('b23.tv')) return null
-    const match = /^\/video\/((?:BV[\w]+)|(?:av\d+))\/?$/i.exec(url.pathname)
+    const match = /^\/(?:zh-Hans\/)?video\/((?:BV[\w]+)|(?:av\d+))\/?$/i.exec(url.pathname)
     const part = Number(url.searchParams.get('p') || 1)
     if (!match || !Number.isSafeInteger(part) || part < 1) return null
     // BV 编码大小写敏感，且分 P 对应不同视频内容；只忽略追踪/时间参数。

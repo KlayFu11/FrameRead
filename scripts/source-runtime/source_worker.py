@@ -85,6 +85,8 @@ def main():
         "file_access_retries": 0,
         "skip_unavailable_fragments": False,
         "hls_prefer_native": True,
+        # 原生分段下载发送 Range，兼容平台 CDN，并使单次读取受 HTTP 期限约束。
+        "http_chunk_size": 4 * 1024 * 1024,
         "max_filesize": request["finalMaxBytes"],
         "format": "bv*[vcodec^=avc1][ext=mp4][height<=1080]+ba[acodec^=mp4a][ext=m4a]/b[ext=mp4]/bestvideo+bestaudio/best",
         "merge_output_format": "mp4",
@@ -109,10 +111,10 @@ def main():
                 if mode == "download":
                     info = downloader.process_ie_result(info, download=True)
                 # 不把下载地址、HTTP 头、字幕轨道及工具完整信息带出工程边界。
-                encoded = json.dumps(downloader.sanitize_info(info), ensure_ascii=False, allow_nan=False).encode("utf-8")
+                metadata = {key: info.get(key) for key in ("id", "webpage_url", "extractor_key", "title", "duration", "cid", "is_live")}
+                encoded = json.dumps(metadata, ensure_ascii=False, allow_nan=False).encode("utf-8")
                 if len(encoded) > request["metadataMaxBytes"]:
                     raise ValueError("metadata budget")
-                metadata = {key: info.get(key) for key in ("id", "webpage_url", "extractor_key", "title", "duration", "cid", "is_live")}
                 result = {"ok": True, "metadata": metadata}
                 if mode == "download":
                     files = [item for item in pathlib.Path("/work").glob("video.*") if item.suffix.lower() in {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v"} and item.is_file() and not item.is_symlink()]

@@ -72,6 +72,29 @@ class SourceServiceTest {
     }
 
     @Test
+    void localizedBilibiliPathPreservesTheSelectedPartAndCanonicalMember() throws Exception {
+        SourceHttp http = (uri, deadline) -> {
+            assertEquals("https://api.bilibili.com/x/web-interface/view?bvid=BV1xx411c7mD", uri.toString());
+            return new SourceHttp.Reply(uri, 200, "{\"code\":0,\"data\":{\"bvid\":\"BV1xx411c7mD\",\"pages\":[{\"page\":1,\"cid\":101},{\"page\":2,\"cid\":202,\"part\":\"Part two\",\"duration\":15}]}}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        };
+        SourceExecutor tool = new NeverRun() {
+            @Override public JsonNode inspect(String url, Path target, Instant deadline) {
+                assertEquals("https://www.bilibili.com/video/BV1xx411c7mD?p=2", url);
+                return json.createObjectNode().put("id", "BV1xx411c7mD_p2")
+                        .put("webpage_url", "https://www.bilibili.com/video/BV1xx411c7mD?p=2");
+            }
+        };
+        ResolvedSource source = new SourceService(new SourceProperties(), http, tool).resolve(
+                "https://www.bilibili.com/zh-Hans/video/BV1xx411c7mD/?spm_id_from=333&p=2",
+                directory, Instant.now().plusSeconds(30));
+        assertEquals("https://www.bilibili.com/video/BV1xx411c7mD?p=2", source.identity().canonicalUrl());
+        assertEquals("BV1xx411c7mD", source.identity().videoId());
+        assertEquals(2, source.identity().part());
+        assertEquals("202", source.identity().memberId());
+        assertEquals("BV1xx411c7mD_p2", source.downloadId());
+    }
+
+    @Test
     void genericSignedInputPersistsOnlyHostAndWrongToolMemberCannotBePublished() throws Exception {
         JsonNode data = json.readTree("{\"id\":\"opaque-id\",\"title\":\"Direct sample\"}");
         SourceExecutor tool = new NeverRun() {

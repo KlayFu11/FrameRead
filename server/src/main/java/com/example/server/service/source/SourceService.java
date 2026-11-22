@@ -23,7 +23,7 @@ import java.util.regex.Pattern;
 
 @Service
 public class SourceService {
-    private static final Pattern BILIBILI = Pattern.compile("^/video/(BV[0-9A-Za-z]{10}|av[1-9][0-9]*)(?:/)?$");
+    private static final Pattern BILIBILI = Pattern.compile("^/(?:zh-Hans/)?video/(BV[0-9A-Za-z]{10}|av[1-9][0-9]*)(?:/)?$");
     private static final Pattern YOUTUBE_ID = Pattern.compile("[A-Za-z0-9_-]{11}");
     private final SourceProperties properties;
     private final SourceNetworkPolicy policy;

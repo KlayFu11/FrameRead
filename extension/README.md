@@ -28,7 +28,9 @@
 | 后端地址 | `lib/config.js` 的 `API_BASE`（默认 `http://127.0.0.1:9090`，改完在 `chrome://extensions` 点「重新加载」） |
 | 新增站点识别 | `lib/urlParser.js` |
 
-`host_permissions` 已放行 `http://127.0.0.1:9090/*`，扩展页面请求直接绕过 CORS，后端无需改动。后端换端口/域名时同步更新 manifest.json 的 `host_permissions`。
+`host_permissions` 已放行 `http://127.0.0.1:9090/*`。后端仍会校验请求的 Origin；在 `chrome://extensions` 查看本次加载的实际扩展 ID，将 `chrome-extension://<实际扩展ID>` 追加到本地 `.env` 的 `CORS_ALLOWED_ORIGINS`，保留已有 Web 地址，重新加载配置并重启后端。Windows 加载方式见[本地启动](../docs/deployment/windows-local.md#启动)。不要把占位符原样写入配置。后端换端口/域名时同步更新 manifest.json 的 `host_permissions`。
+
+S3 本机验证中，未配置该 origin 的真实扩展登录返回 `403 Invalid CORS request`；只为验证实例加入实际 origin 后，登录、真实来源导入与核对通过。当前分层结果和未通过项见 [S3 执行记录](../.scratch/frameread-v1/s3-execution.md)。
 
 ## 目录结构
 
