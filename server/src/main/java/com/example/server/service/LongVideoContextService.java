@@ -153,7 +153,7 @@ public class LongVideoContextService {
         } else {
             // 超预算时按时间轴等步长抽样，保证概览覆盖全片而不是只保留前段。
             int step = ordered.size();
-            for (int candidateStep = ordered.size(); candidateStep >= 1; candidateStep--) {
+            for (int candidateStep = 1; candidateStep <= ordered.size(); candidateStep++) {
                 if (sampledCharacterCount(ordered, candidateStep) <= MAX_CONTEXT_CHARS) {
                     step = candidateStep;
                     break;

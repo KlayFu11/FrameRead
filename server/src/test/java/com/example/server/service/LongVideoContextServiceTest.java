@@ -87,10 +87,12 @@ class LongVideoContextServiceTest {
         LongVideoContextService service = new LongVideoContextService(
                 mock(AgentTelemetry.class), checkpoints, chunking, retrieval);
 
-        String text = "证据".repeat(5_000);
+        String text = "证据".repeat(4_000);
         List<VideoContext.VideoSegment> segments = List.of(
-                new VideoContext.VideoSegment(0, 120_000, text, List.of(), List.of()),
-                new VideoContext.VideoSegment(120_000, 240_000, text, List.of(), List.of()),
+                new VideoContext.VideoSegment(0, 60_000, text, List.of(), List.of()),
+                new VideoContext.VideoSegment(60_000, 120_000, text, List.of(), List.of()),
+                new VideoContext.VideoSegment(120_000, 180_000, text, List.of(), List.of()),
+                new VideoContext.VideoSegment(180_000, 240_000, text, List.of(), List.of()),
                 new VideoContext.VideoSegment(240_000, 360_000, text, List.of(), List.of()));
         VideoContext context = new VideoContext("lesson.mp4", "概览", segments);
         String fingerprint = "b".repeat(64);
@@ -102,9 +104,11 @@ class LongVideoContextServiceTest {
 
         VideoContext selected = service.selectRelevant(42L, context, snapshot);
 
-        assertEquals(2, selected.segments().size());
+        assertEquals(3, selected.segments().size());
         assertTrue(selected.segments().stream().anyMatch(segment -> segment.startMs() == 240_000),
                 "概览超预算时仍必须覆盖时间轴尾部");
+        assertTrue(selected.segments().stream().anyMatch(segment -> segment.startMs() == 120_000),
+                "预算允许时应保留更多时间轴采样点");
     }
 
     @Test

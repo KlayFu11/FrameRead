@@ -495,7 +495,8 @@ public class DeepSeekUtils {
         try {
             future = modelCallExecutor.submit(() -> chatModel.chat(request));
         } catch (RejectedExecutionException e) {
-            AgentExecutionBudget.recordUnknown("model");
+            // 供应商未被调用，属于已知零用量，不能记成成本未知。
+            AgentExecutionBudget.recordUsage("model", 0, 0, true);
             throw new RetriableException("模型调用线程池繁忙", e);
         }
         try {
@@ -567,13 +568,17 @@ public class DeepSeekUtils {
             try {
                 ChatResponse response = invokeModel(request);
                 AiMessage aiMessage = response == null ? null : response.aiMessage();
-                if (aiMessage == null) throw new RetriableException("模型返回空响应");
+                if (aiMessage == null) {
+                    AgentExecutionBudget.recordUnknown("model");
+                    throw new RetriableException("模型返回空响应");
+                }
                 String responseText = aiMessage.hasToolExecutionRequests()
                         ? aiMessage.toolExecutionRequests().stream()
                         .map(tool -> tool.name() + ":" + tool.arguments())
                         .collect(Collectors.joining("\n"))
                         : aiMessage.text();
                 if (responseText == null || responseText.isBlank()) {
+                    AgentExecutionBudget.recordUnknown("model");
                     throw new RetriableException("模型返回空响应");
                 }
                 telemetry.modelCall(stage, prompt, responseText,
