@@ -100,8 +100,9 @@ def main():
         "getcomments": False,
         "writesubtitles": False,
         "writeautomaticsub": False,
+        "listsubtitles": mode == "inspect-subtitles",
     }
-    result = {"ok": False, "reason": "SOURCE_RESOLUTION_FAILED" if mode == "inspect" else "MEDIA_DOWNLOAD_FAILED"}
+    result = {"ok": False, "reason": "MEDIA_DOWNLOAD_FAILED" if mode == "download" else "SOURCE_RESOLUTION_FAILED"}
     try:
         with BoundedYoutubeDL(options, http_seconds=request["httpSeconds"]) as downloader:
             info = downloader.extract_info(request["url"], download=False)
@@ -110,8 +111,19 @@ def main():
             else:
                 if mode == "download":
                     info = downloader.process_ie_result(info, download=True)
-                # 不把下载地址、HTTP 头、字幕轨道及工具完整信息带出工程边界。
+                # 常规导入仅交接身份，不带出下载地址、HTTP 头或工具完整信息。
                 metadata = {key: info.get(key) for key in ("id", "webpage_url", "extractor_key", "title", "duration", "cid", "is_live")}
+                if mode == "inspect-subtitles":
+                    # 枚举仅交接私有获取描述，原件由上下文选择一轨后按需读取。
+                    for group in ("subtitles", "automatic_captions"):
+                        values = info.get(group) or {}
+                        if not isinstance(values, dict):
+                            raise ValueError("invalid subtitle metadata")
+                        metadata[group] = {
+                            language: [{key: track[key] for key in ("ext", "url") if key in track}
+                                       for track in tracks if isinstance(track, dict)]
+                            for language, tracks in values.items() if isinstance(language, str) and isinstance(tracks, list)
+                        }
                 encoded = json.dumps(metadata, ensure_ascii=False, allow_nan=False).encode("utf-8")
                 if len(encoded) > request["metadataMaxBytes"]:
                     raise ValueError("metadata budget")

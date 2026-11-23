@@ -28,8 +28,8 @@ class DownloadedVideoTest(unittest.TestCase):
 
 
 class SourceMetadataTest(unittest.TestCase):
-    def inspect(self, info):
-        request = {"mode": "inspect", "httpSeconds": 30, "finalMaxBytes": 2147483648,
+    def inspect(self, info, mode="inspect"):
+        request = {"mode": mode, "httpSeconds": 30, "finalMaxBytes": 2147483648,
                    "metadataMaxBytes": 1048576, "url": "https://www.youtube.com/watch?v=abcdefghijk"}
         with patch.object(pathlib.Path, "read_text", return_value=json.dumps(request)), \
                 patch.object(pathlib.Path, "write_text") as write, \
@@ -39,6 +39,8 @@ class SourceMetadataTest(unittest.TestCase):
             tool.extract_info.return_value = info
             tool.sanitize_info.side_effect = lambda value: value
             source_worker.main()
+            tool.extract_info.assert_called_once_with(request["url"], download=False)
+            tool.process_ie_result.assert_not_called()
         return json.loads(write.call_args.args[0])
 
     def test_unneeded_large_caption_material_does_not_reject_single_video_identity(self):
@@ -59,6 +61,22 @@ class SourceMetadataTest(unittest.TestCase):
                 result = self.inspect(info)
                 self.assertFalse(result["ok"])
                 self.assertEqual(result["reason"], "SOURCE_RESOLUTION_FAILED")
+
+    def test_caption_enumeration_exposes_only_bounded_track_descriptors(self):
+        result = self.inspect({"id": "abcdefghijk", "subtitles": {
+            "zh-Hans": [{"ext": "vtt", "url": "https://captions.example.com/one?sig=temporary",
+                         "http_headers": {"Authorization": "must-not-leave-tool"}}]},
+            "automatic_captions": {"en": [{"ext": "json3", "url": "https://captions.example.com/two"}]}}, "inspect-subtitles")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["metadata"]["subtitles"]["zh-Hans"][0],
+                         {"ext": "vtt", "url": "https://captions.example.com/one?sig=temporary"})
+        self.assertNotIn("must-not-leave-tool", json.dumps(result))
+        self.assertIn("en", result["metadata"]["automatic_captions"])
+
+    def test_caption_enumeration_does_not_truncate_oversized_metadata_into_success(self):
+        result = self.inspect({"id": "abcdefghijk", "subtitles": {
+            "en": [{"ext": "vtt", "url": "https://captions.example.com/" + "x" * 1200000}]}}, "inspect-subtitles")
+        self.assertFalse(result["ok"])
 
 
 class SourceRangeDownloadTest(unittest.TestCase):

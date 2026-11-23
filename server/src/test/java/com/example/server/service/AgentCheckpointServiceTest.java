@@ -3,6 +3,7 @@ package com.example.server.service;
 import com.example.server.dto.AgentState;
 import com.example.server.dto.AnalysisMode;
 import com.example.server.dto.TaskStage;
+import com.example.server.dto.VideoContext;
 import com.example.server.repository.AgentCheckpointRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -13,6 +14,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -20,6 +22,24 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 class AgentCheckpointServiceTest {
+
+    @Test
+    void sharedContextProjectionPreservesFixedBindingWithoutTheExecutionGoal() {
+        AgentCheckpointRepository repository = mock(AgentCheckpointRepository.class);
+        AgentCheckpointService service = new AgentCheckpointService(mock(StringRedisTemplate.class),
+                new ObjectMapper(), repository, mock(MediaLifecycleService.class));
+        VideoContext.MaterialBinding binding = new VideoContext.MaterialBinding("a".repeat(64),
+                "media:fixed-materials", "SUBTITLE", "CUE");
+        VideoContext original = new VideoContext("media:7", "current goal", List.of(), binding);
+        service.saveContext(7L, original);
+        ArgumentCaptor<Object> saved = ArgumentCaptor.forClass(Object.class);
+        verify(repository).write(eq(7L), anyString(), anyString(), anyString(), eq("context"),
+                eq(TaskStage.CONTEXT_COMPLETED), saved.capture());
+        VideoContext projection = (VideoContext) saved.getValue();
+        assertEquals("", projection.userGoal());
+        assertEquals(binding, projection.binding());
+        assertEquals("current goal", original.userGoal());
+    }
 
     @Test
     void persistsRevisionBeforeReplacingGoalCheckpoints() {

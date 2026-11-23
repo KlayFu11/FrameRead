@@ -26,11 +26,20 @@ public interface MediaFileMapper extends BaseMapper<MediaFile> {
             "WHERE id=#{row.id} AND lifecycle_version=#{version}")
     int saveLifecycle(@Param("row") MediaFile row, @Param("version") long version);
 
+    @Update("UPDATE media_files SET fixed_materials_fingerprint=#{fingerprint}, " +
+            "fixed_materials_attempt_id=#{attempt}, fixed_materials_adoption=#{adoption}, " +
+            "fixed_materials_at=CURRENT_TIMESTAMP(3) WHERE id=#{id} AND deleted=0 " +
+            "AND fixed_materials_fingerprint IS NULL")
+    int adoptMaterials(@Param("id") Long id, @Param("attempt") String attempt,
+                       @Param("fingerprint") String fingerprint, @Param("adoption") String adoption);
+
     @Update("UPDATE media_files SET filename='', file_path='', content_hash=NULL, ai_summary=NULL, " +
-            "transcript_text=NULL, cover_url=NULL, source_identity=NULL, source_sha256=NULL WHERE id=#{id} AND deleted=1")
+            "transcript_text=NULL, cover_url=NULL, source_identity=NULL, source_sha256=NULL, " +
+            "fixed_materials_fingerprint=NULL, fixed_materials_attempt_id=NULL, " +
+            "fixed_materials_adoption=NULL, fixed_materials_at=NULL WHERE id=#{id} AND deleted=1")
     int clearDeletedPayload(@Param("id") Long id);
 
-    @Select("SELECT id FROM media_files WHERE deleted=1 AND cleanup_status='PENDING' " +
+    @Select("SELECT id FROM media_files WHERE cleanup_status='PENDING' " +
             "AND cleanup_next_at <= #{now} ORDER BY cleanup_next_at,id LIMIT #{limit}")
     List<Long> findCleanupDue(@Param("now") LocalDateTime now, @Param("limit") int limit);
 }

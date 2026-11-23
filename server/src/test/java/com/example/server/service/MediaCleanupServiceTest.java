@@ -87,4 +87,64 @@ class MediaCleanupServiceTest {
         cleanup.cleanupNow(42L);
         assertEquals("DONE", row.getCleanupStatus());
     }
+
+    @Test
+    void liveAbandonedCandidateIsDurableAndUnknownWriteCannotBeCompletedByExpiry() {
+        MediaCleanupService cleanup = cleanup(1);
+        row.setDeleted(false);
+        String token = lifecycle.reserveCandidate(42L, "attempt", new MediaCleanupResource("OBJECT", "candidate"),
+                java.time.Duration.ofSeconds(120));
+        lifecycle.settleCandidate(42L, token, false);
+        lifecycle.abandonCandidates(42L, "attempt");
+        cleanup.cleanupNow(42L);
+        verify(handler, never()).clean(any(), any());
+        assertEquals("UNSETTLED", row.getCleanupStatus());
+        assertFalse(lifecycle.manifest(row).items.getFirst().done);
+        lifecycle.settleCandidate(42L, token, true);
+        cleanup.cleanupNow(42L);
+        verify(handler).clean(42L, "candidate");
+        assertEquals("DONE", row.getCleanupStatus());
+    }
+
+    @Test
+    void liveCandidateFailureBudgetSurvivesWorkerRestartAndMaintenanceReset() {
+        var cleanup = cleanup(1); row.setDeleted(false);
+        String token = lifecycle.reserveCandidate(42L, "attempt", new MediaCleanupResource("OBJECT", "candidate"),
+                java.time.Duration.ofSeconds(120));
+        lifecycle.settleCandidate(42L, token, true); lifecycle.abandonCandidates(42L, "attempt");
+        doThrow(new IllegalStateException("storage unavailable")).when(handler).clean(42L, "candidate");
+        cleanup.cleanupNow(42L);
+        assertEquals("EXHAUSTED", row.getCleanupStatus());
+        var restarted = new MediaCleanupService(mapper, lifecycle, transactions, List.of(handler), 1, 1);
+        restarted.cleanupNow(42L);
+        verify(handler, times(1)).clean(42L, "candidate");
+        restarted.retryExhausted(42L);
+        doNothing().when(handler).clean(42L, "candidate");
+        restarted.cleanupNow(42L);
+        assertEquals("DONE", row.getCleanupStatus());
+        assertFalse(row.getDeleted());
+    }
+
+    @Test
+    void expiredUnadoptedCandidateIsCollectedButAdoptedCandidateIsRetained() {
+        var cleanup = cleanup(5); row.setDeleted(false);
+        String token = lifecycle.reserveCandidate(42L, "old", new MediaCleanupResource("OBJECT", "candidate"),
+                java.time.Duration.ofSeconds(120));
+        lifecycle.settleCandidate(42L, token, true);
+        var manifest = lifecycle.manifest(row);
+        manifest.items.getFirst().attemptLeaseUntil = 0;
+        lifecycle.save(row, manifest);
+        cleanup.cleanupNow(42L);
+        verify(handler).clean(42L, "candidate");
+        assertEquals("DONE", row.getCleanupStatus());
+        String adopted = lifecycle.reserveCandidate(42L, "new", new MediaCleanupResource("OBJECT", "adopted"),
+                java.time.Duration.ofSeconds(120));
+        lifecycle.settleCandidate(42L, adopted, true);
+        lifecycle.adoptCandidates(row, "new", java.util.Set.of("adopted"));
+        cleanup.cleanupNow(42L);
+        verify(handler, never()).clean(42L, "adopted");
+        row.setDeleted(true); row.setCleanupStatus("PENDING");
+        cleanup.cleanupNow(42L);
+        verify(handler).clean(42L, "adopted");
+    }
 }

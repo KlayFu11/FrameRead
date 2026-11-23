@@ -127,6 +127,14 @@ public class MinioUtils {
         }
     }
 
+    /** 从受管 URL 读取对象，统一复用 URL/桶/对象名校验。 */
+    public void copyManagedFileTo(String fileUrl, OutputStream outputStream) {
+        if (!isManagedFile(fileUrl) || outputStream == null) {
+            throw new IllegalArgumentException("invalid managed MinIO file");
+        }
+        copyObjectTo(objectName(fileUrl), outputStream);
+    }
+
     public void removeFile(String fileUrl) {
         if (fileUrl == null || fileUrl.isBlank()) return;
         if (!isManagedFile(fileUrl)) return;

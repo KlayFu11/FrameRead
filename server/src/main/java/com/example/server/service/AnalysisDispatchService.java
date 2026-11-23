@@ -38,6 +38,7 @@ public class AnalysisDispatchService {
     private final TaskEventService taskEventService;
     private final String analysisTopic;
     private final MediaLifecycleService lifecycle;
+    private final FixedMaterialStore materials;
 
     public AnalysisDispatchService(AiService aiService,
                                    MediaService mediaService,
@@ -46,6 +47,7 @@ public class AnalysisDispatchService {
                                    RedissonClient redissonClient,
                                    TaskEventService taskEventService,
                                    MediaLifecycleService lifecycle,
+                                   FixedMaterialStore materials,
                                    @Value("${rocketmq.topic.video-analysis:video-analysis-topic}")
                                    String analysisTopic) {
         this.aiService = aiService;
@@ -55,6 +57,7 @@ public class AnalysisDispatchService {
         this.redissonClient = redissonClient;
         this.taskEventService = taskEventService;
         this.lifecycle = lifecycle;
+        this.materials = materials;
         this.analysisTopic = analysisTopic;
     }
 
@@ -67,6 +70,7 @@ public class AnalysisDispatchService {
         AnalysisMode resolvedMode = mode == null ? AnalysisMode.GENERAL : mode;
         Long mediaId = mediaFile.getId();
         mediaService.requireOwnedMedia(mediaId, mediaFile.getUserId());
+        if (revision != null) aiService.requireMaterialContext(mediaId);
         String action = revision == null
                 ? AnalysisTaskMsg.START_ANALYSIS
                 : AnalysisTaskMsg.REVISE_ANALYSIS;
@@ -85,9 +89,10 @@ public class AnalysisDispatchService {
             }
             // 旧结果先留着。消费者真正接手后再切 Checkpoint，MQ 投递失败时用户还有结果可看。
             if (revision != null) aiService.stageRevision(revision, resolvedMode);
-            rocketMQTemplate.convertAndSend(
-                    analysisTopic,
-                    new AnalysisTaskMsg(mediaId, action, contentHash, goal, resolvedMode.name()));
+            String admissionId = materials.admit(mediaId, goal, resolvedMode);
+            AnalysisTaskMsg message = new AnalysisTaskMsg(mediaId, action, contentHash, goal, resolvedMode.name());
+            message.setAdmissionId(admissionId);
+            rocketMQTemplate.convertAndSend(analysisTopic, message);
         } catch (RuntimeException e) {
             redisTemplate.delete(activeKey);
             if (revision != null) aiService.cancelStagedRevision(mediaId, goal, resolvedMode);

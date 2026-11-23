@@ -36,7 +36,7 @@ class AnalysisDispatchServiceTest {
         when(media.contentHash(anyLong())).thenReturn("a".repeat(32));
         RocketMQTemplate mq = mock(RocketMQTemplate.class);
         AnalysisDispatchService dispatch = new AnalysisDispatchService(mock(AiService.class), media, redis,
-                mq, redisson, mock(TaskEventService.class), activeLifecycle(), "analysis");
+                mq, redisson, mock(TaskEventService.class), activeLifecycle(), mock(FixedMaterialStore.class), "analysis");
         MediaFile first = new MediaFile(); first.setId(7L); first.setUserId(1L);
         MediaFile second = new MediaFile(); second.setId(8L); second.setUserId(2L);
 
@@ -58,7 +58,7 @@ class AnalysisDispatchServiceTest {
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
         RocketMQTemplate mq = mock(RocketMQTemplate.class);
         AnalysisDispatchService dispatch = new AnalysisDispatchService(mock(AiService.class), media, redis,
-                mq, mock(RedissonClient.class), mock(TaskEventService.class), activeLifecycle(), "analysis");
+                mq, mock(RedissonClient.class), mock(TaskEventService.class), activeLifecycle(), mock(FixedMaterialStore.class), "analysis");
         MediaFile record = new MediaFile(); record.setId(7L); record.setUserId(1L);
 
         assertThrows(java.util.NoSuchElementException.class,

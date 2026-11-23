@@ -16,5 +16,8 @@ public class MediaCleanupManifest {
         public boolean done;
         public String error;
         public String claim;
+        public String attemptId;
+        public String candidateState;
+        public long attemptLeaseUntil;
     }
 }

@@ -110,4 +110,26 @@ class PublicSourceHttpTest {
             }
         };
     }
+
+    @Test
+    void subtitleBodyUsesAnExplicitBoundWithoutRaisingTheMetadataBound() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        byte[] bytes = new byte[33];
+        server.createContext("/", exchange -> {
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        server.start();
+        try {
+            SourceProperties properties = new SourceProperties();
+            properties.setMetadataMaxBytes(32);
+            var http = new PublicSourceHttp(properties, loopbackOnlyForThisTest(properties),
+                    host -> List.of(InetAddress.getByName("127.0.0.1")));
+            URI uri = URI.create("http://captions.test:" + server.getAddress().getPort());
+            assertEquals(33, http.get(uri, Instant.now().plusSeconds(3), 64).body().length);
+            assertEquals("SOURCE_RESPONSE_TOO_LARGE", assertThrows(SourceException.class,
+                    () -> http.get(uri, Instant.now().plusSeconds(3))).reason());
+        } finally { server.stop(0); }
+    }
 }

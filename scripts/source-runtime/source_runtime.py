@@ -160,7 +160,7 @@ def main():
         if request_path.stat().st_size > 65536:
             raise ValueError("request exceeded")
         request = json.loads(request_path.read_text(encoding="utf-8"))
-        if request["mode"] not in {"inspect", "download", "probe"} or request["deadline"] <= time.time() * 1000:
+        if request["mode"] not in {"inspect", "inspect-subtitles", "download", "probe"} or request["deadline"] <= time.time() * 1000:
             raise ValueError("invalid operation")
         phase = "network"
         configure(request)

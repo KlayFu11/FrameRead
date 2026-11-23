@@ -114,7 +114,7 @@ public class AgentCheckpointService {
     }
 
     public void saveContext(Long mediaId, VideoContext context) {
-        VideoContext reusableContext = new VideoContext(context.source(), "", context.segments());
+        VideoContext reusableContext = context.withGoal("");
         checkpointRepository.write(mediaId, mediaCheckpoint("context"), mediaCheckpoint("stage"),
                 checkpointKey(mediaId), "context", TaskStage.CONTEXT_COMPLETED, reusableContext);
     }

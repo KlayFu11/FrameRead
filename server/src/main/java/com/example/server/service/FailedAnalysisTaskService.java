@@ -43,12 +43,14 @@ public class FailedAnalysisTaskService {
     private final TaskEventService taskEventService;
     private final String analysisTopic;
     private final MediaLifecycleService lifecycle;
+    private final FixedMaterialStore materials;
 
     public FailedAnalysisTaskService(FailedAnalysisTaskMapper taskMapper,
                                      RocketMQTemplate rocketMQTemplate,
                                      StringRedisTemplate redisTemplate,
                                      TaskEventService taskEventService,
                                      MediaLifecycleService lifecycle,
+                                     FixedMaterialStore materials,
                                      @Value("${rocketmq.topic.video-analysis:video-analysis-topic}")
                                      String analysisTopic) {
         this.taskMapper = taskMapper;
@@ -56,6 +58,7 @@ public class FailedAnalysisTaskService {
         this.redisTemplate = redisTemplate;
         this.taskEventService = taskEventService;
         this.lifecycle = lifecycle;
+        this.materials = materials;
         this.analysisTopic = analysisTopic;
     }
 
@@ -123,8 +126,10 @@ public class FailedAnalysisTaskService {
         boolean dispatched = false;
         try {
             redisTemplate.delete(AnalysisTaskKeys.attempts(taskScope, goalDigest));
-            rocketMQTemplate.convertAndSend(analysisTopic, new AnalysisTaskMsg(
-                    task.getMediaId(), task.getAction(), contentHash, task.getUserGoal(), mode.name()));
+            AnalysisTaskMsg replay = new AnalysisTaskMsg(
+                    task.getMediaId(), task.getAction(), contentHash, task.getUserGoal(), mode.name());
+            replay.setAdmissionId(materials.admit(task.getMediaId(), task.getUserGoal(), mode));
+            rocketMQTemplate.convertAndSend(analysisTopic, replay);
             dispatched = true;
             task.setStatus(STATUS_REQUEUED);
             task.setUpdatedAt(LocalDateTime.now());

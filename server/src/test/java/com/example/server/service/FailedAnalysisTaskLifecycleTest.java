@@ -27,7 +27,7 @@ class FailedAnalysisTaskLifecycleTest {
         RocketMQTemplate mq = mock(RocketMQTemplate.class);
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
         TaskEventService events = mock(TaskEventService.class);
-        FailedAnalysisTaskService service = new FailedAnalysisTaskService(mapper, mq, redis, events, lifecycle, "analysis");
+        FailedAnalysisTaskService service = new FailedAnalysisTaskService(mapper, mq, redis, events, lifecycle, mock(FixedMaterialStore.class), "analysis");
 
         assertThrows(NoSuchElementException.class, () -> service.replay(4L));
 

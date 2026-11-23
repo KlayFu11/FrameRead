@@ -63,8 +63,7 @@ public class MediaCleanupService {
 
     public void cleanupNow(Long mediaId) {
         MediaFile snapshot = mapper.selectTombstone(mediaId);
-        if (snapshot == null || !Boolean.TRUE.equals(snapshot.getDeleted())
-                || !"PENDING".equals(snapshot.getCleanupStatus())) return;
+        if (snapshot == null || !"PENDING".equals(snapshot.getCleanupStatus())) return;
         for (MediaCleanupManifest.Item item : lifecycle.manifest(snapshot).items) {
             Claim claim = claim(mediaId, item.token);
             if (claim == null) continue;
@@ -73,6 +72,8 @@ public class MediaCleanupService {
                 MediaCleanupHandler handler = handlers.get(claim.kind);
                 if (handler == null) throw new IllegalStateException("MissingCleanupHandler");
                 handler.clean(mediaId, claim.reference);
+                if (claim.candidate && handler instanceof ObjectMediaCleanupHandler objectHandler)
+                    objectHandler.confirmAbsent(claim.reference);
             } catch (RuntimeException e) {
                 // 外部异常可能带签名 URL 或连接信息，持久诊断只保存异常类型与根因类型。
                 Throwable root = e;
@@ -87,11 +88,13 @@ public class MediaCleanupService {
     public void retryExhausted(Long mediaId) {
         transactions.executeWithoutResult(status -> {
             MediaFile row = mapper.lockById(mediaId);
-            if (row == null || !Boolean.TRUE.equals(row.getDeleted())) throw new NoSuchElementException("已删除媒体不存在");
-            if (!"EXHAUSTED".equals(row.getCleanupStatus())) throw new IllegalStateException("仅允许重试耗尽的清理");
+            if (row == null || (!Boolean.TRUE.equals(row.getDeleted()) && lifecycle.manifest(row).items.stream()
+                    .noneMatch(i -> i.attemptId != null))) throw new NoSuchElementException("待清理媒体不存在");
+            if (!"EXHAUSTED".equals(row.getCleanupStatus()) && !"UNSETTLED".equals(row.getCleanupStatus()))
+                throw new IllegalStateException("仅允许重试耗尽或未结算的清理");
             MediaCleanupManifest manifest = lifecycle.manifest(row);
             for (MediaCleanupManifest.Item item : manifest.items) {
-                if (!item.done) {
+                if (!item.done && eligible(row, item, System.currentTimeMillis())) {
                     item.attempts = 0;
                     item.nextAt = 0;
                     item.claim = null;
@@ -106,17 +109,19 @@ public class MediaCleanupService {
     private Claim claim(Long mediaId, String token) {
         return transactions.execute(status -> {
             MediaFile row = mapper.lockById(mediaId);
-            if (row == null || !Boolean.TRUE.equals(row.getDeleted()) || !"PENDING".equals(row.getCleanupStatus())) return null;
+            if (row == null || !"PENDING".equals(row.getCleanupStatus())) return null;
             MediaCleanupManifest manifest = lifecycle.manifest(row);
             MediaCleanupManifest.Item item = find(manifest, token);
             long now = System.currentTimeMillis();
-            if (item == null || item.done || item.attempts >= maxAttempts || item.nextAt > now
+            if (item == null || !eligible(row, item, now) || item.done || item.attempts >= maxAttempts || item.nextAt > now
+                    || (item.attemptId != null && !item.settled)
                     || (!item.settled && item.leaseUntil > now)) return null;
+            if (item.attemptId != null && !"ADOPTED".equals(item.candidateState)) item.candidateState = "ABANDONED";
             item.attempts++;
             item.claim = UUID.randomUUID().toString();
             item.nextAt = now + CLAIM_MS;
             lifecycle.save(row, manifest);
-            return new Claim(item.token, item.claim, item.resource.kind(), item.resource.reference());
+            return new Claim(item.token, item.claim, item.resource.kind(), item.resource.reference(), item.attemptId != null);
         });
     }
 
@@ -138,14 +143,28 @@ public class MediaCleanupService {
     private void refresh(Long mediaId) {
         transactions.executeWithoutResult(status -> {
             MediaFile row = mapper.lockById(mediaId);
-            if (row == null || !Boolean.TRUE.equals(row.getDeleted()) || !"PENDING".equals(row.getCleanupStatus())) return;
+            if (row == null || !"PENDING".equals(row.getCleanupStatus())) return;
             MediaCleanupManifest manifest = lifecycle.manifest(row);
             long now = System.currentTimeMillis();
             long due = Long.MAX_VALUE;
             boolean pending = false;
             boolean exhausted = false;
+            boolean unsettled = false;
             for (MediaCleanupManifest.Item item : manifest.items) {
                 if (item.done) continue;
+                if (!eligible(row, item, now)) {
+                    if ("CANDIDATE".equals(item.candidateState)) {
+                        pending = true;
+                        due = Math.min(due, item.attemptLeaseUntil);
+                    }
+                    continue;
+                }
+                if (item.attemptId != null && !item.settled) {
+                    item.candidateState = "ABANDONED";
+                    item.error = "OBJECT_WRITE_UNSETTLED";
+                    unsettled = true;
+                    continue;
+                }
                 if (item.attempts >= maxAttempts && (item.claim == null || item.nextAt <= now)) {
                     exhausted = true;
                 } else {
@@ -153,7 +172,7 @@ public class MediaCleanupService {
                     due = Math.min(due, Math.max(item.nextAt, item.settled ? 0 : item.leaseUntil));
                 }
             }
-            row.setCleanupStatus(pending ? "PENDING" : exhausted ? "EXHAUSTED" : "DONE");
+            row.setCleanupStatus(pending ? "PENDING" : exhausted ? "EXHAUSTED" : unsettled ? "UNSETTLED" : "DONE");
             row.setCleanupNextAt(pending ? LocalDateTime.ofInstant(Instant.ofEpochMilli(Math.max(due, now)), ZoneId.systemDefault()) : null);
             lifecycle.save(row, manifest);
             if ("EXHAUSTED".equals(row.getCleanupStatus())) {
@@ -166,5 +185,11 @@ public class MediaCleanupService {
         return manifest.items.stream().filter(item -> Objects.equals(item.token, token)).findFirst().orElse(null);
     }
 
-    private record Claim(String token, String claim, String kind, String reference) { }
+    private boolean eligible(MediaFile row, MediaCleanupManifest.Item item, long now) {
+        return Boolean.TRUE.equals(row.getDeleted()) || (item.attemptId != null
+                && ("ABANDONED".equals(item.candidateState)
+                || ("CANDIDATE".equals(item.candidateState) && item.attemptLeaseUntil <= now)));
+    }
+
+    private record Claim(String token, String claim, String kind, String reference, boolean candidate) { }
 }

@@ -10,9 +10,8 @@ import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
-
 import java.util.List;
-
+import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -24,122 +23,188 @@ class VideoAnalysisConsumerTest {
     private final MediaService media = mock(MediaService.class);
     private final TaskEventService events = mock(TaskEventService.class);
     private final RocketMQTemplate mq = mock(RocketMQTemplate.class);
+    private final FailedAnalysisTaskService failed = mock(FailedAnalysisTaskService.class);
     private final RLock lock = mock(RLock.class);
     private final RedissonClient redisson = mock(RedissonClient.class);
+    private final FixedMaterialStore materials = mock(FixedMaterialStore.class);
     private final ValueOperations<String, String> values = mock(ValueOperations.class);
+    private final FixedMaterialStore.Execution permit = new FixedMaterialStore.Execution(
+            7L, "scope", "admission", "execution", System.currentTimeMillis() + 3600000);
     private VideoAnalysisConsumer consumer;
 
-    @BeforeEach
-    void setUp() {
+    @BeforeEach void setUp() throws Exception {
         when(redisson.getLock(anyString())).thenReturn(lock);
-        when(lock.tryLock()).thenReturn(true);
+        when(lock.tryLock(0, 120, TimeUnit.SECONDS)).thenReturn(true);
         when(lock.isHeldByCurrentThread()).thenReturn(true);
+        when(lock.isHeldByThread(anyLong())).thenReturn(true);
+        when(lock.tryLockAsync(eq(0L), eq(120L), eq(TimeUnit.SECONDS), anyLong()))
+                .thenReturn(new org.redisson.misc.CompletableFutureWrapper<>(true));
+        when(lock.unlockAsync(anyLong()))
+                .thenReturn(new org.redisson.misc.CompletableFutureWrapper<>((Void) null));
         when(redis.opsForValue()).thenReturn(values);
         when(values.increment(anyString())).thenReturn(1L);
+        when(media.exists(7L)).thenReturn(true);
+        when(materials.claimExecution(7L, "goal", AnalysisMode.GENERAL, "admission")).thenReturn(permit);
         MediaLifecycleService lifecycle = mock(MediaLifecycleService.class);
         doAnswer(call -> { ((Runnable) call.getArgument(1)).run(); return null; })
                 .when(lifecycle).writeRuntimeProjection(anyLong(), any());
         consumer = new VideoAnalysisConsumer(ai, redisson, redis, checkpoints, mq,
-                mock(FailedAnalysisTaskService.class), media, events, lifecycle, "dead-letter");
+                failed, media, events, lifecycle, materials, "dead-letter");
     }
 
-    @Test
-    void distinctMediaWaitsForSharedContentThenReceivesItsOwnResult() throws Exception {
-        String hash = "a".repeat(32);
-        String digest = AnalysisTaskKeys.goalDigest("goal");
-        RLock contentLock = mock(RLock.class);
-        when(redisson.getLock(AnalysisTaskKeys.lock(hash, digest))).thenReturn(contentLock);
-        when(contentLock.isHeldByCurrentThread()).thenReturn(true);
-        when(media.exists(7L)).thenReturn(true);
-        AgentState result = new AgentState("goal", null,
-                new AnalysisResult("shared", List.of("done"), List.of(), List.of(), List.of()), null, 1);
-        doAnswer(call -> {
-            when(values.get(AnalysisTaskKeys.completed(hash, digest))).thenReturn("6");
-            return null;
-        }).when(contentLock).lockInterruptibly();
-        when(checkpoints.loadResult(6L, "goal", AnalysisMode.GENERAL)).thenReturn(result);
-        when(ai.reuseResult(7L, 6L, result, AnalysisMode.GENERAL)).thenReturn(true);
-
-        consumer.onMessage(new AnalysisTaskMsg(7L, AnalysisTaskMsg.START_ANALYSIS, hash, "goal"));
-
-        var ordered = inOrder(contentLock, ai);
-        ordered.verify(contentLock).lockInterruptibly();
-        ordered.verify(ai).reuseResult(7L, 6L, result, AnalysisMode.GENERAL);
-        verify(ai, never()).asyncAnalyze(anyLong(), anyString(), any());
-        verify(events).publishAnalysis(eq(7L), eq("goal"), eq(AnalysisMode.GENERAL),
-                argThat(status -> status.state() == TaskStatus.State.COMPLETED), eq(TaskStage.COMPLETED_REUSED));
-        verify(values).increment(AnalysisTaskKeys.attempts("media-7", digest));
-        verify(contentLock).unlock();
-        verify(lock).unlock();
+    private AnalysisTaskMsg message(String action) {
+        AnalysisTaskMsg msg = new AnalysisTaskMsg(7L, action, "a".repeat(32), "goal");
+        msg.setAdmissionId("admission"); return msg;
     }
 
-    @Test
-    void interruptionWhileWaitingRetainsTaskForRetryAndReleasesOnlyOwnedLocks() throws Exception {
-        when(media.exists(7L)).thenReturn(true);
-        String hash = "a".repeat(32);
-        RLock contentLock = mock(RLock.class);
-        when(redisson.getLock(AnalysisTaskKeys.lock(hash, AnalysisTaskKeys.goalDigest("goal"))))
-                .thenReturn(contentLock);
-        doThrow(new InterruptedException()).when(contentLock).lockInterruptibly();
-        try {
-            assertThrows(IllegalStateException.class, () -> consumer.onMessage(
-                    new AnalysisTaskMsg(7L, AnalysisTaskMsg.START_ANALYSIS, hash, "goal")));
-            assertTrue(Thread.currentThread().isInterrupted());
-            verify(redis, never()).delete(anyCollection());
-            verify(lock).unlock();
-            verify(contentLock, never()).unlock();
-        } finally {
-            Thread.interrupted();
+    @Test void equalVideoHashDoesNotBypassCurrentMediaMaterials() {
+        consumer.onMessage(message(AnalysisTaskMsg.START_ANALYSIS));
+        verify(ai).asyncAnalyze(7L, "goal", AnalysisMode.GENERAL, permit);
+        verify(ai, never()).reuseResult(anyLong(), anyLong(), any(), any());
+        verify(values, never()).get(AnalysisTaskKeys.completed("a".repeat(32), AnalysisTaskKeys.goalDigest("goal")));
+        verify(redisson, times(1)).getLock(anyString());
+        verify(materials).finishExecution(permit); verify(lock).unlock();
+    }
+
+    @Test void targetContentionRetriesWithoutCountingContentFailure() throws Exception {
+        when(lock.tryLock(0, 120, TimeUnit.SECONDS)).thenReturn(false);
+        assertThrows(FixedMaterialStore.MaterialCoordinationException.class,
+                () -> consumer.onMessage(message(AnalysisTaskMsg.START_ANALYSIS)));
+        verifyNoInteractions(materials, ai, failed, mq);
+        verify(values, never()).increment(anyString());
+        verify(redis, never()).delete(anyCollection()); verify(lock, never()).unlock();
+    }
+
+    @Test void lostCoordinationLockCannotStartAnalysisOrConsumeContentBudget() {
+        when(lock.isHeldByThread(anyLong())).thenReturn(false);
+        assertThrows(FixedMaterialStore.MaterialCoordinationException.class,
+                () -> consumer.onMessage(message(AnalysisTaskMsg.START_ANALYSIS)));
+        verifyNoInteractions(ai, failed, mq);
+        verify(values, never()).increment(anyString());
+        verify(materials).releaseExecution(permit);
+    }
+
+    @Test void durableContentionDoesNotConsumeContentRetryBudget() {
+        when(materials.claimExecution(anyLong(), anyString(), any(), anyString()))
+                .thenThrow(new FixedMaterialStore.MaterialCoordinationException("EXECUTION_BUSY"));
+        assertThrows(FixedMaterialStore.MaterialCoordinationException.class,
+                () -> consumer.onMessage(message(AnalysisTaskMsg.START_ANALYSIS)));
+        verifyNoInteractions(ai, failed, mq); verify(values, never()).increment(anyString());
+        verify(redis, never()).delete(anyCollection()); verify(lock).unlock();
+    }
+
+    @Test void coordinationRedeliveriesHaveRoomBeyondTheContentFailureBudget() {
+        var claims = new java.util.concurrent.atomic.AtomicInteger();
+        when(materials.claimExecution(7L, "goal", AnalysisMode.GENERAL, "admission")).thenAnswer(call -> {
+            if (claims.incrementAndGet() <= 4) throw new FixedMaterialStore.MaterialCoordinationException("EXECUTION_BUSY");
+            return permit;
+        });
+        int maximumRedeliveries = VideoAnalysisConsumer.class
+                .getAnnotation(org.apache.rocketmq.spring.annotation.RocketMQMessageListener.class).maxReconsumeTimes();
+        boolean completed = false;
+        for (int delivery = 0; delivery <= maximumRedeliveries; delivery++) {
+            try {
+                consumer.onMessage(message(AnalysisTaskMsg.START_ANALYSIS));
+                completed = true;
+                break;
+            } catch (FixedMaterialStore.MaterialCoordinationException contention) {
+                verifyNoInteractions(ai, failed, mq);
+            }
         }
+        assertTrue(completed, "协调争用不能按三次内容失败的预算提前进入 Broker DLQ");
+        verify(ai).asyncAnalyze(7L, "goal", AnalysisMode.GENERAL, permit);
+        verify(values, times(1)).increment(anyString());
     }
 
-    @Test
-    void deletionDuringAnalysisDiscardsFailureWithoutRetryOrDeadLetter() {
-        when(media.exists(7L)).thenReturn(true);
-        doAnswer(call -> {
-            when(media.exists(7L)).thenReturn(false);
-            throw new IllegalStateException("late analysis failure");
-        }).when(ai).asyncAnalyze(eq(7L), eq("goal"), eq(AnalysisMode.GENERAL));
-
-        assertDoesNotThrow(() -> consumer.onMessage(new AnalysisTaskMsg(
-                7L, AnalysisTaskMsg.START_ANALYSIS, "media-7", "goal")));
-
-        verify(mq, never()).convertAndSend(anyString(), any(Object.class));
-        verify(checkpoints, never()).saveStage(7L, "goal", AnalysisMode.GENERAL, TaskStage.RETRYING);
-        verify(checkpoints, never()).saveStage(7L, "goal", AnalysisMode.GENERAL, TaskStage.DEAD_LETTERED);
-        verify(lock).unlock();
+    @Test void mediaContentionReleasesExecutionForMqRedelivery() {
+        doThrow(new FixedMaterialStore.MaterialCoordinationException("BUILD_BUSY"))
+                .when(ai).asyncAnalyze(7L, "goal", AnalysisMode.GENERAL, permit);
+        assertThrows(FixedMaterialStore.MaterialCoordinationException.class,
+                () -> consumer.onMessage(message(AnalysisTaskMsg.START_ANALYSIS)));
+        verify(values).decrement(AnalysisTaskKeys.attempts("media-7", AnalysisTaskKeys.goalDigest("goal")));
+        verify(materials).releaseExecution(permit); verify(materials, never()).finishExecution(any());
+        verifyNoInteractions(failed, mq);
     }
 
-    @Test
-    void releasesWatchdogLockEvenWhenRedisCleanupFails() {
+    @Test void deletionDuringAnalysisDiscardsFailureWithoutDeadLetter() {
+        doAnswer(call -> { when(media.exists(7L)).thenReturn(false); throw new IllegalStateException("late"); })
+                .when(ai).asyncAnalyze(7L, "goal", AnalysisMode.GENERAL, permit);
+        assertDoesNotThrow(() -> consumer.onMessage(message(AnalysisTaskMsg.START_ANALYSIS)));
+        verifyNoInteractions(mq, failed); verify(lock).unlock();
+    }
+
+    @Test void releasesBoundedLockEvenWhenRedisCleanupFails() {
         when(redis.delete(anyCollection())).thenThrow(new IllegalStateException("Redis unavailable"));
-        assertDoesNotThrow(() -> consumer.onMessage(new AnalysisTaskMsg(
-                7L, AnalysisTaskMsg.START_ANALYSIS, "hash", "goal")));
+        assertDoesNotThrow(() -> consumer.onMessage(message(AnalysisTaskMsg.START_ANALYSIS)));
         verify(lock).unlock();
     }
 
-    @Test
-    void completedRevisionRedeliveryPublishesSavedResultWithoutRerunning() {
-        when(media.exists(7L)).thenReturn(true);
+    @Test void completedRevisionRedeliveryPublishesSavedResultWithoutRerunning() {
         AgentState result = new AgentState("goal", null,
                 new AnalysisResult("result", List.of("done"), List.of(), List.of(), List.of()), null, 1);
         when(checkpoints.loadResult(7L, "goal", AnalysisMode.GENERAL)).thenReturn(result);
-        assertDoesNotThrow(() -> consumer.onMessage(new AnalysisTaskMsg(
-                7L, AnalysisTaskMsg.REVISE_ANALYSIS, "hash", "goal")));
+        assertDoesNotThrow(() -> consumer.onMessage(message(AnalysisTaskMsg.REVISE_ANALYSIS)));
         verify(events).publishAnalysis(eq(7L), eq("goal"), eq(AnalysisMode.GENERAL),
                 argThat(status -> status.state() == TaskStatus.State.COMPLETED), eq(TaskStage.COMPLETED));
-        verify(ai, never()).asyncAnalyze(anyLong(), anyString(), any());
-        verifyNoInteractions(mq);
+        verifyNoInteractions(ai, mq); verify(materials).finishExecution(permit);
+    }
+
+    @Test void staleAdmissionIsAckedWithoutClearingCurrentProjection() {
+        when(materials.claimExecution(7L, "goal", AnalysisMode.GENERAL, "admission"))
+                .thenThrow(new FixedMaterialStore.AuthorizationRejectedException("EXECUTION_NOT_ADMITTED"));
+
+        assertDoesNotThrow(() -> consumer.onMessage(message(AnalysisTaskMsg.START_ANALYSIS)));
+
+        verifyNoInteractions(ai, failed, mq, events);
+        verify(materials, never()).releaseExecution(any());
+        verify(materials, never()).finishExecution(any());
+        verify(redis, never()).delete(anyCollection());
+        verify(values, never()).increment(anyString());
         verify(lock).unlock();
     }
 
-    @Test
-    void revisionWithoutMarkerOrResultStillRetriesInsteadOfReportingSuccess() {
-        when(media.exists(7L)).thenReturn(true);
-        assertThrows(IllegalStateException.class, () -> consumer.onMessage(new AnalysisTaskMsg(
-                7L, AnalysisTaskMsg.REVISE_ANALYSIS, "hash", "goal")));
+    @Test void finishedAdmissionMustBeConfirmedBeforeProjectionCleanup() {
+        AgentState result = new AgentState("goal", null,
+                new AnalysisResult("result", List.of("done"), List.of(), List.of(), List.of()), null, 1);
+        when(materials.claimExecution(7L, "goal", AnalysisMode.GENERAL, "admission")).thenReturn(null);
+        when(materials.isFinishedAdmission(7L, "goal", AnalysisMode.GENERAL, "admission"))
+                .thenReturn(true);
+        when(checkpoints.loadResult(7L, "goal", AnalysisMode.GENERAL)).thenReturn(result);
+
+        assertDoesNotThrow(() -> consumer.onMessage(message(AnalysisTaskMsg.START_ANALYSIS)));
+
+        verify(events).publishAnalysis(eq(7L), eq("goal"), eq(AnalysisMode.GENERAL),
+                argThat(status -> status.state() == TaskStatus.State.COMPLETED), eq(TaskStage.COMPLETED));
+        verify(redis).delete(anyCollection());
+        verifyNoInteractions(ai, failed, mq);
+        verify(lock).unlock();
+    }
+
+    @Test void unconfirmedEmptyClaimIsAckedWithoutProjectionCleanup() {
+        when(materials.claimExecution(7L, "goal", AnalysisMode.GENERAL, "admission")).thenReturn(null);
+        when(materials.isFinishedAdmission(7L, "goal", AnalysisMode.GENERAL, "admission"))
+                .thenReturn(false);
+
+        assertDoesNotThrow(() -> consumer.onMessage(message(AnalysisTaskMsg.START_ANALYSIS)));
+
+        verifyNoInteractions(ai, failed, mq, events);
+        verify(redis, never()).delete(anyCollection());
+        verify(materials, never()).releaseExecution(any());
+        verify(materials, never()).finishExecution(any());
+        verify(lock).unlock();
+    }
+
+    @Test void revisionWithoutMarkerOrResultRetriesInsteadOfReportingSuccess() {
+        assertThrows(IllegalStateException.class, () -> consumer.onMessage(message(AnalysisTaskMsg.REVISE_ANALYSIS)));
         verify(events, never()).publishAnalysis(anyLong(), anyString(), any(),
                 argThat(status -> status.state() == TaskStatus.State.COMPLETED), any());
-        verify(lock).unlock();
+        verify(materials).releaseExecution(permit);
+    }
+
+    @Test void legacyMessageCannotMintAuthorizationOrClearCurrentTask() {
+        AnalysisTaskMsg legacy = message(AnalysisTaskMsg.START_ANALYSIS); legacy.setAdmissionId(null);
+        consumer.onMessage(legacy);
+        verify(failed).record(eq(legacy), eq(0L), any()); verify(mq).convertAndSend("dead-letter", legacy);
+        verifyNoInteractions(materials, ai, redisson); verify(redis, never()).delete(anyCollection());
     }
 }

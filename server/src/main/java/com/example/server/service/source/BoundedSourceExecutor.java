@@ -33,6 +33,9 @@ public class BoundedSourceExecutor implements SourceExecutor {
     public JsonNode inspect(String url, Path directory, Instant deadline) { return execute("inspect", url, directory, deadline).path("metadata"); }
 
     @Override
+    public JsonNode inspectSubtitles(String url, Path directory, Instant deadline) { return execute("inspect-subtitles", url, directory, deadline).path("metadata"); }
+
+    @Override
     public ToolDownload download(String url, Path directory, Instant deadline) {
         JsonNode result = execute("download", url, directory, deadline);
         String filename = result.path("file").asText();
@@ -61,7 +64,7 @@ public class BoundedSourceExecutor implements SourceExecutor {
     }
 
     private JsonNode execute(String mode, String url, Path directory, Instant deadline) {
-        String stage = mode.equals("inspect") ? "RESOLUTION" : "DOWNLOAD";
+        String stage = mode.equals("download") ? "DOWNLOAD" : "RESOLUTION";
         if (properties.getRuntimeImage() == null || properties.getRuntimeImage().isBlank()) throw unavailable(stage);
         String name = "frameread-source-" + UUID.randomUUID();
         boolean creationAttempted = false;
@@ -108,7 +111,7 @@ public class BoundedSourceExecutor implements SourceExecutor {
                 if (reason.equals("UNSUPPORTED_MEDIA_FORMAT")) throw new SourceException(ErrorCode.UNSUPPORTED_MEDIA_TYPE, reason, stage, "下载结果不是受支持的视频格式");
                 if (reason.equals("SOURCE_TIMEOUT")) throw failure(reason, stage, "来源获取已到期限");
                 if (reason.equals("SOURCE_FETCH_UNAVAILABLE")) throw unavailable(stage);
-                throw failure(mode.equals("inspect") ? "SOURCE_RESOLUTION_FAILED" : "MEDIA_DOWNLOAD_FAILED", stage, "来源获取暂时失败");
+                throw failure(mode.equals("download") ? "MEDIA_DOWNLOAD_FAILED" : "SOURCE_RESOLUTION_FAILED", stage, "来源获取暂时失败");
             }
             if (run.exitCode != 0 || !result.path("boundary").asText().equals("netns-nftables-v1")) throw unavailable(stage);
             return result;

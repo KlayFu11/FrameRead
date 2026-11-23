@@ -99,6 +99,22 @@ class ModelAdaptersTest {
     }
 
     @Test
+    void asrPreservesProviderTextWhitespaceForFixedMaterials() throws Exception {
+        RecordingServer asr = startServer("asr-raw", "{\"text\":\"  recognized  \\n\"}");
+        try (AnnotationConfigApplicationContext context = createContext(Map.of(
+                "ASR_API_KEY", "asr-only-key",
+                "ASR_URL", asr.baseUrl() + "/v1/tools/asr"))) {
+            Path audio = Files.createTempFile("asr", ".wav");
+            try {
+                assertEquals("  recognized  \n", context.getBean(AliyunAsrUtils.class)
+                        .audioToText(audio.toString()));
+            } finally {
+                Files.deleteIfExists(audio);
+            }
+        }
+    }
+
+    @Test
     void legacySiliconFlowValuesStillResolveForAllThreeAdapters() throws Exception {
         try (AnnotationConfigApplicationContext context = createContext(Map.of(
                 "SILICONFLOW_API_KEY", "legacy-key"))) {

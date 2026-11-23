@@ -12,6 +12,8 @@ import com.example.server.service.FailedAnalysisTaskService;
 import com.example.server.service.MediaService;
 import com.example.server.service.MediaLifecycleService;
 import com.example.server.service.TaskEventService;
+import com.example.server.service.FixedMaterialStore;
+import com.example.server.service.MaterialLeaseHeartbeat;
 import com.example.server.utils.AnalysisTaskKeys;
 import org.apache.rocketmq.spring.annotation.RocketMQMessageListener;
 import org.apache.rocketmq.spring.core.RocketMQListener;
@@ -26,24 +28,20 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.util.NoSuchElementException;
+import java.util.concurrent.TimeUnit;
 
 @Component
 @RocketMQMessageListener(
         topic = "${rocketmq.topic.video-analysis:video-analysis-topic}",
         consumerGroup = "${rocketmq.consumer.group:video-analysis-group}",
-        // maxReconsumeTimes 计的是「重投次数」，2 次重投 = 最多 3 次投递，与下面的
-        // MAX_DELIVERY_ATTEMPTS（计投递次数）对齐。不设的话，一旦异常发生在 Redis 计数之前，
-        // 应用侧上限失效，会退化成 MQ 默认的 16 次重投空转。
-        //
-        // 消费并发（consumeThreadNumber / consumeThreadMax）刻意没有在这里设置：
-        // 两个属性名在 rocketmq-spring 各版本间有变更（consumeThreadMax 自 2.2.x 起废弃），
-        // 若与容器默认的 min 值冲突会在启动期抛 "consumeThreadMin is larger than consumeThreadMax"。
-        // 本环境无法编译校验属性名，故留给确认版本后再补，避免引入启动失败风险。
-        maxReconsumeTimes = 2)
+        // 协调争用不消耗内容失败次数，Broker 必须另留重投空间。默认延时阶梯下
+        // 32 次覆盖六小时恢复窗口；每次领取仍以 MySQL 的持久截止时间为准。
+        // 普通处理失败由应用的三次上限提前收敛，不能让长材料构建耗尽协调消息。
+        maxReconsumeTimes = 32)
 public class VideoAnalysisConsumer implements RocketMQListener<AnalysisTaskMsg> {
 
     private static final Logger log = LoggerFactory.getLogger(VideoAnalysisConsumer.class);
-    /** 应用级投递上限，需与注解上的 maxReconsumeTimes 保持一致。 */
+    /** 实际内容处理失败上限，独立于 Broker 的协调重投预算。 */
     private static final int MAX_DELIVERY_ATTEMPTS = 3;
     private static final Duration ACTIVE_TTL = Duration.ofHours(6);
     /** cause 链遍历深度上限，防御异常自引用导致的死循环。 */
@@ -59,6 +57,7 @@ public class VideoAnalysisConsumer implements RocketMQListener<AnalysisTaskMsg> 
     private final TaskEventService taskEventService;
     private final String deadLetterTopic;
     private final MediaLifecycleService lifecycle;
+    private final FixedMaterialStore materials;
 
     public VideoAnalysisConsumer(AiService aiService,
                                  RedissonClient redissonClient,
@@ -69,6 +68,7 @@ public class VideoAnalysisConsumer implements RocketMQListener<AnalysisTaskMsg> 
                                  MediaService mediaService,
                                  TaskEventService taskEventService,
                                  MediaLifecycleService lifecycle,
+                                 FixedMaterialStore materials,
                                  @Value("${rocketmq.topic.video-analysis-dead:video-analysis-dead-topic}")
                                  String deadLetterTopic) {
         this.aiService = aiService;
@@ -80,6 +80,7 @@ public class VideoAnalysisConsumer implements RocketMQListener<AnalysisTaskMsg> 
         this.mediaService = mediaService;
         this.taskEventService = taskEventService;
         this.lifecycle = lifecycle;
+        this.materials = materials;
         this.deadLetterTopic = deadLetterTopic;
     }
 
@@ -94,37 +95,51 @@ public class VideoAnalysisConsumer implements RocketMQListener<AnalysisTaskMsg> 
         // 任务身份带上模式:与投递方(AnalysisDispatchService)和 checkpoint 保持同一套键,
         // 否则同一目标不同模式会互相串键。
         AnalysisMode mode = AnalysisMode.fromNullable(msg.getMode());
-        String contentHash = AnalysisTaskKeys.normalizeContentHash(mediaId, msg.getContentHash());
         String goalDigest = AnalysisTaskKeys.goalDigest(msg.getUserGoal(), mode);
         String taskScope = AnalysisTaskKeys.mediaScope(mediaId);
         String lockKey = AnalysisTaskKeys.lock(taskScope, goalDigest);
         String activeKey = AnalysisTaskKeys.active(taskScope, goalDigest);
-        String completedKey = AnalysisTaskKeys.completed(contentHash, goalDigest);
+        String completedKey = AnalysisTaskKeys.completed(taskScope, goalDigest);
         String attemptsKey = AnalysisTaskKeys.attempts(taskScope, goalDigest);
         RLock lock = redissonClient.getLock(lockKey);
-        RLock contentLock = !msg.isRevision() && !taskScope.equals(contentHash)
-                ? redissonClient.getLock(AnalysisTaskKeys.lock(contentHash, goalDigest)) : null;
         boolean acquired = false;
-        boolean contentAcquired = false;
         boolean retrying = false;
+        boolean finishedAdmission = false;
+        FixedMaterialStore.Execution execution = null;
+        MaterialLeaseHeartbeat heartbeat = null;
         long attempt = 0;
         try {
-            acquired = lock.tryLock();
+            acquired = lock.tryLock(0, 120, TimeUnit.SECONDS);
             if (!acquired) {
-                log.info("video_analysis_skipped mediaId={} acquired={}", mediaId, acquired);
-                return;
-            }
-            if (contentLock != null) {
-                // A distinct media record needs its own result and terminal event. Wait for
-                // the shared result instead of ACKing a task that has never been processed.
-                // No explicit lease: Redisson's watchdog covers the long video operation.
-                contentLock.lockInterruptibly();
-                contentAcquired = true;
+                retrying = true;
+                throw new FixedMaterialStore.MaterialCoordinationException("目标执行正在处理，等待消息队列重投");
             }
             if (!mediaService.exists(mediaId)) {
                 log.info("video_analysis_discarded_deleted_media mediaId={}", mediaId);
                 return;
             }
+            execution = materials.claimExecution(mediaId, msg.getUserGoal(), mode, msg.getAdmissionId());
+            if (execution == null) {
+                // 空领取结果只对当前 admission 的已完成执行成立。若受理已经被替换，
+                // 这是旧消息：直接 ACK，不能清理后来任务的 active/attempts 投影。
+                if (!materials.isFinishedAdmission(mediaId, msg.getUserGoal(), mode, msg.getAdmissionId())) {
+                    log.info("video_analysis_stale_finished_message_ack mediaId={}", mediaId);
+                    return;
+                }
+                finishedAdmission = true;
+                AgentState saved = checkpointService.loadResult(mediaId, msg.getUserGoal(), mode);
+                if (saved != null && saved.result() != null) {
+                    taskEventService.publishAnalysis(mediaId, msg.getUserGoal(), mode,
+                            TaskStatus.completed(saved), TaskStage.COMPLETED);
+                }
+                return;
+            }
+            FixedMaterialStore.Execution granted = execution;
+            long ownerThread = Thread.currentThread().threadId();
+            heartbeat = new MaterialLeaseHeartbeat(() -> {
+                materials.renewExecution(granted);
+                renewLock(lock, ownerThread);
+            });
             java.util.concurrent.atomic.AtomicReference<Long> attemptValue = new java.util.concurrent.atomic.AtomicReference<>();
             lifecycle.writeRuntimeProjection(mediaId, () -> {
                 attemptValue.set(redisTemplate.opsForValue().increment(attemptsKey));
@@ -149,24 +164,11 @@ public class VideoAnalysisConsumer implements RocketMQListener<AnalysisTaskMsg> 
                     throw new IllegalStateException("修订任务状态不存在，等待消息队列重试");
                 }
                 redisTemplate.delete(completedKey);
-            } else {
-                String completedMediaId = redisTemplate.opsForValue().get(completedKey);
-                if (completedMediaId != null) {
-                    Long sourceMediaId = parseMediaId(completedMediaId, completedKey);
-                    AgentState reusable = sourceMediaId == null ? null
-                            : checkpointService.loadResult(sourceMediaId, msg.getUserGoal(), mode);
-                    if (reusable != null && reusable.result() != null
-                            && aiService.reuseResult(mediaId, sourceMediaId, reusable, mode)) {
-                        taskEventService.publishAnalysis(mediaId, msg.getUserGoal(), mode,
-                                TaskStatus.completed(reusable), TaskStage.COMPLETED_REUSED);
-                        log.info("video_analysis_reused mediaId={} sourceMediaId={}", mediaId, sourceMediaId);
-                        return;
-                    }
-                    redisTemplate.delete(completedKey);
-                }
             }
             saveStage(mediaId, msg.getUserGoal(), mode, TaskStage.CONSUMING);
-            aiService.asyncAnalyze(mediaId, msg.getUserGoal(), mode);
+            heartbeat.check();
+            aiService.asyncAnalyze(mediaId, msg.getUserGoal(), mode, execution);
+            heartbeat.check();
             if (msg.isRevision()) {
                 checkpointService.completeStagedRevision(mediaId, msg.getUserGoal(), mode);
             }
@@ -182,6 +184,15 @@ public class VideoAnalysisConsumer implements RocketMQListener<AnalysisTaskMsg> 
                 taskEventService.publishAnalysis(mediaId, msg.getUserGoal(), mode,
                         TaskStatus.completed(completed), TaskStage.COMPLETED);
             }
+        } catch (FixedMaterialStore.AuthorizationRejectedException e) {
+            // 受理缺失、过期或已被替换时，重投不会改变结果。不要清理当前 scope 的
+            // active/attempts，它们可能属于较新的 admission；仅记录诊断并 ACK。
+            log.info("video_analysis_stale_admission_ack mediaId={} reason={}", mediaId, e.getMessage());
+            return;
+        } catch (FixedMaterialStore.MaterialCoordinationException e) {
+            retrying = true;
+            if (attempt > 0) redisTemplate.opsForValue().decrement(attemptsKey);
+            throw e;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             if (!mediaService.exists(mediaId)) return;
@@ -241,30 +252,54 @@ public class VideoAnalysisConsumer implements RocketMQListener<AnalysisTaskMsg> 
             log.error("video_analysis_consume_failed mediaId={}", mediaId, e);
             throw new IllegalStateException("视频分析消费失败", e);
         } finally {
+            if (heartbeat != null) heartbeat.close();
+            if (execution != null) {
+                try {
+                    if (retrying) materials.releaseExecution(execution);
+                    else materials.finishExecution(execution);
+                } catch (RuntimeException endError) {
+                    log.warn("analysis_execution_settlement_failed mediaId={}", mediaId, endError);
+                }
+            }
             if (acquired) {
                 try {
-                    if (!retrying) redisTemplate.delete(java.util.List.of(activeKey, attemptsKey));
+                    if (!retrying && (execution != null || finishedAdmission)) {
+                        redisTemplate.delete(java.util.List.of(activeKey, attemptsKey));
+                    }
                 } catch (RuntimeException cleanupError) {
-                    // A transient cache failure must not skip unlock: the watchdog would keep
-                    // renewing this lock and prevent later consumers from making progress.
+                    // 投影清理失败也要释放当前持有的锁，让后续消费者及时接管。
                     log.warn("video_analysis_active_cleanup_failed mediaId={}", mediaId, cleanupError);
                 } finally {
-                    try {
-                        if (contentAcquired && contentLock.isHeldByCurrentThread()) contentLock.unlock();
-                    } finally {
-                        if (lock.isHeldByCurrentThread()) lock.unlock();
-                    }
+                    if (lock.isHeldByCurrentThread()) lock.unlock();
                 }
             }
         }
     }
 
     /** 结构性校验：返回拒绝原因，合法则返回 null。 */
+    private void renewLock(RLock lock, long ownerThread) {
+        try {
+            if (!lock.isHeldByThread(ownerThread)
+                    || !Boolean.TRUE.equals(lock.tryLockAsync(0, 120, TimeUnit.SECONDS, ownerThread)
+                    .toCompletableFuture().get(10, TimeUnit.SECONDS))) {
+                throw new FixedMaterialStore.MaterialCoordinationException("目标协调锁已失效");
+            }
+            // 同一持有者重入会更新显式租约，随后归还本次重入计数。
+            lock.unlockAsync(ownerThread).toCompletableFuture().get(10, TimeUnit.SECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new FixedMaterialStore.MaterialCoordinationException("协调锁续租被中断", interrupted);
+        } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException failed) {
+            throw new FixedMaterialStore.MaterialCoordinationException("协调锁续租失败", failed);
+        }
+    }
+
     private String rejectionReason(AnalysisTaskMsg msg) {
         if (msg == null) return "消息体为空";
         if (msg.getMediaId() == null) return "缺少 mediaId";
         if (msg.getUserGoal() == null || msg.getUserGoal().isBlank()) return "缺少分析目标";
         if (!msg.hasSupportedAction()) return "不支持的 action=" + msg.getAction();
+        if (msg.getAdmissionId() == null || msg.getAdmissionId().isBlank()) return "缺少持久受理身份";
         return null;
     }
 
@@ -304,32 +339,7 @@ public class VideoAnalysisConsumer implements RocketMQListener<AnalysisTaskMsg> 
             throw new IllegalStateException(
                     "毒消息无法收敛：失败台账与失败主题均不可用，拒绝确认以避免消息丢失", error);
         }
-        releasePoisonTaskState(msg);
-    }
-
-    /**
-     * 毒消息在 try 之前就返回，走不到 finally 的清理逻辑。这里补上：
-     * 不释放 activeKey 的话，投递方写入的幂等键会残留 6 小时，用户在此期间重复提交一律被判
-     * DUPLICATE，前端也永远等不到终态。字段缺到算不出 key 时只能纯日志丢弃。
-     */
-    private void releasePoisonTaskState(AnalysisTaskMsg msg) {
-        if (msg.getMediaId() == null || msg.getUserGoal() == null || msg.getUserGoal().isBlank()) {
-            return;
-        }
-        try {
-            AnalysisMode mode = AnalysisMode.fromNullable(msg.getMode());
-            String taskScope = AnalysisTaskKeys.mediaScope(msg.getMediaId());
-            String goalDigest = AnalysisTaskKeys.goalDigest(msg.getUserGoal(), mode);
-            redisTemplate.delete(java.util.List.of(
-                    AnalysisTaskKeys.active(taskScope, goalDigest),
-                    AnalysisTaskKeys.attempts(taskScope, goalDigest)));
-            saveStage(msg.getMediaId(), msg.getUserGoal(), mode, TaskStage.DEAD_LETTERED);
-            taskEventService.publishAnalysis(msg.getMediaId(), msg.getUserGoal(), mode,
-                    TaskStatus.of(TaskStatus.State.FAILED, "任务消息非法，已终止"),
-                    TaskStage.DEAD_LETTERED);
-        } catch (RuntimeException e) {
-            log.warn("poison_message_state_release_failed payload={}", describe(msg), e);
-        }
+        // 非法或旧消息没有当前授权，不能清除后来受理的目标状态。
     }
 
     /** 只记录消息摘要，不打印完整目标文本，避免日志里混入长文本或用户敏感内容。 */
@@ -360,16 +370,6 @@ public class VideoAnalysisConsumer implements RocketMQListener<AnalysisTaskMsg> 
             current = current.getCause();
         }
         return false;
-    }
-
-    private Long parseMediaId(String value, String completedKey) {
-        try {
-            return Long.valueOf(value);
-        } catch (NumberFormatException e) {
-            redisTemplate.delete(completedKey);
-            log.warn("invalid_completed_media_reference key={} value={}", completedKey, value);
-            return null;
-        }
     }
 
     private void saveStage(Long mediaId, String goal, AnalysisMode mode, TaskStage stage) {

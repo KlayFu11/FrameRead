@@ -41,12 +41,18 @@ public class PublicSourceHttp implements SourceHttp {
 
     @Override
     public Reply get(URI initial, Instant deadline) {
+        return get(initial, deadline, properties.getMetadataMaxBytes());
+    }
+
+    @Override
+    public Reply get(URI initial, Instant deadline, int maximumBytes) {
+        if (maximumBytes <= 0 || maximumBytes > 16_777_216) throw new IllegalArgumentException("Invalid source response bound");
         URI current = initial;
         Set<String> visited = new HashSet<>();
         for (int hop = 0; hop <= properties.getMaxRedirects(); hop++) {
             policy.parse(current.toString());
             if (!visited.add(current.toString())) throw shortLinkFailure();
-            ResponseData result = request(current, deadline);
+            ResponseData result = request(current, deadline, maximumBytes);
             if (result.status >= 300 && result.status < 400) {
                 if (result.location == null || hop == properties.getMaxRedirects()) throw shortLinkFailure();
                 try { current = current.resolve(result.location); }
@@ -58,7 +64,7 @@ public class PublicSourceHttp implements SourceHttp {
         throw shortLinkFailure();
     }
 
-    private ResponseData request(URI uri, Instant deadline) {
+    private ResponseData request(URI uri, Instant deadline, int maximumBytes) {
         for (int attempt = 1; attempt <= properties.getHttpAttempts(); attempt++) {
             Instant requestDeadline = Instant.now().plusMillis(Math.min(remaining(deadline), properties.getHttpMs()));
             List<InetAddress> addresses = resolve(uri.getHost(), remaining(requestDeadline));
@@ -81,7 +87,8 @@ public class PublicSourceHttp implements SourceHttp {
                         byte[] buffer = new byte[8192];
                         for (int size; (size = body.read(buffer)) >= 0;) {
                             remaining(deadline);
-                            if (output.size() + size > properties.getMetadataMaxBytes()) throw resolutionFailure(null);
+                            if (output.size() + size > maximumBytes) throw new SourceException(ErrorCode.PAYLOAD_TOO_LARGE,
+                                    "SOURCE_RESPONSE_TOO_LARGE", "RESOLUTION", "来源响应超过允许大小");
                             output.write(buffer, 0, size);
                         }
                     }

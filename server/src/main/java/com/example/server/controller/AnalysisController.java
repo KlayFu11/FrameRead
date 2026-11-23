@@ -21,7 +21,6 @@ import com.example.server.service.AiService;
 import com.example.server.service.AuthService;
 import com.example.server.service.MediaService;
 import com.example.server.service.TaskEventService;
-import com.example.server.service.VideoContextNotReadyException;
 import com.example.server.service.mode.ModeRouter;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -258,9 +257,7 @@ public class AnalysisController {
     }
 
     private void requireVideoContext(Long mediaId) {
-        if (checkpointService.loadContext(mediaId) == null) {
-            throw new VideoContextNotReadyException();
-        }
+        aiService.requireMaterialContext(mediaId);
     }
 
     private <T> CompletableFuture<Result<T>> runInteractive(Supplier<T> action) {

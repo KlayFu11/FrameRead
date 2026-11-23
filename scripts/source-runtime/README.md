@@ -16,6 +16,19 @@ docker build -f scripts/source-runtime/Dockerfile -t frameread-source:2026.10.26
 
 每次 inspect/download 都创建独立容器和 namespace，父、子 namespace 同时约束出口。工具只允许经批准 DNS 查询和公网 TCP；IPv6 完全拒绝。重定向、清单引用、片段下载及 FFmpeg 子进程继承该边界。Java 自身的平台接口和短链 HTTP 客户端另外逐跳固定已批准 DNS 地址，保留 TLS 原主机校验，禁止代理和自动跳转。
 
+S4 的 `inspect-subtitles` 只枚举已确认 YouTube 成员的字幕描述，不下载视频或字幕原件，仍使用上述容器边界和 1 MiB 元数据上限。Bilibili 通过同一受限 Java HTTP 客户端重新核对 `bvid`、分 P 和 `cid` 后枚举候选。上下文决定顺序及采用后，`SourceSubtitleService.fetch` 按单轨请求获取原件，30 秒且受剩余预算约束，响应最多 16 MiB，可通过 `frameread.source.subtitle-max-bytes` 调低。字幕私有获取地址仅在本次候选中使用，不序列化为公共来源说明或日志。调用方提供独占工作目录，并在 `executionSettled` 确认后回收临时文件。
+
+`SourceSubtitleRuntimeTest` 使用[提取器夹具](fixtures/subtitle_worker.py)，实际执行生产 worker 和容器边界，断言枚举不下载媒体或原件。先按上文构建当前生产镜像，再构建夹具镜像并启用测试：
+
+```powershell
+docker build -f scripts/source-runtime/fixtures/subtitle.Dockerfile -t frameread-source:subtitle-fixture .
+$env:SOURCE_SUBTITLE_FIXTURE_IMAGE = 'frameread-source:subtitle-fixture'
+cd server
+./mvnw.cmd '-Dtest=SourceSubtitleRuntimeTest' test
+```
+
+生产镜像使用其他标签时，构建夹具增加 `--build-arg SOURCE_RUNTIME_IMAGE=<当前生产镜像>`。夹具不证明真实平台兼容，不用于应用运行配置。S4 的真实依赖开关和结果见[执行记录](../../.scratch/frameread-v1/s4-execution.md)。
+
 默认解析 60 秒，来源阶段共 30 分钟，单次 HTTP 30 秒。Java 仅对明确瞬态最多 3 次尝试；工具的通用 HTTP/分片/extractor 重试器设为单次，避免重试未知限制。`http_budget.py` 覆盖连接及响应体的绝对期限，持续慢速响应超时即结束本次工具，父入口回收整个进程树。原生下载器处理 HTTP/HLS/DASH；镜像的 FFmpeg 包装入口只允许本地 file/pipe，用于合并和处理。FFprobe 核验真实容器及视频流，文件后缀本身不能证明格式。
 
 单个视频上限 2 GiB，任务目录与工具工作区合计 6 GiB，元数据和日志分别 1 MiB。容器内工作区 tmpfs、文件大小 rlimit、日志限额、任务总量和期限共同约束下载。外层还限制内存、CPU 和 PID 数量。Java 先确认整个容器已停止才消费结果；create/start 回执丢失也按精确容器名回收，停止状态未知时保留容器引用供恢复检查。

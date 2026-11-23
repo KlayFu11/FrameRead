@@ -13,12 +13,12 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import javax.sound.sampled.AudioSystem;
 
 @Service
 public class SegmentedTranscriptionService {
 
     private static final Logger log = LoggerFactory.getLogger(SegmentedTranscriptionService.class);
-    private static final long SEGMENT_MS = 60_000L;
 
     private final AliyunAsrUtils aliyunAsrUtils;
     private final AgentTelemetry telemetry;
@@ -29,38 +29,47 @@ public class SegmentedTranscriptionService {
     }
 
     public List<TranscriptSegment> transcribe(String videoPath, Path audioDir, String traceId) throws Exception {
+        return transcribe(videoPath, audioDir, traceId, () -> { });
+    }
+
+    public List<TranscriptSegment> transcribe(String videoPath, Path audioDir, String traceId, Runnable guard) throws Exception {
+        guard.run();
         Files.createDirectories(audioDir);
         Path outputPattern = audioDir.resolve("audio_%03d.wav");
         runFfmpeg(videoPath, outputPattern);
 
         List<Path> audioFiles;
         try (var paths = Files.list(audioDir)) {
-            audioFiles = paths.filter(Files::isRegularFile).sorted().toList();
+            audioFiles = paths.filter(Files::isRegularFile)
+                    .filter(path -> path.getFileName().toString().matches("audio_[0-9]+\\.wav"))
+                    .sorted(Comparator.comparingInt(path -> Integer.parseInt(path.getFileName().toString().substring(6,
+                            path.getFileName().toString().length() - 4)))).toList();
         }
 
         List<TranscriptSegment> result = new ArrayList<>();
-        int failedSegments = 0;
-        RuntimeException lastSegmentError = null;
+        long startMs = 0;
         for (int i = 0; i < audioFiles.size(); i++) {
+            guard.run();
             Path audioFile = audioFiles.get(i);
+            long durationMs;
+            try (var audio = AudioSystem.getAudioInputStream(audioFile.toFile())) {
+                if (audio.getFrameLength() <= 0 || audio.getFormat().getFrameRate() <= 0)
+                    throw new IllegalStateException("无法测量 ASR 分片时长");
+                durationMs = Math.round(audio.getFrameLength() * 1000.0 / audio.getFormat().getFrameRate());
+            }
+            long endMs = Math.addExact(startMs, durationMs);
+            if (durationMs <= 0) throw new IllegalStateException("ASR 分片时长无效");
             try {
                 telemetry.increment(traceId, "asrCalls", 1);
                 String text = aliyunAsrUtils.audioToText(audioFile.toString());
-                if (text != null && !text.isBlank()) {
-                    result.add(new TranscriptSegment(i * SEGMENT_MS, (i + 1) * SEGMENT_MS, text));
-                }
+                result.add(new TranscriptSegment(startMs, endMs, text));
             } catch (RuntimeException e) {
-                failedSegments++;
-                lastSegmentError = e;
+                result.add(new TranscriptSegment(startMs, endMs, "", "FRAGMENT", "FAILED"));
                 telemetry.increment(traceId, "asrSegmentFailures", 1);
                 log.warn("asr_segment_failed segment={} file={}", i, audioFile.getFileName(), e);
             }
-        }
-        if (result.isEmpty() && failedSegments > 0) {
-            // 必须带上 cause：AliyunAsrUtils 已经区分了「429/5xx 可重试」与「4xx 请求本身有问题」，
-            // 这里若丢掉原因，消费者只能看到一个笼统的 IllegalStateException，
-            // 于是参数错误也会被当成抖动反复重试整条 ASR+LLM 流水线。
-            throw new IllegalStateException("所有 ASR 分片均处理失败", lastSegmentError);
+            guard.run();
+            startMs = endMs;
         }
         return result;
     }
@@ -68,7 +77,11 @@ public class SegmentedTranscriptionService {
     public String transcribeToText(String videoPath) {
         Path workDir = Path.of(System.getProperty("java.io.tmpdir"), "transcription-" + UUID.randomUUID());
         try {
-            return transcribe(videoPath, workDir, null).stream()
+            List<TranscriptSegment> segments = transcribe(videoPath, workDir, null);
+            if (segments.stream().noneMatch(s -> "VALID".equals(s.status()))
+                    && segments.stream().anyMatch(s -> "FAILED".equals(s.status())))
+                throw new IllegalStateException("所有 ASR 分片均无可用结果");
+            return segments.stream()
                     .map(TranscriptSegment::text)
                     .filter(text -> !text.isBlank())
                     .collect(java.util.stream.Collectors.joining("\n"));
@@ -79,7 +92,7 @@ public class SegmentedTranscriptionService {
         }
     }
 
-    private void runFfmpeg(String videoPath, Path outputPattern) throws Exception {
+    void runFfmpeg(String videoPath, Path outputPattern) throws Exception {
         Process process = new ProcessBuilder(
                 "ffmpeg", "-y", "-i", videoPath,
                 "-vn", "-acodec", "pcm_s16le", "-ac", "1", "-ar", "16000",

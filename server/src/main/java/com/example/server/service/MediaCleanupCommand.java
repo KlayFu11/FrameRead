@@ -15,8 +15,10 @@ public final class MediaCleanupCommand {
     private MediaCleanupCommand() { }
 
     public static void main(String[] args) throws Exception {
-        if (args.length != 1 || !args[0].matches("[1-9][0-9]*")) {
-            throw new IllegalArgumentException("Usage: MediaCleanupCommand <deleted-media-id>");
+        if ((args.length != 1 && args.length != 3) || !args[0].matches("[1-9][0-9]*")
+                || (args.length == 3 && (!"--confirm-no-late-write".equals(args[1])
+                || !args[2].matches("[0-9a-f-]{36}")))) {
+            throw new IllegalArgumentException("Usage: MediaCleanupCommand <media-id> [--confirm-no-late-write <candidate-token>]");
         }
         DriverManagerDataSource dataSource = new DriverManagerDataSource();
         String url = System.getenv("DB_URL");
@@ -34,7 +36,12 @@ public final class MediaCleanupCommand {
         DataSourceTransactionManager transactions = new DataSourceTransactionManager(dataSource);
         MediaLifecycleService lifecycle = new MediaLifecycleService(mapper, transactions, new ObjectMapper());
         MediaCleanupService cleanup = new MediaCleanupService(mapper, lifecycle, transactions, List.of(), 5, 1000);
-        cleanup.retryExhausted(Long.valueOf(args[0]));
+        if (args.length == 3) {
+            // 运维必须先取得远端写入停止的证据；超时和进程退出本身不能作为该证据。
+            lifecycle.settleCandidate(Long.valueOf(args[0]), args[2], true);
+        } else {
+            cleanup.retryExhausted(Long.valueOf(args[0]));
+        }
         System.out.println("cleanup_retry_scheduled mediaId=" + args[0]);
     }
 

@@ -56,7 +56,7 @@ public class AliyunAsrUtils {
             try {
                 String text = execute(file);
                 if (text == null || text.isBlank()) throw new IllegalStateException("ASR 返回空文本");
-                return text.trim();
+                return text;
             } catch (IOException e) {
                 lastError = e;
                 log.warn("asr_attempt_failed attempt={} file={}", attempt + 1, file.getName(), e);

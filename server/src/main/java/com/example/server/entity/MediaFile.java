@@ -51,4 +51,12 @@ public class MediaFile {
     private LocalDateTime cleanupNextAt;
     @JsonIgnore
     private Long lifecycleVersion;
+    @JsonIgnore
+    private String fixedMaterialsFingerprint;
+    @JsonIgnore
+    private String fixedMaterialsAttemptId;
+    @JsonIgnore
+    private String fixedMaterialsAdoption;
+    @JsonIgnore
+    private LocalDateTime fixedMaterialsAt;
 }

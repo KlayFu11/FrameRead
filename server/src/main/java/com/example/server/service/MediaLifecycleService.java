@@ -141,6 +141,112 @@ public class MediaLifecycleService {
         });
     }
 
+    public String reserveCandidate(Long mediaId, String attemptId, MediaCleanupResource resource, Duration lease) {
+        if (attemptId == null || attemptId.isBlank() || resource == null || lease == null || lease.isNegative()
+                || lease.isZero() || lease.compareTo(Duration.ofMinutes(5)) > 0) {
+            throw new IllegalArgumentException("候选资源必须有独立尝试和有界租约");
+        }
+        return resourceTransactions.execute(status -> {
+            MediaFile row = active(mapper.lockById(mediaId));
+            MediaCleanupManifest manifest = manifest(row);
+            if (manifest.items.stream().anyMatch(i -> resource.equals(i.resource))) {
+                throw new IllegalArgumentException("候选资源不能复用已有对象");
+            }
+            if (manifest.items.stream().anyMatch(i -> attemptId.equals(i.attemptId)
+                    && !"CANDIDATE".equals(i.candidateState))) {
+                throw new IllegalStateException("候选尝试已经结束");
+            }
+            MediaCleanupManifest.Item item = append(manifest, resource);
+            item.attemptId = attemptId;
+            item.candidateState = "CANDIDATE";
+            item.settled = false;
+            item.leaseUntil = System.currentTimeMillis() + lease.toMillis();
+            item.attemptLeaseUntil = item.leaseUntil;
+            schedule(row);
+            save(row, manifest);
+            return item.token;
+        });
+    }
+
+    public void settleCandidate(Long mediaId, String token, boolean writeKnownSettled) {
+        resourceTransactions.executeWithoutResult(status -> {
+            MediaFile row = mapper.lockById(mediaId);
+            if (row == null) throw new NoSuchElementException("文件不存在");
+            MediaCleanupManifest manifest = manifest(row);
+            MediaCleanupManifest.Item item = manifest.items.stream()
+                    .filter(i -> Objects.equals(token, i.token) && i.attemptId != null).findFirst()
+                    .orElseThrow(() -> new IllegalArgumentException("候选资源不存在"));
+            if ("ADOPTED".equals(item.candidateState) || item.done) return;
+            // 失败或超时没有证明远端写入停止；只能由明确成功或维护证据结算。
+            if (writeKnownSettled) {
+                item.settled = true;
+                item.error = null;
+                item.claim = null;
+                item.nextAt = 0;
+            } else if (!item.settled) {
+                item.error = "OBJECT_WRITE_UNSETTLED";
+            }
+            schedule(row);
+            save(row, manifest);
+        });
+    }
+
+    public void abandonCandidates(Long mediaId, String attemptId) {
+        transactions.executeWithoutResult(status -> {
+            MediaFile row = mapper.lockById(mediaId);
+            if (row != null) abandonCandidates(row, attemptId);
+        });
+    }
+
+    void abandonCandidates(MediaFile row, String attemptId) {
+        MediaCleanupManifest manifest = manifest(row);
+        for (MediaCleanupManifest.Item item : manifest.items) {
+            if (Objects.equals(attemptId, item.attemptId) && "CANDIDATE".equals(item.candidateState)) {
+                item.candidateState = "ABANDONED";
+            }
+        }
+        schedule(row);
+        save(row, manifest);
+    }
+
+    void renewCandidates(MediaFile row, String attemptId, long leaseUntil) {
+        MediaCleanupManifest manifest = manifest(row);
+        for (MediaCleanupManifest.Item item : manifest.items) {
+            if (Objects.equals(attemptId, item.attemptId)) {
+                if (!"CANDIDATE".equals(item.candidateState)) throw new IllegalStateException("候选尝试已经结束");
+                item.attemptLeaseUntil = leaseUntil;
+            }
+        }
+        schedule(row);
+        save(row, manifest);
+    }
+
+    void adoptCandidates(MediaFile row, String attemptId, java.util.Set<String> references) {
+        MediaCleanupManifest manifest = manifest(row);
+        java.util.Set<String> adopted = new java.util.HashSet<>();
+        for (MediaCleanupManifest.Item item : manifest.items) {
+            if (!Objects.equals(attemptId, item.attemptId)) continue;
+            if (!references.contains(item.resource.reference())) {
+                if ("CANDIDATE".equals(item.candidateState)) item.candidateState = "ABANDONED";
+                continue;
+            }
+            if (!"CANDIDATE".equals(item.candidateState) || !item.settled || item.done || item.claim != null) {
+                throw new IllegalStateException("候选资源尚未结算或已进入清理");
+            }
+            item.candidateState = "ADOPTED";
+            adopted.add(item.resource.reference());
+        }
+        if (!adopted.containsAll(references)) throw new IllegalStateException("采用资源缺少本次候选依据");
+        schedule(row);
+        save(row, manifest);
+    }
+
+    private void schedule(MediaFile row) {
+        // 新候选仍需调度；已耗尽条目的 attempts 保留，由清理器逐项拦截。
+        row.setCleanupStatus("PENDING");
+        row.setCleanupNextAt(LocalDateTime.now());
+    }
+
     public void writeRuntimeProjection(Long mediaId, Runnable action) {
         String token;
         try {

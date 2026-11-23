@@ -67,8 +67,7 @@ public class LongVideoContextService {
                 .forEach(segment -> segments.put(segmentKey(segment), segment));
 
         String critiqueQuery = critiqueQuery(fullContext.userGoal(), critique);
-        VideoContext retryContext = selectRelevant(mediaId,
-                new VideoContext(fullContext.source(), critiqueQuery, fullContext.segments()));
+        VideoContext retryContext = selectRelevant(mediaId, fullContext.withGoal(critiqueQuery));
         retryContext.segments().forEach(segment -> segments.putIfAbsent(segmentKey(segment), segment));
         selectedContext.segments().forEach(segment -> segments.putIfAbsent(segmentKey(segment), segment));
         return withinBudget(fullContext, new ArrayList<>(segments.values()));
@@ -101,7 +100,7 @@ public class LongVideoContextService {
         telemetry.incrementCurrent("contextSegmentsDropped", candidates.size() - selected.size());
         telemetry.valueCurrent("contextChars", usedChars);
         selected.sort(Comparator.comparingLong(VideoContext.VideoSegment::startMs));
-        return new VideoContext(context.source(), context.userGoal(), selected);
+        return context.withSegments(selected);
     }
 
     private boolean nearSegment(long timestamp, VideoContext.VideoSegment segment) {
