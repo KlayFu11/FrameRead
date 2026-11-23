@@ -187,7 +187,7 @@ public class MediaCleanupService {
 
     private boolean eligible(MediaFile row, MediaCleanupManifest.Item item, long now) {
         return Boolean.TRUE.equals(row.getDeleted()) || (item.attemptId != null
-                && ("ABANDONED".equals(item.candidateState)
+                && ("ABANDONED".equals(item.candidateState) || "RETIRED".equals(item.candidateState)
                 || ("CANDIDATE".equals(item.candidateState) && item.attemptLeaseUntil <= now)));
     }
 

@@ -64,6 +64,8 @@ function createSidebarState() {
     evidenceLoading: false,
     evidenceResults: [],
     evidenceError: '',
+    evidenceRetrievalMode: '',
+    evidenceWarnings: [],
     plan: null,
     trace: null,
     evaluation: null,
@@ -141,6 +143,8 @@ export function useAnalysisWorkspace({
     evidenceRequestVersion += 1
     historyRequestVersion += 1
     sidebar.value.evidenceLoading = false
+    sidebar.value.evidenceRetrievalMode = ''
+    sidebar.value.evidenceWarnings = []
     sidebar.value.visible = false
   }
 
@@ -659,33 +663,46 @@ export function useAnalysisWorkspace({
     sidebar.value.evidenceLoading = true
     sidebar.value.evidenceError = ''
     sidebar.value.evidenceResults = []
+    sidebar.value.evidenceRetrievalMode = ''
+    sidebar.value.evidenceWarnings = []
     try {
       if (demoMode) {
         const demoResults = [{
           startMs: 522000,
           endMs: 582000,
           source: 'ASR+OCR',
+          precision: 'ESTIMATED',
           snippet: '迭代遍历使用显式栈保存待访问节点，画面展示了前序遍历顺序。',
           transcript: '迭代遍历使用显式栈保存待访问节点。',
           ocrTexts: ['前序遍历：根节点、左子树、右子树']
         }]
         if (requestVersion === evidenceRequestVersion) {
           sidebar.value.evidenceResults = demoResults
+          sidebar.value.evidenceRetrievalMode = 'DEMO'
+          sidebar.value.evidenceWarnings = []
         }
         return
       }
       const params = new URLSearchParams({
         id: String(mediaId),
-        query
+        query,
+        details: 'true'
       })
       const response = await mediaRequest(mediaId, `/analysis/evidence-search?${params}`)
       if (!response.ok) {
         const detail = await response.text()
         throw new Error(detail || '视频证据检索失败')
       }
-      const results = await response.json()
+      const payload = await response.json()
+      const details = Array.isArray(payload)
+        ? { hits: payload, retrievalMode: 'LEGACY', warnings: [] }
+        : (payload || {})
       if (requestVersion !== evidenceRequestVersion || sidebar.value.mediaId !== mediaId) return
-      sidebar.value.evidenceResults = Array.isArray(results) ? results : []
+      sidebar.value.evidenceResults = Array.isArray(details.hits) ? details.hits : []
+      sidebar.value.evidenceRetrievalMode = details.retrievalMode || 'UNKNOWN'
+      sidebar.value.evidenceWarnings = Array.isArray(details.warnings)
+        ? details.warnings.filter(value => typeof value === 'string' && value.trim())
+        : []
       if (!sidebar.value.evidenceResults.length) {
         sidebar.value.evidenceError = '没有找到匹配的视频证据'
       }

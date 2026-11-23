@@ -383,6 +383,14 @@ public class FixedMaterialStore {
         return failure;
     }
 
+    /** 调用方已锁媒体时复用同一事务，避免另开事务等待自己持有的锁。 */
+    void requireExecutionLocked(Execution execution) {
+        if (!org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive())
+            throw new IllegalStateException("执行校验必须在媒体事务内");
+        requireActive(execution.mediaId);
+        authorized(execution);
+    }
+
     private Authorization authorized(Execution execution) {
         Authorization current = load(execution.mediaId, execution.scope, Authorization.class);
         long now = clock.millis();

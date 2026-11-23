@@ -114,6 +114,76 @@ test('closing an evidence search releases its busy state and discards the late r
   assert.deepEqual(workspace.sidebar.value.evidenceResults, [])
 })
 
+test('detailed evidence search keeps retrieval mode, warnings and precision metadata', async () => {
+  let requestedUrl = ''
+  globalThis.fetch = async url => {
+    requestedUrl = url
+    if (url.startsWith('/analysis/evidence-search')) {
+      return json({
+        hits: [{ startMs: 1200, endMs: 2800, source: 'PLATFORM_SUBTITLE', precision: 'CUE', snippet: '字幕命中' }],
+        retrievalMode: 'LOCAL_KEYWORD',
+        warnings: ['VECTOR_UNAVAILABLE']
+      })
+    }
+    if (url.startsWith('/media/playback')) return json('https://example.com/video.mp4')
+    return json({ state: 'NOT_STARTED' })
+  }
+  const workspace = setup()
+  await workspace.openAgent(item)
+  workspace.sidebar.value.evidenceQuery = '字幕'
+  await workspace.searchEvidence()
+  assert.match(requestedUrl, /[?&]details=true(?:&|$)/)
+  assert.equal(workspace.sidebar.value.evidenceRetrievalMode, 'LOCAL_KEYWORD')
+  assert.deepEqual(workspace.sidebar.value.evidenceWarnings, ['VECTOR_UNAVAILABLE'])
+  assert.equal(workspace.sidebar.value.evidenceResults[0].precision, 'CUE')
+  assert.equal(workspace.sidebar.value.evidenceError, '')
+})
+
+test('detailed evidence search reports an empty match without treating a warning as a hit', async () => {
+  globalThis.fetch = async url => url.startsWith('/analysis/evidence-search')
+    ? json({ hits: [], retrievalMode: 'LOCAL_KEYWORD', warnings: ['NO_MATCH'] })
+    : json({ state: 'NOT_STARTED' })
+  const workspace = setup()
+  await workspace.openAgent(item)
+  workspace.sidebar.value.evidenceQuery = '不存在的术语'
+  await workspace.searchEvidence()
+  assert.deepEqual(workspace.sidebar.value.evidenceResults, [])
+  assert.equal(workspace.sidebar.value.evidenceError, '没有找到匹配的视频证据')
+  assert.equal(workspace.sidebar.value.evidenceRetrievalMode, 'LOCAL_KEYWORD')
+  assert.deepEqual(workspace.sidebar.value.evidenceWarnings, ['NO_MATCH'])
+})
+
+test('legacy evidence search list remains readable when detailed response is unavailable', async () => {
+  globalThis.fetch = async url => url.startsWith('/analysis/evidence-search')
+    ? json([{ startMs: 3400, endMs: 5200, source: 'ASR', precision: 'CUE', snippet: '旧版结果' }])
+    : json({ state: 'NOT_STARTED' })
+  const workspace = setup()
+  await workspace.openAgent(item)
+  workspace.sidebar.value.evidenceQuery = '旧版'
+  await workspace.searchEvidence()
+  assert.equal(workspace.sidebar.value.evidenceRetrievalMode, 'LEGACY')
+  assert.equal(workspace.sidebar.value.evidenceResults[0].source, 'ASR')
+  assert.equal(workspace.sidebar.value.evidenceResults[0].precision, 'CUE')
+  assert.equal(workspace.sidebar.value.evidenceError, '')
+})
+
+test('evidence search keeps a visible backend error and clears stale retrieval details', async () => {
+  globalThis.fetch = async url => url.startsWith('/analysis/evidence-search')
+    ? new Response('向量检索暂时不可用', { status: 503 })
+    : json({ state: 'NOT_STARTED' })
+  const workspace = setup()
+  await workspace.openAgent(item)
+  workspace.sidebar.value.evidenceQuery = '降级'
+  workspace.sidebar.value.evidenceRetrievalMode = 'HYBRID'
+  workspace.sidebar.value.evidenceWarnings = ['stale-warning']
+  await workspace.searchEvidence()
+  assert.deepEqual(workspace.sidebar.value.evidenceResults, [])
+  assert.equal(workspace.sidebar.value.evidenceError, '向量检索暂时不可用')
+  assert.equal(workspace.sidebar.value.evidenceRetrievalMode, '')
+  assert.deepEqual(workspace.sidebar.value.evidenceWarnings, [])
+  assert.equal(workspace.sidebar.value.evidenceLoading, false)
+})
+
 test('media deletion event discards the workspace and rejects a buffered completion', async () => {
   globalThis.fetch = async () => json({ state: 'NOT_STARTED' })
   const workspace = setup()

@@ -2,6 +2,11 @@ package com.example.server.utils;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import com.example.server.dto.VideoContext;
+import com.example.server.dto.AgentState;
+import com.example.server.service.AgentTelemetry;
+import com.example.server.service.AgentExecutionBudget;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -10,6 +15,7 @@ import org.springframework.core.env.MapPropertySource;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.support.ResourcePropertySource;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -18,9 +24,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.List;
+
+import static org.mockito.Mockito.mock;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -28,6 +38,54 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ModelAdaptersTest {
 
     private final Map<String, HttpServer> servers = new HashMap<>();
+
+    @Test
+    void semanticMatcherUsesBoundedOriginalCandidatesAndSharedCallBudget() throws Exception {
+        ObjectMapper json = new ObjectMapper();
+        RecordingServer llm = startServer("semantic-match", json.writeValueAsString(Map.of(
+                "choices", List.of(Map.of("index", 0, "message", Map.of("role", "assistant", "content", "{\"indices\":[0]}"),
+                        "finish_reason", "stop")))));
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.initialize();
+        try {
+            DeepSeekUtils adapter = new DeepSeekUtils("test-key", llm.baseUrl(), "test-model", 5, 1, 1, 0,
+                    mock(AgentTelemetry.class), json, executor);
+            List<VideoContext.VideoSegment> candidates = List.of(new VideoContext.VideoSegment(
+                    1200, 4200, "应用崩溃后恢复未提交的数据", List.of(), List.of()));
+            try (var budget = AgentExecutionBudget.open(5000)) {
+                assertEquals(List.of(0), adapter.matchRetrievalCandidates("故障恢复", candidates));
+                assertEquals(1, AgentExecutionBudget.usage().calls());
+            }
+            assertTrue(llm.body().contains("RETRIEVAL_MATCH") || llm.body().contains("查询级检索匹配器"));
+            assertTrue(llm.body().contains("应用崩溃后恢复未提交的数据"));
+            assertThrows(IllegalStateException.class, () -> adapter.matchRetrievalCandidates("问题", List.of(
+                    new VideoContext.VideoSegment(0, 1000, "x".repeat(12_001), List.of(), List.of()))));
+        } finally {
+            executor.shutdown();
+        }
+    }
+
+    @Test
+    void executorPromptRequiresSourceLabelsFromTheMaterialBinding() throws Exception {
+        ObjectMapper json = new ObjectMapper();
+        RecordingServer llm = startServer("source-prompt", json.writeValueAsString(Map.of(
+                "choices", List.of(Map.of("index", 0, "message", Map.of("role", "assistant", "content",
+                        "{\"title\":\"title\",\"conclusions\":[],\"evidence\":[],\"suggestions\":[]}"), "finish_reason", "stop")))));
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.initialize();
+        try {
+            DeepSeekUtils adapter = new DeepSeekUtils("test-key", llm.baseUrl(), "test-model", 5, 0, 0, 0,
+                    mock(AgentTelemetry.class), json, executor);
+            VideoContext context = new VideoContext("video", "问题", List.of(),
+                    new VideoContext.MaterialBinding("a".repeat(64), "fixed", "PLATFORM_SUBTITLE", "CUE"));
+            adapter.execute(context, new AgentState.AgentPlan("问题", List.of()), null);
+            assertTrue(llm.body().contains("PLATFORM_SUBTITLE 文本只标 PLATFORM_SUBTITLE"));
+            assertTrue(llm.body().contains("文本只能标 LEGACY_UNKNOWN"));
+            assertFalse(llm.body().contains("source 只能是 ASR、OCR 或 ASR+OCR"));
+        } finally {
+            executor.shutdown();
+        }
+    }
 
     @AfterEach
     void stopServers() {
@@ -169,6 +227,25 @@ class ModelAdaptersTest {
                     () -> context.getBean(EmbeddingUtils.class).embed("text to embed"),
                     "Embedding API key must be required instead of sending a blank credential");
             assertTrue(error.getMessage().contains("Embedding API key"));
+        }
+    }
+
+    @Test
+    void embeddingCompatibilityKeyOmitsCredentialAndTracksProviderIdentity() throws IOException {
+        try (AnnotationConfigApplicationContext first = createContext(Map.of(
+                "EMBEDDING_API_KEY", "first-secret",
+                "EMBEDDING_BASE_URL", "https://embedding.example/v1"));
+             AnnotationConfigApplicationContext sameProvider = createContext(Map.of(
+                     "EMBEDDING_API_KEY", "second-secret",
+                     "EMBEDDING_BASE_URL", "https://embedding.example/v1"));
+             AnnotationConfigApplicationContext anotherProvider = createContext(Map.of(
+                     "EMBEDDING_API_KEY", "first-secret",
+                     "EMBEDDING_BASE_URL", "https://other.example/v1"))) {
+            String firstKey = first.getBean(EmbeddingUtils.class).compatibilityKey();
+            assertEquals(firstKey, sameProvider.getBean(EmbeddingUtils.class).compatibilityKey());
+            assertNotEquals(firstKey, anotherProvider.getBean(EmbeddingUtils.class).compatibilityKey());
+            assertEquals(64, firstKey.length(), "compatibility key should be a fixed SHA-256 digest");
+            assertFalse(firstKey.contains("secret"));
         }
     }
 

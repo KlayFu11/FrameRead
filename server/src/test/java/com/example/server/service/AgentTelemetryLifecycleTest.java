@@ -6,6 +6,8 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.SetOperations;
 
+import java.util.Map;
+
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -57,5 +59,23 @@ class AgentTelemetryLifecycleTest {
         telemetry.flush(trace);
         assertFalse(telemetry.latest(-1L, "offline goal").isEmpty());
         verifyNoInteractions(lifecycle);
+    }
+
+    @Test
+    void adapterUsagePreservesUnknownCostAndEstimatedTokens() {
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        when(redis.opsForValue()).thenReturn(mock(ValueOperations.class));
+        when(redis.opsForSet()).thenReturn(mock(SetOperations.class));
+        MediaLifecycleService lifecycle = mock(MediaLifecycleService.class);
+        AgentTelemetry telemetry = new AgentTelemetry(redis, new ObjectMapper().findAndRegisterModules(), lifecycle);
+
+        telemetry.start(-1L, "embedding usage");
+        telemetry.recordUsage("embedding", 7, 0, false);
+
+        Map<String, Object> snapshot = telemetry.latest(-1L, "embedding usage");
+        Map<?, ?> counters = (Map<?, ?>) snapshot.get("counters");
+        assertEquals(7L, counters.get("embeddingTokensEstimated"));
+        assertEquals(1L, counters.get("unknownUsages"));
+        assertEquals(7L, telemetry.currentUsage().estimatedTokens());
     }
 }

@@ -29,6 +29,7 @@ class VideoContextBindingTest {
         assertSame(binding, context.withGoal("new goal").binding());
         assertSame(binding, context.withSegments(List.of(SEGMENTS.getFirst())).binding());
         assertEquals("media:fixed-materials", binding.checkpointKey());
+        assertEquals("PLATFORM_SUBTITLE", binding.textSourceKind());
         assertEquals("new goal", context.withGoal("new goal").userGoal());
     }
 

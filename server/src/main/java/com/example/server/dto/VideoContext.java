@@ -45,6 +45,10 @@ public record VideoContext(
             }
             checkpointKey = checkpointKey == null || checkpointKey.isBlank()
                     ? "media:fixed-materials" : checkpointKey;
+            // C-V 旧材料以 SUBTITLE 保存；消费面统一使用 SPEC 的 PLATFORM_SUBTITLE。
+            if (textSourceKind != null && "SUBTITLE".equalsIgnoreCase(textSourceKind)) {
+                textSourceKind = "PLATFORM_SUBTITLE";
+            }
             textSourceKind = textSourceKind == null ? "UNKNOWN" : textSourceKind;
             timePrecision = timePrecision == null ? "UNKNOWN" : timePrecision;
         }

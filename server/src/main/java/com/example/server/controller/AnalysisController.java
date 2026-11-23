@@ -9,7 +9,6 @@ import com.example.server.dto.RouteDecision;
 import com.example.server.dto.RouteRequest;
 import com.example.server.dto.TaskStatus;
 import com.example.server.dto.TaskEvent;
-import com.example.server.dto.VideoEvidenceHit;
 import com.example.server.entity.MediaFile;
 import com.example.server.exception.BusinessException;
 import com.example.server.service.AgentCheckpointService;
@@ -132,15 +131,27 @@ public class AnalysisController {
     }
 
     @GetMapping("/evidence-search")
-    public CompletableFuture<Result<List<VideoEvidenceHit>>> searchEvidence(
+    public CompletableFuture<Result<Object>> searchEvidence(
             @RequestParam Long id,
             @RequestParam String query,
+            @RequestParam(defaultValue = "false") boolean details,
             @RequestAttribute(AuthService.REQUEST_USER_ID) Long userId) {
         mediaService.requireOwnedMedia(id, userId);
         requireVideoContext(id);
         dispatchService.requireAiQuota(userId);
         String normalizedQuery = normalizeText(query, "检索问题");
-        return runInteractive(() -> aiService.searchEvidence(id, normalizedQuery));
+        return runInteractive(() -> details ? aiService.searchEvidenceDetailed(id, normalizedQuery)
+                : aiService.searchEvidence(id, normalizedQuery));
+    }
+
+    @GetMapping("/evidence-frame")
+    public ResponseEntity<byte[]> evidenceFrame(@RequestParam Long id, @RequestParam String frame,
+            @RequestAttribute(AuthService.REQUEST_USER_ID) Long userId) {
+        mediaService.requireOwnedMedia(id, userId);
+        var context = aiService.requireMaterialContext(id);
+        return ResponseEntity.ok().contentType(MediaType.IMAGE_JPEG)
+                .cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(mediaService.readEvidenceFrame(id, context, frame));
     }
 
     @PostMapping("/agent-feedback")

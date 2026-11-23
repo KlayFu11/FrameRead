@@ -9,6 +9,7 @@ import com.example.server.dto.TaskStage;
 import com.example.server.dto.VideoContext;
 import com.example.server.dto.FixedMediaMaterials;
 import com.example.server.dto.VideoEvidenceHit;
+import com.example.server.dto.EvidenceSearchResult;
 import com.example.server.entity.MediaFile;
 import com.example.server.mapper.MediaFileMapper;
 import com.example.server.service.mode.ModeRegistry;
@@ -54,6 +55,15 @@ public class AiService {
     private final ObjectMapper objectMapper;
     private final MediaLifecycleService lifecycle;
     private final FixedMaterialStore materials;
+    private final RetrievalSnapshotService retrievalSnapshots;
+    @org.springframework.beans.factory.annotation.Value("${frameread.retrieval.query-ms:10000}")
+    private long queryMs = 10_000;
+    @org.springframework.beans.factory.annotation.Value("${frameread.retrieval.query-max-calls:6}")
+    private long queryMaxCalls = 6;
+    @org.springframework.beans.factory.annotation.Value("${frameread.retrieval.query-max-tokens:16000}")
+    private long queryMaxTokens = 16_000;
+    @org.springframework.beans.factory.annotation.Value("${agent.budget.max-estimated-cost:0}")
+    private double queryMaxCost;
 
     public AiService(MediaFileMapper mediaFileMapper,
                      VideoContextService videoContextService,
@@ -69,7 +79,8 @@ public class AiService {
                      DeepSeekUtils deepSeekUtils,
                      ObjectMapper objectMapper,
                      MediaLifecycleService lifecycle,
-                     FixedMaterialStore materials) {
+                     FixedMaterialStore materials,
+                     RetrievalSnapshotService retrievalSnapshots) {
         this.mediaFileMapper = mediaFileMapper;
         this.videoContextService = videoContextService;
         this.longVideoContextService = longVideoContextService;
@@ -85,6 +96,7 @@ public class AiService {
         this.objectMapper = objectMapper;
         this.lifecycle = lifecycle;
         this.materials = materials;
+        this.retrievalSnapshots = retrievalSnapshots;
     }
 
     /** 兼容旧调用方:未指定模式时按 GENERAL 分析。 */
@@ -103,6 +115,7 @@ public class AiService {
         String traceId = telemetry.start(mediaId, userGoal, resolvedMode);
         telemetry.bind(traceId);
         TaskStage currentStage = TaskStage.VIDEO_CONTEXT;
+        AgentExecutionBudget.Scope executionBudget = null;
 
         try {
             // Checkpoint 键 = (mediaId, goalDigest(goal, mode)):不同模式的同一目标互不串键,
@@ -114,7 +127,10 @@ public class AiService {
                 return;
             }
 
+            if (execution != null) executionBudget = retrievalSnapshots.executionBudget(execution);
             VideoContext videoContext = resolveContext(mediaFile, userGoal, traceId, resolvedMode, execution);
+            currentStage = TaskStage.RETRIEVAL;
+            if (execution != null) retrievalSnapshots.prepare(mediaId, videoContext, execution);
             currentStage = TaskStage.AGENT_LOOP;
             taskEventService.publishAnalysis(mediaId, userGoal, resolvedMode,
                     TaskStatus.of(TaskStatus.State.PROCESSING, "多模态上下文已就绪，Agent 开始分析"),
@@ -131,6 +147,8 @@ public class AiService {
             log.info("agent_analysis_completed traceId={} mediaId={} rounds={}",
                     traceId, mediaId, agentState.round());
         } catch (Exception e) {
+            if (e instanceof AgentExecutionBudget.DeadlineExceededException deadline)
+                throw new AgentLoopService.BudgetExceededException(deadline.getMessage(), deadline);
             if (e instanceof FixedMaterialStore.MaterialCoordinationException coordination) throw coordination;
             try {
                 checkpointService.saveFailure(mediaId, userGoal, resolvedMode, currentStage, e);
@@ -145,6 +163,7 @@ public class AiService {
             }
             throw new IllegalStateException("AI analysis failed", e);
         } finally {
+            if (executionBudget != null) executionBudget.close();
             telemetry.flush(traceId);
             telemetry.clear();
         }
@@ -218,7 +237,13 @@ public class AiService {
         FixedMediaMaterials fixed = materials.read(mediaId);
         if (fixed != null) return fixedContext(fixed);
         VideoContext legacy = checkpointService.loadContext(mediaId);
-        if (legacy == null) throw new VideoContextNotReadyException();
+        if (legacy == null) {
+            MediaFile row = lifecycle.requireActive(mediaId);
+            if (row.getAiSummary() != null && !row.getAiSummary().isBlank())
+                throw new com.example.server.exception.BusinessException(com.example.server.common.ErrorCode.CONFLICT,
+                        "原始材料不可恢复，请重新导入视频；已有报告仍可读取和导出");
+            throw new VideoContextNotReadyException();
+        }
         return legacy;
     }
 
@@ -258,19 +283,28 @@ public class AiService {
     }
 
     public List<VideoEvidenceHit> searchEvidence(Long mediaId, String query) {
+        return searchEvidenceDetailed(mediaId, query).hits();
+    }
+
+    public EvidenceSearchResult searchEvidenceDetailed(Long mediaId, String query) {
         lifecycle.requireActive(mediaId);
         VideoContext context = requireMaterialContext(mediaId);
 
         String traceId = telemetry.start(mediaId, query);
         telemetry.bind(traceId);
         long started = System.nanoTime();
-        try {
+        try (AgentExecutionBudget.Scope ignored = AgentExecutionBudget.open(
+                queryMs, queryMaxCalls, queryMaxTokens, queryMaxCost, null)) {
             VideoContext searchContext = context.withGoal(query);
-            List<VideoEvidenceHit> hits =
-                    longVideoContextService.searchEvidence(mediaId, searchContext);
+            EvidenceSearchResult result = longVideoContextService.searchDetailed(mediaId, searchContext);
+            result = new EvidenceSearchResult(mediaService.attachEvidenceFrames(mediaId, context, result.hits()),
+                    result.retrievalMode(), result.warnings());
+            AgentExecutionBudget.check("证据查询返回");
             telemetry.stage(traceId, TaskStage.RETRIEVAL.name(), started, true);
             lifecycle.requireActive(mediaId);
-            return hits;
+            return result;
+        } catch (AgentExecutionBudget.DeadlineExceededException deadline) {
+            throw new AgentLoopService.BudgetExceededException(deadline.getMessage(), deadline);
         } catch (RuntimeException e) {
             telemetry.stage(traceId, TaskStage.RETRIEVAL.name(), started, false);
             throw e;
@@ -425,6 +459,11 @@ public class AiService {
             );
         } catch (AgentExecutionBudget.DeadlineExceededException e) {
             throw e;
+        } catch (RuntimeException e) {
+            // 删除、失权与协调失败不能伪装成“没有检索到证据”。
+            RetrievalSnapshotService.rethrowTerminal(e);
+            log.warn("Function Calling 检索证据失败，跳过增强检索 mediaId={}", mediaId, e);
+            return "";
         } catch (Exception e) {
             log.warn("Function Calling 检索证据失败，跳过增强检索 mediaId={}", mediaId, e);
             return "";

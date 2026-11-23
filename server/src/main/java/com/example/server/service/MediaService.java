@@ -6,6 +6,7 @@ import com.example.server.mapper.MediaFileMapper;
 import com.example.server.mapper.AgentCheckpointMapper;
 import com.example.server.dto.MediaCleanupResource;
 import com.example.server.dto.VideoContext;
+import com.example.server.dto.VideoEvidenceHit;
 import com.example.server.utils.MinioUtils;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -68,6 +69,61 @@ public class MediaService {
         try (InputStream inputStream = file.getInputStream()) {
             return calculateMd5(inputStream);
         }
+    }
+
+    /** 公开引用只包含媒体和不透明帧标识，实际对象位置始终留在服务端。 */
+    public List<String> evidenceFrameReferences(Long mediaId, VideoContext context, long startMs, long endMs) {
+        lifecycle.requireActive(mediaId);
+        return frameReferences(mediaId, context, startMs, endMs);
+    }
+
+    public List<VideoEvidenceHit> attachEvidenceFrames(Long mediaId, VideoContext context, List<VideoEvidenceHit> hits) {
+        lifecycle.requireActive(mediaId);
+        return hits.stream().map(hit -> new VideoEvidenceHit(hit.startMs(), hit.endMs(), hit.source(),
+                hit.snippet(), hit.transcript(), hit.ocrTexts(), hit.precision(),
+                frameReferences(mediaId, context, hit.startMs(), hit.endMs()), hit.evidenceId())).toList();
+    }
+
+    private List<String> frameReferences(Long mediaId, VideoContext context, long startMs, long endMs) {
+        return context.segments().stream()
+                .filter(segment -> segment.startMs() >= startMs
+                        && (endMs == startMs ? segment.startMs() == startMs : segment.startMs() < endMs))
+                .flatMap(segment -> segment.evidenceFrames().stream())
+                .filter(frame -> ownedFrame(mediaId, frame)).distinct()
+                .map(frame -> "/analysis/evidence-frame?id=" + mediaId + "&frame=" + frameId(frame)).toList();
+    }
+
+    public byte[] readEvidenceFrame(Long mediaId, VideoContext context, String reference) {
+        if (reference == null || !reference.matches("[0-9a-f]{64}")) throw new IllegalArgumentException("帧标识无效");
+        lifecycle.requireActive(mediaId);
+        String frame = context.segments().stream().flatMap(segment -> segment.evidenceFrames().stream())
+                .filter(value -> ownedFrame(mediaId, value) && reference.equals(frameId(value)))
+                .findFirst().orElseThrow(() -> new java.util.NoSuchElementException("帧不存在"));
+        var bytes = new java.io.ByteArrayOutputStream() {
+            private void capacity(int length) throws IOException {
+                if ((long) count + length > 32L * 1024 * 1024) throw new IOException("帧超过读取上限");
+            }
+            @Override public synchronized void write(byte[] value, int offset, int length) {
+                try { capacity(length); } catch (IOException error) { throw new IllegalStateException(error); }
+                super.write(value, offset, length);
+            }
+            @Override public synchronized void write(int value) {
+                try { capacity(1); } catch (IOException error) { throw new IllegalStateException(error); }
+                super.write(value);
+            }
+        };
+        minioUtils.copyManagedFileTo(frame, bytes);
+        lifecycle.requireActive(mediaId);
+        return bytes.toByteArray();
+    }
+
+    private boolean ownedFrame(Long mediaId, String frame) {
+        return frame != null && minioUtils.isEvidenceFrame(frame)
+                && minioUtils.isManagedFile(frame, "media/" + mediaId + "/evidence-frames");
+    }
+
+    private String frameId(String frame) {
+        return FixedMaterialFingerprint.sha256(frame.getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 
     public String calculateMd5(File file) throws IOException {

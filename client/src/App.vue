@@ -393,6 +393,9 @@
                   </button>
                 </div>
                 <p v-if="sidebar.evidenceError" class="evidence-search-error" aria-live="polite">{{ sidebar.evidenceError }}</p>
+                <p v-if="sidebar.evidenceRetrievalMode || sidebar.evidenceWarnings.length" class="evidence-search-status" aria-live="polite">
+                  {{ evidenceRetrievalModeText(sidebar.evidenceRetrievalMode) }}<span v-if="sidebar.evidenceWarnings.length"> · {{ evidenceWarningText(sidebar.evidenceWarnings) }}</span>
+                </p>
                 <div v-if="sidebar.evidenceResults.length" class="evidence-search-results" aria-live="polite">
                   <button
                       v-for="hit in sidebar.evidenceResults"
@@ -402,7 +405,7 @@
                       @click="seekToEvidence(hit.startMs)"
                   >
                     <strong>{{ formatEvidenceTime(hit.startMs) }}</strong>
-                    <small>{{ hit.source || '视频证据' }}</small>
+                    <small>{{ evidenceSourceText(hit) }}</small>
                     <span>{{ hit.snippet || '该时间段暂无可展示文本' }}</span>
                   </button>
                 </div>
@@ -1176,6 +1179,33 @@ const seekEvidence = event => {
 }
 
 const seekToEvidence = timestampMs => seekVideo(Number(timestampMs) / 1000)
+const evidenceSourceText = hit => {
+  const source = ({ ASR: '语音转写', OCR: '画面文字', 'ASR+OCR': '语音转写与画面文字',
+    PLATFORM_SUBTITLE: '平台字幕', 'PLATFORM_SUBTITLE+OCR': '平台字幕与画面文字',
+    LEGACY_UNKNOWN: '历史来源未确认' })[hit?.source] || '视频证据'
+  const precision = ({ CUE: '字幕区间', FRAGMENT: '转写分片区间', SEGMENT: '片段区间',
+    FRAME_PTS: '帧时间点', WORD: '词级时间', UNKNOWN: '时间精度未确认' })[hit?.precision]
+  return [source, precision].filter(Boolean).join(' · ')
+}
+const evidenceRetrievalModeText = mode => ({
+  HYBRID: '向量与关键词混合检索',
+  QDRANT_HYBRID: '向量与关键词混合检索',
+  LOCAL_VECTOR: '本地向量检索',
+  KEYWORD: '同源关键词/OCR 降级',
+  LOCAL_KEYWORD: '同源关键词/OCR 降级',
+  EMPTY: '没有匹配证据',
+  LEGACY: '兼容检索结果',
+  DEMO: '演示检索',
+  UNKNOWN: '检索状态未知'
+}[mode] || (mode ? '检索状态未知' : ''))
+const evidenceWarningText = warnings => warnings.map(warning => ({
+  VECTOR_UNAVAILABLE: '向量服务不可用，已使用同源降级',
+  EMBEDDING_UNAVAILABLE: 'Embedding 不可用，已使用同源降级',
+  LOCAL_FALLBACK: '已使用本地同源材料',
+  VECTOR_NOT_READY: '向量索引尚未就绪，已使用本地材料',
+  RERANK_UNAVAILABLE: '语义匹配暂不可用，已返回关键词匹配',
+  NO_MATCH: '未达到证据匹配条件'
+}[warning] || '部分检索能力暂不可用')).join('；')
 const formatEvidenceTime = timestampMs => {
   const seconds = Math.max(0, Math.floor(Number(timestampMs) / 1000))
   const hours = Math.floor(seconds / 3600)
@@ -1851,6 +1881,7 @@ html, body, #app {
 .evidence-search-form button:hover, .evidence-search-results button:hover { border-color: var(--accent-lime); color: var(--accent-lime); }
 .evidence-search-form button:disabled { opacity: 0.4; cursor: not-allowed; }
 .evidence-search-error { margin-top: 8px; color: #ff9aa4; font-size: 0.82rem; }
+.evidence-search-status { margin-top: 8px; color: var(--text-sub); font-size: 0.82rem; line-height: 1.5; }
 .evidence-search-results { display: grid; gap: 6px; margin-top: 8px; }
 .evidence-search-results button { display: grid; grid-template-columns: 58px 70px minmax(0, 1fr); gap: 10px; text-align: left; }
 .evidence-search-results strong { color: var(--accent-lime); }

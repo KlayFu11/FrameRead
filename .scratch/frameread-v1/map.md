@@ -22,6 +22,8 @@ Label: wayfinder:map
 
 单视频来源消费 [S3 / C-S 1.0](s3/spec.md)。固定材料、构建授权及字幕/候选资源增量消费 [S4 / C-V、C-A、C-S 1.1、C-M 1.1](s4/spec.md)，已确认决定见[S4 对齐](s4-alignment.md)，运行证据与平台限制见[S4 执行记录](s4-execution.md)。
 
+同源检索消费 [C-R 1.0 与 C-M 退役扩展](s5/spec.md)；实施见[执行计划](s5/task_plan.md)，本机运行证据与限制见[执行记录](s5-execution.md)，阶段状态见正式交付计划。
+
 <a id="module-map"></a>
 ### 模块责任矩阵
 

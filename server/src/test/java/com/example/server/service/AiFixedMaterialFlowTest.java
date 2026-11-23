@@ -37,11 +37,23 @@ class AiFixedMaterialFlowTest {
         when(agent.run(eq(7L), any(), any())).thenReturn(result);
     }
 
+    final RetrievalSnapshotService retrieval = mock(RetrievalSnapshotService.class);
+
     AiService service() {
         return new AiService(mock(MediaFileMapper.class), builder, mock(LongVideoContextService.class), agent,
                 checkpoints, mock(AgentTelemetry.class), mock(MediaService.class), mock(TaskEventService.class),
                 mock(RedissonClient.class), mock(StringRedisTemplate.class), mock(ModeRegistry.class),
-                mock(DeepSeekUtils.class), new ObjectMapper(), lifecycle, materials);
+                mock(DeepSeekUtils.class), new ObjectMapper(), lifecycle, materials, retrieval);
+    }
+
+    @Test void oldReportWithoutRecoverableMaterialsRejectsDependentWorkWithReimportHint() {
+        media.setAiSummary("saved historical report");
+        var failure = assertThrows(com.example.server.exception.BusinessException.class,
+                () -> service().requireMaterialContext(7L));
+        assertEquals(com.example.server.common.ErrorCode.CONFLICT, failure.errorCode());
+        assertTrue(failure.getMessage().contains("重新导入"));
+        verifyNoInteractions(builder, agent, retrieval);
+        assertEquals("saved historical report", media.getAiSummary());
     }
 
     @Test void publishedMaterialsOverrideOlderCachedContextWithoutReprocessing() {
@@ -51,6 +63,10 @@ class AiFixedMaterialFlowTest {
                 && c.binding() != null && c.binding().fingerprint().equals("f".repeat(64))
                 && c.binding().checkpointKey().equals("media:fixed-materials")), any());
         verifyNoInteractions(builder); verify(checkpoints, never()).loadContext(anyLong());
+        var order = inOrder(retrieval, agent);
+        order.verify(retrieval).executionBudget(permit);
+        order.verify(retrieval).prepare(eq(7L), any(VideoContext.class), eq(permit));
+        order.verify(agent).run(eq(7L), any(VideoContext.class), any());
     }
 
     @Test void interactiveMaterialReadIncludesTheSamePublishedBinding() {

@@ -241,6 +241,20 @@ public class MediaLifecycleService {
         save(row, manifest);
     }
 
+    /** 活媒体只退役准确代次，不触碰当前发布的其他资源。 */
+    void retireVectorGeneration(MediaFile row, String reference) {
+        MediaCleanupManifest manifest = manifest(row);
+        for (MediaCleanupManifest.Item item : manifest.items) {
+            if ("VECTOR_GENERATION".equals(item.resource.kind()) && reference.equals(item.resource.reference())
+                    && "ADOPTED".equals(item.candidateState) && !item.done) {
+                item.candidateState = "RETIRED";
+                item.nextAt = 0;
+            }
+        }
+        schedule(row);
+        save(row, manifest);
+    }
+
     private void schedule(MediaFile row) {
         // 新候选仍需调度；已耗尽条目的 attempts 保留，由清理器逐项拦截。
         row.setCleanupStatus("PENDING");

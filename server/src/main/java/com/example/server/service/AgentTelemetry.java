@@ -103,6 +103,21 @@ public class AgentTelemetry {
         if (traceId != null) increment(traceId, metric, amount);
     }
 
+    /** 记录非 ChatModel 适配器的估算用量，并保留无法计价的未知状态。 */
+    public void recordUsage(String category, long estimatedTokens, double estimatedCost,
+                            boolean known) {
+        if (estimatedTokens < 0 || estimatedCost < 0 || !Double.isFinite(estimatedCost)) {
+            throw new IllegalArgumentException("适配器用量必须为有限非负数");
+        }
+        String traceId = currentTrace.get();
+        TraceData trace = traceId == null ? null : traces.get(traceId);
+        if (trace == null) return;
+        String prefix = category == null || category.isBlank() ? "unknown" : category;
+        trace.increment(prefix + "TokensEstimated", estimatedTokens);
+        if (!known) trace.increment("unknownUsages", 1);
+        trace.estimatedCost.add(estimatedCost);
+    }
+
     public void valueCurrent(String metric, double value) {
         String traceId = currentTrace.get();
         TraceData trace = traceId == null ? null : traces.get(traceId);
@@ -142,7 +157,8 @@ public class AgentTelemetry {
                 ? new BudgetUsage(0, 0)
                 : new BudgetUsage(
                 trace.counterValue("inputTokensEstimated")
-                        + trace.counterValue("outputTokensEstimated"),
+                        + trace.counterValue("outputTokensEstimated")
+                        + trace.counterValue("embeddingTokensEstimated"),
                 trace.estimatedCost.sum());
     }
 
