@@ -31,4 +31,4 @@ Issue 和 spec 保存在项目的 `.scratch/` 目录下。
 
 后续 Implementation Ticket 记录 `Slice: Sx`、实际模块契约版本/章节、相关 R3/A3、可重复且可失败的验收条件和测试入口。`Blocked by: NN` 保持表示本地 Ticket 依赖，阶段和必要公共能力依赖链接到正式交付计划，不与本地编号混用。模块 SPEC、切片记录和证据沿用上述 `.scratch/<feature>/` 目录约定，建立时登记实际路径并回链交付计划。
 
-已有 Decision Ticket 无 `Status:` 或 `Answer` 时不能推定已解决；先按实际决策记录核对。当前[派发待确认投影](../../.scratch/frameread-v1/issues/01-analysis-dispatch-pending-projection.md)仍需在 S6 对应公共状态契约冻结前处理。
+已有 Decision Ticket 无 `Status:` 或 `Answer` 时不能推定已解决；先按实际决策记录核对。[派发待确认投影](../../.scratch/frameread-v1/issues/01-analysis-dispatch-pending-projection.md#answer)已于 2026-11-24 裁决；S6 其余公共状态设计见[对齐记录](../../.scratch/frameread-v1/s6-alignment.md)，不由 Ticket 解决推定 C-A 整体冻结。

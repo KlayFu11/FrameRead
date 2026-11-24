@@ -94,13 +94,13 @@ flowchart LR
 
 ## Decisions so far
 
-本地 Decision Ticket 暂无已关闭记录。正式基线决策沿用 Notes 中的 ADR 0002～0004；交付计划冻结不构成对未决 Ticket 的裁决。
+正式基线决策沿用 Notes 中的 ADR 0002～0004。Decision Ticket 01 已于 2026-11-24 由用户确认裁决，S6 Q1～Q8 已逐项确认，[整体设计](s6-alignment.md#整体职责与协作设计)等待用户确认理解；设计裁决不表示实现或运行通过。
 
-- [01 · 派发待确认期间如何回查与重提分析](issues/01-analysis-dispatch-pending-projection.md)：未决，文件尚无 `Status:` 和 `Answer`，不得推定 resolved。首次阻塞 S6/C-A 的状态、SSE、重复提交和两端动作契约；不阻塞媒体/来源/上传的独立工作。
+- [01 · 派发待确认期间如何回查与重提分析](issues/01-analysis-dispatch-pending-projection.md#answer)：已解决。待确认使用 `QUEUED` 与 `DISPATCH_PENDING`，重复提交返回派发未知且不重复投递，到期按持久事实回到适用报告或失败。C-A 的完整规格及两端实现、运行验收仍待完成。
 
 ## Not yet specified
 
-待确认的是 Decision Ticket 01 的公共投影；模块 SPEC 中的 DTO/列/索引、编码、对象前缀、期限/租约及清理数值仍需按切片细化。E1 的真实网络/工具等价性、真实平台与模型行为、故障时序和性能结论等运行证据尚无；D1 前端设计文件尚未提供。以上均未被本次规划冻结代替，见[审查结论](baseline-audit.md#baseline-findings)。
+Decision Ticket 01 的公共投影已裁决；模块 SPEC 中的 DTO/列/索引、编码、对象前缀及操作参数按切片固化。S6 已确定的期限组合、模块协作与[收敛状态](s6-alignment.md#验证接缝与收敛状态)见对齐记录，尚未替代 C-A 模块 SPEC。运行证据按[交付计划](delivery-plan.md#delivery-dependencies)及各阶段执行记录核对，不由设计冻结推定；D1 前端设计文件尚未提供。
 
 ## Out of scope
 
