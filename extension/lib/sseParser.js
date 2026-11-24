@@ -50,8 +50,8 @@ export async function consumeTaskStream(body, onEvent, signal) {
       const text = decoder.decode(value || new Uint8Array(), { stream: !done })
       for (const event of parser.push(text)) {
         if (signal.aborted) return false
-        await onEvent(event)
-        if (isTerminalTaskEvent(event)) return true
+        const accepted = await onEvent(event)
+        if (accepted !== false && isTerminalTaskEvent(event)) return true
       }
       if (done) return false
     }

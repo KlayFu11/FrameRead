@@ -1,6 +1,18 @@
 package com.example.server.dto;
 
-public record TaskStatus(State state, String result, String message) {
+import java.time.Instant;
+
+public record TaskStatus(State state, String result, String message, TaskStage stage,
+                         String dispatchDeadline, String reason, long version) {
+
+    public TaskStatus(State state, String result, String message) {
+        this(state, result, message, null, null, null, 0);
+    }
+
+    public TaskStatus project(TaskStage stage, Long deadline, String reason, long version) {
+        return new TaskStatus(state, result, message, stage,
+                deadline == null ? null : Instant.ofEpochMilli(deadline).toString(), reason, version);
+    }
 
     public enum State {
         NOT_STARTED,

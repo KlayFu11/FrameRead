@@ -53,6 +53,17 @@ const toStream = text => new ReadableStream({
   }
 })
 
+test('a rejected older terminal frame does not end event consumption', async () => {
+  const body = toStream('data: {"state":"FAILED","version":2}\n\ndata: {"state":"COMPLETED","version":4}\n\n')
+  const received = []
+  const terminal = await consumeTaskStream(body, event => {
+    if (event.version < 3) return false
+    received.push(event.state)
+  }, new AbortController().signal)
+  assert.deepEqual(received, ['COMPLETED'])
+  assert.equal(terminal, true)
+})
+
 test('跨 chunk 的事件帧能正确拼接解析', () => {
   const parser = createSseFrameParser()
   assert.deepEqual(parser.push('data: {"state":"QUEUED","stage":null}\n\nda'), [

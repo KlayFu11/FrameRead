@@ -4,8 +4,6 @@ import com.example.server.common.ErrorCode;
 import com.example.server.dto.AgentFeedback;
 import com.example.server.dto.AnalysisMode;
 import com.example.server.dto.AnalysisTaskMsg;
-import com.example.server.dto.TaskStatus;
-import com.example.server.dto.TaskStage;
 import com.example.server.entity.MediaFile;
 import com.example.server.exception.BusinessException;
 import com.example.server.utils.AnalysisTaskKeys;
@@ -17,10 +15,12 @@ import org.redisson.api.RedissonClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
-import java.time.Duration;
+import org.apache.rocketmq.client.producer.SendStatus;
+import org.springframework.messaging.support.MessageBuilder;
+
+import java.util.function.Supplier;
 
 @Service
 public class AnalysisDispatchService {
@@ -28,36 +28,33 @@ public class AnalysisDispatchService {
     private static final Logger log = LoggerFactory.getLogger(AnalysisDispatchService.class);
     private static final int USER_REQUESTS_PER_MINUTE = 5;
     private static final int GLOBAL_REQUESTS_PER_MINUTE = 30;
-    private static final Duration ACTIVE_TTL = Duration.ofHours(6);
+    private static final long SEND_TIMEOUT_MS = 3_000;
 
     private final AiService aiService;
     private final MediaService mediaService;
-    private final StringRedisTemplate redisTemplate;
     private final RocketMQTemplate rocketMQTemplate;
     private final RedissonClient redissonClient;
     private final TaskEventService taskEventService;
     private final String analysisTopic;
-    private final MediaLifecycleService lifecycle;
-    private final FixedMaterialStore materials;
+    private final AnalysisWorkService work;
+    private final AgentCheckpointService checkpoints;
 
     public AnalysisDispatchService(AiService aiService,
                                    MediaService mediaService,
-                                   StringRedisTemplate redisTemplate,
                                    RocketMQTemplate rocketMQTemplate,
                                    RedissonClient redissonClient,
                                    TaskEventService taskEventService,
-                                   MediaLifecycleService lifecycle,
-                                   FixedMaterialStore materials,
+                                   AnalysisWorkService work,
+                                   AgentCheckpointService checkpoints,
                                    @Value("${rocketmq.topic.video-analysis:video-analysis-topic}")
                                    String analysisTopic) {
         this.aiService = aiService;
         this.mediaService = mediaService;
-        this.redisTemplate = redisTemplate;
         this.rocketMQTemplate = rocketMQTemplate;
         this.redissonClient = redissonClient;
         this.taskEventService = taskEventService;
-        this.lifecycle = lifecycle;
-        this.materials = materials;
+        this.work = work;
+        this.checkpoints = checkpoints;
         this.analysisTopic = analysisTopic;
     }
 
@@ -68,47 +65,69 @@ public class AnalysisDispatchService {
 
     public SubmissionResult submit(MediaFile mediaFile, String goal, AgentFeedback revision, AnalysisMode mode) {
         AnalysisMode resolvedMode = mode == null ? AnalysisMode.GENERAL : mode;
+        String action = revision == null ? AnalysisTaskMsg.START_ANALYSIS : AnalysisTaskMsg.REVISE_ANALYSIS;
+        return submit(mediaFile, goal, revision, resolvedMode, action, null, null);
+    }
+
+    public SubmissionResult dispatchReplay(MediaFile mediaFile, String goal, AnalysisMode mode, String action,
+                                           Long failedTaskId, String priorAdmissionId) {
+        return submit(mediaFile, goal, null, mode, action, failedTaskId, priorAdmissionId);
+    }
+
+    private SubmissionResult submit(MediaFile mediaFile, String goal, AgentFeedback revision, AnalysisMode mode,
+                                    String action, Long failedTaskId, String priorAdmissionId) {
         Long mediaId = mediaFile.getId();
         mediaService.requireOwnedMedia(mediaId, mediaFile.getUserId());
-        if (revision != null) aiService.requireMaterialContext(mediaId);
-        String action = revision == null
-                ? AnalysisTaskMsg.START_ANALYSIS
-                : AnalysisTaskMsg.REVISE_ANALYSIS;
-        String contentHash = revision == null ? contentHash(mediaId) : "media-" + mediaId;
-        String goalDigest = AnalysisTaskKeys.goalDigest(goal, resolvedMode);
-        String activeKey = AnalysisTaskKeys.active(AnalysisTaskKeys.mediaScope(mediaId), goalDigest);
-        java.util.concurrent.atomic.AtomicReference<Boolean> accepted = new java.util.concurrent.atomic.AtomicReference<>();
-        lifecycle.writeRuntimeProjection(mediaId, () -> accepted.set(redisTemplate.opsForValue().setIfAbsent(
-                activeKey, String.valueOf(mediaId), ACTIVE_TTL)));
-        if (!Boolean.TRUE.equals(accepted.get())) return SubmissionResult.DUPLICATE;
+        boolean ordinary = revision == null && failedTaskId == null;
+        var message = new AnalysisTaskMsg(mediaId, action, "media-" + mediaId, goal, mode.name());
+        message.setFailedTaskId(failedTaskId);
+        message.setPriorAdmissionId(priorAdmissionId);
+        Supplier<Boolean> resultApplicable = () -> ordinary && checkpoints.loadResult(mediaId, goal, mode) != null;
+        SubmissionResult alreadySubmitted = existingResult(work.inspect(message, resultApplicable));
+        if (alreadySubmitted != null) return alreadySubmitted;
+        if (AnalysisTaskMsg.REVISE_ANALYSIS.equals(action)
+                || mediaFile.getFixedMaterialsFingerprint() != null || checkpoints.loadContext(mediaId) != null) {
+            aiService.requireMaterialContext(mediaId);
+        }
+        if (!tryAcquireQuota(mediaFile.getUserId())) return SubmissionResult.RATE_LIMITED;
+        message.setContentHash(contentHash(mediaId));
+        var admission = work.admit(message, resultApplicable,
+                () -> {
+                    if (revision != null) aiService.stageRevision(revision, mode);
+                    if (ordinary) checkpoints.suppressLegacyResult(mediaId, goal, mode);
+                });
+        alreadySubmitted = existingResult(admission);
+        if (alreadySubmitted != null) return alreadySubmitted;
 
+        boolean confirmed = false;
         try {
-            if (!tryAcquireQuota(mediaFile.getUserId())) {
-                redisTemplate.delete(activeKey);
-                return SubmissionResult.RATE_LIMITED;
-            }
-            // 旧结果先留着。消费者真正接手后再切 Checkpoint，MQ 投递失败时用户还有结果可看。
-            if (revision != null) aiService.stageRevision(revision, resolvedMode);
-            String admissionId = materials.admit(mediaId, goal, resolvedMode);
-            AnalysisTaskMsg message = new AnalysisTaskMsg(mediaId, action, contentHash, goal, resolvedMode.name());
-            message.setAdmissionId(admissionId);
-            rocketMQTemplate.convertAndSend(analysisTopic, message);
+            var sent = rocketMQTemplate.syncSend(analysisTopic, MessageBuilder.withPayload(message).build(),
+                    SEND_TIMEOUT_MS);
+            confirmed = sent != null && sent.getSendStatus() == SendStatus.SEND_OK;
         } catch (RuntimeException e) {
-            redisTemplate.delete(activeKey);
-            if (revision != null) aiService.cancelStagedRevision(mediaId, goal, resolvedMode);
-            log.error("analysis_dispatch_failed mediaId={} userId={}", mediaId, mediaFile.getUserId(), e);
-            return SubmissionResult.FAILED;
+            log.warn("analysis_dispatch_confirmation_unknown mediaId={} admissionId={}",
+                    mediaId, message.getAdmissionId(), e);
         }
 
+        boolean accepted;
         try {
-            taskEventService.publishAnalysis(mediaId, goal, resolvedMode,
-                    TaskStatus.of(TaskStatus.State.QUEUED, "任务已进入异步分析队列"), TaskStage.QUEUED);
-        } catch (RuntimeException eventError) {
-            // MQ 已经接单，通知失败不能把任务伪装成投递失败。
-            log.warn("analysis_queued_event_failed mediaId={} userId={}",
-                    mediaId, mediaFile.getUserId(), eventError);
+            accepted = work.confirm(message, confirmed);
+        } catch (RuntimeException error) {
+            log.warn("analysis_dispatch_confirmation_unavailable mediaId={}", mediaId, error);
+            accepted = false;
         }
-        return SubmissionResult.ACCEPTED;
+        taskEventService.signalAnalysis(mediaId, goal, mode);
+        return accepted ? SubmissionResult.ACCEPTED : SubmissionResult.UNKNOWN;
+    }
+
+    private SubmissionResult existingResult(AnalysisWorkService.Admission admission) {
+        return switch (admission) {
+            case UNKNOWN -> SubmissionResult.UNKNOWN;
+            case ACTIVE -> SubmissionResult.DUPLICATE;
+            case RESULT -> SubmissionResult.RESULT;
+            case CONFIRMED -> SubmissionResult.ACCEPTED;
+            case CREATED -> null;
+        };
     }
 
     public boolean isActive(Long mediaId, String goal) {
@@ -117,9 +136,8 @@ public class AnalysisDispatchService {
 
     public boolean isActive(Long mediaId, String goal, AnalysisMode mode) {
         if (!mediaService.exists(mediaId)) return false;
-        String goalDigest = AnalysisTaskKeys.goalDigest(goal, mode);
-        return Boolean.TRUE.equals(redisTemplate.hasKey(
-                AnalysisTaskKeys.active(AnalysisTaskKeys.mediaScope(mediaId), goalDigest)));
+        var existing = work.current(mediaId, goal, mode);
+        return existing != null && existing.active(work.now());
     }
 
     /**
@@ -156,6 +174,8 @@ public class AnalysisDispatchService {
 
     public enum SubmissionResult {
         ACCEPTED,
+        RESULT,
+        UNKNOWN,
         RATE_LIMITED,
         DUPLICATE,
         FAILED

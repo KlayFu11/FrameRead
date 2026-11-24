@@ -312,6 +312,30 @@
             </div>
             <p v-if="sidebar.playbackUrl">点击分析结果中的时间戳，可跳转到对应画面</p>
           </div>
+          <div v-if="sidebar.type === 'ai' && (sidebar.analysisScopes.length || sidebar.scopesLoading || sidebar.scopesError)" class="analysis-scopes">
+            <select v-if="sidebar.analysisScopes.length" v-model="selectedAnalysisScope" aria-label="分析记录">
+              <option value="" disabled>分析记录</option>
+              <option
+                  v-for="scope in sidebar.analysisScopes"
+                  :key="scopeOptionValue(scope)"
+                  :value="scopeOptionValue(scope)"
+              >
+                {{ scopeOptionLabel(scope) }}
+              </option>
+            </select>
+            <button
+                v-if="sidebar.scopesHasMore"
+                type="button"
+                :disabled="sidebar.scopesLoading"
+                @click="loadAnalysisScopes()"
+            >加载更多</button>
+            <button v-if="sidebar.loading && sidebar.analysisScopes.length" type="button" @click="startNewAnalysis">新建分析</button>
+            <span v-if="sidebar.scopesLoading" role="status">正在读取分析记录</span>
+            <template v-if="sidebar.scopesError">
+              <span role="alert">{{ sidebar.scopesError }}</span>
+              <button type="button" @click="loadAnalysisScopes({ restart: !sidebar.scopesPage, autoSelect: !sidebar.scopesPage })">重试</button>
+            </template>
+          </div>
           <div v-if="sidebar.type === 'ai' && sidebar.mode === 'compose'" class="agent-composer">
             <p class="agent-caption">选择分析模式（决定产物形态）</p>
             <div class="goal-presets agent-mode-row">
@@ -357,9 +381,12 @@
               <div class="quantum-loader small"></div>
               <p aria-live="polite">{{ loadingHeadline }}</p>
               <p v-if="sidebar.streamOffline" class="stream-offline" role="status">
-                连接中断，正在自动重连（第 {{ sidebar.streamRetry }} 次）· 任务仍在服务端继续
+                连接中断，正在自动重连（第 {{ sidebar.streamRetry }} 次）
               </p>
-              <p class="loading-hint">可以关闭本面板，任务会在后台继续，完成后会通知你</p>
+              <p v-if="dispatchDeadlineLabel" class="loading-hint">
+                {{ dispatchDeadlineLabel }} 到期回查
+              </p>
+              <p v-else-if="!sidebar.dispatchPending" class="loading-hint">可以关闭本面板，任务会在后台继续，完成后会通知你</p>
             </div>
             <div v-if="sidebar.plan?.tasks?.length" class="agent-meta-block">
               <span class="meta-label">任务计划</span>
@@ -374,6 +401,7 @@
           <div v-else>
             <div v-if="sidebar.type === 'ai'">
               <p v-if="sidebar.error" class="inline-error" role="alert">{{ sidebar.error }}</p>
+              <p v-if="sidebar.statusMessage" class="loading-hint" role="status">{{ sidebar.statusMessage }}</p>
               <div class="result-actions">
                 <button type="button" @click="startNewAnalysis">更换产物</button>
                 <button type="button" :disabled="!sidebar.content" @click="copyResult">复制结果</button>
@@ -659,6 +687,10 @@ const loadingHeadline = computed(() => {
   const headline = sidebar.value.statusMessage || fallback
   // 用“已等待”而不是“已运行”：接管历史任务时计时是从打开面板算起的。
   return elapsedLabel.value ? `${headline} · 已等待 ${elapsedLabel.value}` : headline
+})
+const dispatchDeadlineLabel = computed(() => {
+  const deadline = Date.parse(sidebar.value.dispatchDeadline)
+  return Number.isFinite(deadline) ? new Date(deadline).toLocaleTimeString() : ''
 })
 
 const transcriptMeta = computed(() => {
@@ -1112,6 +1144,8 @@ const {
   transcribe,
   closeSidebar,
   openAgent,
+  openAnalysisScope,
+  loadAnalysisScopes,
   submitAgent,
   startNewAnalysis,
   showDemoResult,
@@ -1135,6 +1169,22 @@ const {
   refreshMediaList: fetchList,
   findMediaItem: id => list.value.find(item => item.id === id),
   onAnswerAppended: () => scrollToLatestAnswer()
+})
+
+const scopeOptionValue = scope => `${scope.mode}:${scope.goal}`
+const scopeOptionLabel = scope => {
+  const mode = analysisModes.find(option => option.value === scope.mode)?.title || scope.mode
+  const state = { QUEUED: '待处理', PROCESSING: '进行中', COMPLETED: '已完成', FAILED: '失败' }[scope.state]
+  return [mode, scope.goal, state].filter(Boolean).join(' · ')
+}
+const selectedAnalysisScope = computed({
+  get: () => sidebar.value.mode === 'result'
+    ? scopeOptionValue({ mode: sidebar.value.analysisMode, goal: sidebar.value.goal })
+    : '',
+  set: value => {
+    const scope = sidebar.value.analysisScopes.find(item => scopeOptionValue(item) === value)
+    if (scope) openAnalysisScope(scope)
+  }
 })
 
 /** 追问的答案追加在长文末尾，主动滚过去，否则用户会以为“点了没反应”。 */
@@ -1841,6 +1891,13 @@ html, body, #app {
 .video-evidence-error { min-height: 110px; padding: 18px 30px; display: flex; align-items: center; justify-content: center; gap: 12px; color: #ff9aa4; }
 .video-evidence-error button { border: 1px solid #ff4757; background: transparent; color: #ff9aa4; padding: 6px 10px; border-radius: 4px; cursor: pointer; }
 .agent-composer { display: flex; flex-direction: column; gap: 18px; }
+.analysis-scopes { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; font-size: 0.85rem; }
+.analysis-scopes select, .analysis-scopes button {
+  min-height: 38px; max-width: 100%; padding: 6px 10px; color: var(--text-main);
+  background: var(--bg-card); border: 1px solid var(--border-tech); border-radius: 5px;
+}
+.analysis-scopes select { flex: 1; min-width: 0; }
+.analysis-scopes button:not(:disabled) { cursor: pointer; }
 .agent-caption { color: var(--text-sub); line-height: 1.7; }
 .inline-error { padding: 11px 12px; border-left: 2px solid #ff4757; background: rgba(255, 71, 87, 0.08); color: #ff9aa4; line-height: 1.5; }
 .agent-composer textarea, .follow-up-box textarea {

@@ -1,6 +1,8 @@
 package com.example.server.dto;
 
 public enum TaskStage {
+    DISPATCH_PENDING,
+    DISPATCH_EXPIRED,
     QUEUED,
     CONSUMING,
     VIDEO_CONTEXT,

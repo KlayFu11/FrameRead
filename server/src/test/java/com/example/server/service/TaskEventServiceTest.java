@@ -14,6 +14,10 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -33,18 +37,19 @@ class TaskEventServiceTest {
     @Test
     void completedSubscriberDoesNotRemoveAReopenedOrDifferentModeStream() throws Exception {
         TaskEventService events = activeEvents();
-        var mvc = MockMvcBuilders.standaloneSetup(new EventController(events)).build();
+        var controller = new EventController(events);
+        var mvc = MockMvcBuilders.standaloneSetup(controller).build();
         MvcResult first = mvc.perform(get("/events").param("mode", "GENERAL")).andReturn();
         MvcResult learning = mvc.perform(get("/events").param("mode", "LEARNING")).andReturn();
-        events.publishAnalysis(7L, "goal", AnalysisMode.GENERAL, TaskStatus.completed("first result"), TaskStage.COMPLETED);
+        controller.completion(AnalysisMode.GENERAL, "first result", 1);
         mvc.perform(asyncDispatch(first));
         assertFalse(learning.getResponse().getContentAsString().contains("first result"));
 
         MvcResult reopened = mvc.perform(get("/events").param("mode", "GENERAL")).andReturn();
-        events.publishAnalysis(7L, "goal", AnalysisMode.GENERAL, TaskStatus.completed("second result"), TaskStage.COMPLETED);
+        controller.completion(AnalysisMode.GENERAL, "second result", 3);
         mvc.perform(asyncDispatch(reopened));
         assertTrue(reopened.getResponse().getContentAsString().contains("second result"));
-        events.publishAnalysis(7L, "goal", AnalysisMode.LEARNING, TaskStatus.completed("learning result"), TaskStage.COMPLETED);
+        controller.completion(AnalysisMode.LEARNING, "learning result", 1);
         mvc.perform(asyncDispatch(learning));
         assertTrue(learning.getResponse().getContentAsString().contains("learning result"));
     }
@@ -81,7 +86,7 @@ class TaskEventServiceTest {
         TaskEventService events = new TaskEventService(mock(StringRedisTemplate.class), json, lifecycle);
         var mvc = MockMvcBuilders.standaloneSetup(new EventController(events)).build();
         MvcResult stream = mvc.perform(get("/events").param("mode", "GENERAL")).andReturn();
-        String key = "analysis:7:" + com.example.server.utils.AnalysisTaskKeys.goalDigest("goal");
+        String key = "analysis:7:" + com.example.server.utils.AnalysisTaskKeys.goalDigest("goal", AnalysisMode.GENERAL);
         byte[] payload = json.createObjectNode().put("key", key)
                 .set("event", json.valueToTree(TaskEvent.of(TaskStatus.completed("queued secret"), TaskStage.COMPLETED)))
                 .toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
@@ -99,18 +104,28 @@ class TaskEventServiceTest {
     @RestController
     static class EventController {
         private final TaskEventService events;
+        private final Map<AnalysisMode, TaskEvent> current = new ConcurrentHashMap<>();
         EventController(TaskEventService events) { this.events = events; }
+        void completion(AnalysisMode mode, String body, long version) {
+            current.put(mode, TaskEvent.of(TaskStatus.completed(body)
+                    .project(TaskStage.COMPLETED, null, null, version), null));
+            events.signalAnalysis(7L, "goal", mode);
+        }
         @GetMapping(value = "/racing-events", produces = "text/event-stream")
         SseEmitter racingEvents() {
+            var initialRead = new AtomicBoolean(true);
             return events.subscribe(7L, TaskEventService.ANALYSIS, "goal", AnalysisMode.GENERAL, () -> {
-                events.publishAnalysis(7L, "goal", TaskStatus.completed("fresh completion"), TaskStage.COMPLETED);
-                return TaskEvent.of(TaskStatus.of(TaskStatus.State.PROCESSING, "stale processing"), TaskStage.CONSUMING);
+                if (initialRead.getAndSet(false)) {
+                    completion(AnalysisMode.GENERAL, "fresh completion", 2);
+                    return TaskEvent.of(TaskStatus.of(TaskStatus.State.PROCESSING, "stale processing"), TaskStage.CONSUMING);
+                }
+                return current.get(AnalysisMode.GENERAL);
             });
         }
         @GetMapping(value = "/events", produces = "text/event-stream")
         SseEmitter events(@RequestParam AnalysisMode mode) {
-            return events.subscribe(7L, TaskEventService.ANALYSIS, "goal", mode,
-                    TaskStatus.of(TaskStatus.State.PROCESSING, "running"), TaskStage.CONSUMING);
+            current.put(mode, TaskEvent.of(TaskStatus.of(TaskStatus.State.PROCESSING, "running"), TaskStage.CONSUMING));
+            return events.subscribe(7L, TaskEventService.ANALYSIS, "goal", mode, () -> current.get(mode));
         }
     }
 }

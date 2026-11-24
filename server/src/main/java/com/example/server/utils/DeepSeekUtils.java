@@ -484,7 +484,8 @@ public class DeepSeekUtils {
                         SystemMessage.from(SYSTEM_POLICY),
                         UserMessage.from(prompt)))
                 .build();
-        return invokeModel(request).aiMessage().text();
+        ChatResponse response = invokeModel(request);
+        return response == null || response.aiMessage() == null ? null : response.aiMessage().text();
     }
 
     private ChatResponse invokeModel(ChatRequest request) {

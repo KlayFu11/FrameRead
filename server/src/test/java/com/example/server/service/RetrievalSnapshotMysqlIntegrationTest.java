@@ -17,6 +17,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import java.time.LocalDateTime;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -142,6 +143,37 @@ class RetrievalSnapshotMysqlIntegrationTest {
         String ledger = jdbc.queryForObject("SELECT payload FROM agent_checkpoints WHERE media_id=? AND checkpoint_key LIKE 'media:retrieval:usage:%'", String.class, id);
         assertEquals(1, json.readTree(ledger).get("calls").asInt());
         assertEquals(12, json.readTree(ledger).get("tokens").asInt());
+    }
+
+    @Test void retryAfterBudgetConfigurationChangeKeepsAdmittedLimitAndLateUnknownUsage() throws Exception {
+        Long id = fixture();
+        var initialSettings = new AnalysisBudgetSettings(1, 50_000, 0, 600_000, 120_000, 2);
+        var initial = new AnalysisWorkService(media, checkpoints, json, transactions, Clock.systemUTC(), initialSettings);
+        var message = new AnalysisTaskMsg(id, AnalysisTaskMsg.START_ANALYSIS, null, "budget settings", "GENERAL");
+        assertEquals(AnalysisWorkService.Admission.CREATED, initial.admit(message, () -> false, () -> { }));
+        var first = initial.claim(message, () -> { });
+        var service = service(mock(QdrantVectorStore.class));
+        try (var budget = service.executionBudget(first)) {
+            AgentExecutionBudget.recordCall("embedding");
+            initial.release(first);
+            AgentExecutionBudget.recordUnknown("embedding");
+        }
+
+        var changedSettings = new AnalysisBudgetSettings(8, 50_000, 0, 1_200_000, 240_000, 4);
+        var restarted = new AnalysisWorkService(media, checkpoints, json, transactions, Clock.systemUTC(), changedSettings);
+        var retry = restarted.claim(message, () -> { });
+        assertEquals(initialSettings.current(), retry.policy());
+        try (var budget = service.executionBudget(retry)) {
+            assertThrows(AgentExecutionBudget.BudgetExceededException.class,
+                    () -> AgentExecutionBudget.recordCall("embedding"));
+        }
+
+        String ledger = jdbc.queryForObject(
+                "SELECT payload FROM agent_checkpoints WHERE media_id=? AND checkpoint_key LIKE 'media:retrieval:usage:%'",
+                String.class, id);
+        assertEquals(1, json.readTree(ledger).path("calls").asInt());
+        assertEquals(1, json.readTree(ledger).path("unknown").asInt());
+        assertEquals(0, json.readTree(ledger).path("pending").asInt());
     }
 
     @Test void liveRetirementDeletesOnlyOldGenerationInRealQdrant() throws Exception {

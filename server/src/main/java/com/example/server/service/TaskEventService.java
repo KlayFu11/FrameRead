@@ -68,7 +68,7 @@ public class TaskEventService implements MessageListener {
         lifecycle.requireActive(mediaId);
         String key = key(mediaId, type, goal, mode);
         SseEmitter emitter = new SseEmitter(STREAM_TIMEOUT_MS);
-        Subscription subscription = new Subscription(mediaId, emitter);
+        Subscription subscription = new Subscription(mediaId, emitter, ANALYSIS.equals(type) ? initialEvent : null);
         emitter.onCompletion(() -> remove(key, subscription));
         emitter.onTimeout(() -> remove(key, subscription));
         emitter.onError(error -> remove(key, subscription));
@@ -99,7 +99,16 @@ public class TaskEventService implements MessageListener {
                                 AnalysisMode mode,
                                 TaskStatus status,
                                 TaskStage stage) {
-        publish(key(mediaId, ANALYSIS, goal, mode), TaskEvent.of(status, stage));
+        signalAnalysis(mediaId, goal, mode);
+    }
+
+    public void signalAnalysis(Long mediaId, String goal, AnalysisMode mode) {
+        String key = key(mediaId, ANALYSIS, goal, mode);
+        try {
+            publish(key, null);
+        } catch (RuntimeException error) {
+            log.warn("analysis_notification_failed key={}", key, error);
+        }
     }
 
     public void publishTranscription(Long mediaId, TaskStatus status, TaskStage stage) {
@@ -109,10 +118,9 @@ public class TaskEventService implements MessageListener {
     private void publish(String key, TaskEvent event) {
         if (!lifecycle.isActive(mediaId(key))) return;
         try {
-            String payload = objectMapper.createObjectNode()
-                    .put("key", key)
-                    .set("event", objectMapper.valueToTree(event))
-                    .toString();
+            var notification = objectMapper.createObjectNode().put("key", key);
+            if (event != null) notification.set("event", objectMapper.valueToTree(event));
+            String payload = notification.toString();
             Long receivers = redisTemplate.convertAndSend(REDIS_CHANNEL, payload);
             if (receivers == null || receivers == 0) publishLocal(key, event);
         } catch (RuntimeException e) {
@@ -129,9 +137,10 @@ public class TaskEventService implements MessageListener {
                 closeLocal(payload.path("deletedMediaId").asLong());
                 return;
             }
-            publishLocal(
-                    payload.path("key").asText(),
-                    objectMapper.treeToValue(payload.path("event"), TaskEvent.class));
+            String key = payload.path("key").asText();
+            TaskEvent event = key.startsWith(ANALYSIS + ":") ? null
+                    : objectMapper.treeToValue(payload.path("event"), TaskEvent.class);
+            publishLocal(key, event);
         } catch (Exception e) {
             log.warn("task_event_redis_message_invalid", e);
         }
@@ -140,16 +149,27 @@ public class TaskEventService implements MessageListener {
     private void publishLocal(String key, TaskEvent event) {
         List<Subscription> emitters = subscribers.get(key);
         if (emitters == null) return;
-        emitters.forEach(subscription -> send(key, subscription, event, false));
+        if (key.startsWith(ANALYSIS + ":")) {
+            var projection = emitters.stream().findFirst().map(subscription -> subscription.projection).orElse(null);
+            if (projection == null) return;
+            event = projection.get();
+        }
+        TaskEvent current = event;
+        if (current != null) emitters.forEach(subscription -> send(key, subscription, current, false));
     }
 
     private void send(String key, Subscription subscription, TaskEvent event, boolean initial) {
         synchronized (subscription) {
-            if (subscription.closed || (initial && subscription.liveEventDelivered)) return;
+            if (subscription.closed) return;
+            // 旧通知即使投影版本已过时，也必须先回查媒体有效性，否则删除事件会被版本过滤吞掉。
             if (!lifecycle.isActive(subscription.mediaId)) {
                 closeDeleted(key, subscription);
                 return;
             }
+            if (subscription.projection != null) {
+                if (event.version() <= subscription.version) return;
+                subscription.version = event.version();
+            } else if (initial && subscription.liveEventDelivered) return;
             if (!initial) subscription.liveEventDelivered = true;
             try {
                 subscription.emitter.send(SseEmitter.event().name("task-status").data(event));
@@ -178,12 +198,15 @@ public class TaskEventService implements MessageListener {
     private static final class Subscription {
         private final Long mediaId;
         private final SseEmitter emitter;
+        private final Supplier<TaskEvent> projection;
+        private long version = -1;
         private boolean liveEventDelivered;
         private boolean closed;
 
-        private Subscription(Long mediaId, SseEmitter emitter) {
+        private Subscription(Long mediaId, SseEmitter emitter, Supplier<TaskEvent> projection) {
             this.mediaId = mediaId;
             this.emitter = emitter;
+            this.projection = projection;
         }
     }
 

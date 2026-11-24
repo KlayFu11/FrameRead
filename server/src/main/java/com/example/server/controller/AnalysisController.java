@@ -14,6 +14,7 @@ import com.example.server.exception.BusinessException;
 import com.example.server.service.AgentCheckpointService;
 import com.example.server.service.AnalysisDispatchService;
 import com.example.server.service.AnalysisStatusService;
+import com.example.server.service.AnalysisScopeDirectory;
 import com.example.server.service.AgentEvaluationService;
 import com.example.server.service.AgentTelemetry;
 import com.example.server.service.AiService;
@@ -55,6 +56,7 @@ public class AnalysisController {
     private final MediaService mediaService;
     private final TaskEventService taskEventService;
     private final AnalysisStatusService statusService;
+    private final AnalysisScopeDirectory scopeDirectory;
     private final ModeRouter modeRouter;
     private final Executor aiTaskExecutor;
 
@@ -66,6 +68,7 @@ public class AnalysisController {
                               MediaService mediaService,
                               TaskEventService taskEventService,
                               AnalysisStatusService statusService,
+                              AnalysisScopeDirectory scopeDirectory,
                               ModeRouter modeRouter,
                               @Qualifier("aiTaskExecutor") Executor aiTaskExecutor) {
         this.aiService = aiService;
@@ -76,6 +79,7 @@ public class AnalysisController {
         this.mediaService = mediaService;
         this.taskEventService = taskEventService;
         this.statusService = statusService;
+        this.scopeDirectory = scopeDirectory;
         this.modeRouter = modeRouter;
         this.aiTaskExecutor = aiTaskExecutor;
     }
@@ -105,10 +109,6 @@ public class AnalysisController {
         String normalizedGoal = normalizeText(goal, "分析目标");
         AnalysisMode analysisMode = AnalysisMode.fromRequest(mode);
         MediaFile mediaFile = mediaService.requireOwnedMedia(id, userId);
-        if (checkpointService.loadResult(id, normalizedGoal, analysisMode) != null) {
-            // 已有可复用结果，是“已完成”而非“已受理”，用 200 与异步受理区分开。
-            return ResponseEntity.ok(Result.ok());
-        }
         return submissionResponse(dispatchService.submit(mediaFile, normalizedGoal, null, analysisMode));
     }
 
@@ -209,6 +209,16 @@ public class AnalysisController {
         return Result.ok(statusService.current(id, normalizedGoal, AnalysisMode.fromRequest(mode)));
     }
 
+    @GetMapping("/analysis-scopes")
+    public Result<AnalysisScopeDirectory.Page> analysisScopes(
+            @RequestParam Long id,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int pageSize,
+            @RequestAttribute(AuthService.REQUEST_USER_ID) Long userId) {
+        mediaService.requireOwnedMedia(id, userId);
+        return Result.ok(scopeDirectory.list(id, page, pageSize));
+    }
+
     @GetMapping(value = "/analysis-events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter analysisEvents(
             @RequestParam Long id,
@@ -223,8 +233,7 @@ public class AnalysisController {
                 TaskEventService.ANALYSIS,
                 normalizedGoal,
                 analysisMode,
-                () -> TaskEvent.of(statusService.current(id, normalizedGoal, analysisMode),
-                        statusService.stage(id, normalizedGoal, analysisMode)));
+                () -> TaskEvent.of(statusService.current(id, normalizedGoal, analysisMode), null));
     }
 
     @GetMapping("/agent-evaluation")
@@ -287,8 +296,12 @@ public class AnalysisController {
             AnalysisDispatchService.SubmissionResult result) {
         return switch (result) {
             case ACCEPTED -> ResponseEntity.accepted().body(Result.ok());
+            case RESULT -> ResponseEntity.ok(Result.ok());
             case RATE_LIMITED -> throw new BusinessException(ErrorCode.RATE_LIMITED, "系统繁忙，请稍后再试");
-            case DUPLICATE -> throw new BusinessException(ErrorCode.CONFLICT, "相同视频和分析目标正在处理中");
+            case DUPLICATE -> ResponseEntity.status(409).body(Result.error(
+                    ErrorCode.CONFLICT, "相同视频和分析目标正在处理中", "ANALYSIS_ACTIVE"));
+            case UNKNOWN -> ResponseEntity.status(500).body(Result.error(
+                    ErrorCode.INTERNAL_ERROR, "派发待确认，请回查任务状态", "ANALYSIS_DISPATCH_UNKNOWN"));
             case FAILED -> throw new BusinessException(ErrorCode.INTERNAL_ERROR, "任务提交失败");
         };
     }

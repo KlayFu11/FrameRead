@@ -54,7 +54,9 @@ export function createImportJournal(storage, backend, userId, now = Date.now) {
     state: ['PENDING', 'SAVED'].includes(row.state) ? row.state : 'PENDING',
     mediaId: /^[1-9]\d{0,18}$/.test(String(row.mediaId)) ? row.mediaId : null,
     goal: String(row.goal || '').slice(0, 500), mode: MODES.has(row.mode) ? row.mode : 'GENERAL',
-    resolvedMode: row.resolvedMode !== 'AUTO' && MODES.has(row.resolvedMode) ? row.resolvedMode : null
+    resolvedMode: row.resolvedMode !== 'AUTO' && MODES.has(row.resolvedMode) ? row.resolvedMode : null,
+    analysisSubmitted: typeof row.analysisSubmitted === 'boolean' ? row.analysisSubmitted
+      : row.resolvedMode !== 'AUTO' && MODES.has(row.resolvedMode)
   }))
   const change = action => {
     const pending = queue.then(() => withJournalLock(key, async () => {
@@ -85,9 +87,13 @@ export function createImportJournal(storage, backend, userId, now = Date.now) {
       return change(rows => {
         const row = rows.find(value => value.id === id)
         if (!row) throw new Error('本地线索已过期或被移除，请核对已保存视频后继续')
-        if (/^[1-9]\d{0,18}$/.test(String(update.mediaId))) row.mediaId = update.mediaId
+        if (/^[1-9]\d{0,18}$/.test(String(update.mediaId))) {
+          if (String(row.mediaId) !== String(update.mediaId)) row.analysisSubmitted = false
+          row.mediaId = update.mediaId
+        }
         if (['PENDING', 'SAVED'].includes(update.state)) row.state = update.state
         if (update.resolvedMode !== 'AUTO' && MODES.has(update.resolvedMode)) row.resolvedMode = update.resolvedMode
+        if (typeof update.analysisSubmitted === 'boolean') row.analysisSubmitted = update.analysisSubmitted
         return row
       })
     },

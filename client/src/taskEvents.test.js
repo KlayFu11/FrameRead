@@ -74,6 +74,25 @@ test('a terminal event releases an open transport without waiting for server EOF
   assert.deepEqual(events, ['done'])
 })
 
+test('a rejected older terminal frame does not close the current subscription', async () => {
+  globalThis.localStorage = { getItem: () => 'token' }
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(
+        'data: {"state":"FAILED","version":2}\n\ndata: {"state":"COMPLETED","version":4}\n\n'))
+    }
+  })
+  globalThis.fetch = async () => new Response(body, { headers: { 'Content-Type': 'text/event-stream' } })
+  const streams = createTaskStreams()
+  const received = []
+  streams.start(1, 'ai', 'goal', '/events', event => {
+    if (event.version < 3) return false
+    received.push(event.state)
+  })
+  await until(() => !streams.hasMedia(1))
+  assert.deepEqual(received, ['COMPLETED'])
+})
+
 test('a stopped pending request cannot report a late terminal HTTP error', async () => {
   globalThis.localStorage = { getItem: () => 'token' }
   let respond

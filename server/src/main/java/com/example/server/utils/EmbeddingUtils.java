@@ -21,7 +21,6 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 
 @Component
 public class EmbeddingUtils {
@@ -37,10 +36,7 @@ public class EmbeddingUtils {
     private final double inputPricePerMillion;
     private final ObjectProvider<com.example.server.service.AgentTelemetry> telemetryProvider;
 
-    private final OkHttpClient client = new OkHttpClient.Builder()
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(120, TimeUnit.SECONDS)
-            .build();
+    private final OkHttpClient client;
 
     /** 兼容未接入预算/遥测的旧调用方。 */
     public EmbeddingUtils(String apiKey, String baseUrl, String model) {
@@ -54,6 +50,12 @@ public class EmbeddingUtils {
                           @Value("${ai.embedding.input-price-per-million:0}") double inputPricePerMillion,
                           @Value("${agent.budget.max-estimated-cost:0}") double maxEstimatedCost,
                           ObjectProvider<com.example.server.service.AgentTelemetry> telemetryProvider) {
+        this(apiKey, baseUrl, model, inputPricePerMillion, maxEstimatedCost, telemetryProvider, new OkHttpClient());
+    }
+
+    EmbeddingUtils(String apiKey, String baseUrl, String model, double inputPricePerMillion,
+                   double maxEstimatedCost, ObjectProvider<com.example.server.service.AgentTelemetry> telemetryProvider,
+                   OkHttpClient client) {
         if (inputPricePerMillion < 0) {
             throw new IllegalArgumentException("Embedding Token 单价不能为负数");
         }
@@ -65,6 +67,7 @@ public class EmbeddingUtils {
         this.model = model;
         this.inputPricePerMillion = inputPricePerMillion;
         this.telemetryProvider = telemetryProvider;
+        this.client = client;
     }
 
     public List<Double> embed(String text) {
@@ -123,15 +126,16 @@ public class EmbeddingUtils {
                     }
                     embedding.add(number.doubleValue());
                 }
-                AgentExecutionBudget.check("Embedding");
                 long estimatedTokens = estimateTokens(text);
+                double estimatedCost = estimatedTokens * inputPricePerMillion / 1_000_000D;
                 boolean knownCost = inputPricePerMillion > 0;
                 usageAccountingStarted = true;
-                recordTelemetryUsage(estimatedTokens,
-                        estimatedTokens * inputPricePerMillion / 1_000_000D, knownCost);
-                AgentExecutionBudget.recordUsage("embedding", estimatedTokens,
-                        estimatedTokens * inputPricePerMillion / 1_000_000D,
-                        knownCost);
+                try {
+                    AgentExecutionBudget.recordUsage("embedding", estimatedTokens, estimatedCost, knownCost);
+                } finally {
+                    recordTelemetryUsage(estimatedTokens, estimatedCost, knownCost);
+                }
+                AgentExecutionBudget.check("Embedding");
                 return embedding;
             }
         } catch (AgentExecutionBudget.DeadlineExceededException e) {

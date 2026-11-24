@@ -6,6 +6,8 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
+import java.util.List;
+
 @Mapper
 public interface AgentCheckpointMapper {
 
@@ -16,6 +18,19 @@ public interface AgentCheckpointMapper {
     @Select("SELECT stage FROM agent_checkpoints WHERE media_id = #{mediaId} AND checkpoint_key = #{checkpointKey}")
     String findStage(@Param("mediaId") Long mediaId,
                      @Param("checkpointKey") String checkpointKey);
+
+    @Select("""
+            SELECT checkpoint_key AS checkpointKey, payload
+            FROM agent_checkpoints
+            WHERE media_id = #{mediaId}
+              AND checkpoint_key IN (#{currentKey}, #{legacyKey}, #{suppressedKey})
+            """)
+    List<ResultPayload> findScopedResult(@Param("mediaId") Long mediaId,
+                                         @Param("currentKey") String currentKey,
+                                         @Param("legacyKey") String legacyKey,
+                                         @Param("suppressedKey") String suppressedKey);
+
+    record ResultPayload(String checkpointKey, String payload) { }
 
     @Insert("""
             INSERT INTO agent_checkpoints(media_id, checkpoint_key, stage, payload)

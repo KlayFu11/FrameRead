@@ -250,7 +250,113 @@ test('context conflict preserves the saved video and never starts an analysis st
   assert.equal(stored[key][0].mediaId, 73)
 })
 
-test('reopening a saved AUTO import reuses the actual analysis mode without routing again', async () => {
+test('an unconfirmed dispatch reaches its deadline through a single status request', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 })
+  const elements = new Map()
+  const element = id => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id) }
+  globalThis.document = { getElementById: element, createElement: () => new Element() }
+  const stored = { authToken: 'session', sourceImportUser: { id: 7 } }
+  globalThis.chrome = {
+    storage: { local: {
+      get: async key => ({ [key]: stored[key] }), set: async values => Object.assign(stored, values)
+    } },
+    tabs: { query: async () => [] }
+  }
+  let postCount = 0
+  let lookupCount = 0
+  const pending = {
+    state: 'QUEUED', stage: 'DISPATCH_PENDING', message: '派发待确认',
+    dispatchDeadline: '1970-01-01T00:00:02Z', version: 1
+  }
+  globalThis.fetch = async url => {
+    if (url.includes('/media/upload-url')) return Response.json({ code: 0, message: 'ok', data: { id: 73 } })
+    if (url.includes('/analysis/ai?')) {
+      postCount++
+      return Response.json({
+        code: 50000, message: '派发待确认',
+        data: { reason: 'ANALYSIS_DISPATCH_UNKNOWN', dispatchDeadline: pending.dispatchDeadline }
+      }, { status: 500 })
+    }
+    if (url.includes('/analysis/analysis-events')) return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(pending)}\n\n`.repeat(2)))
+      }
+    }))
+    if (url.includes('/analysis/analysis-status')) {
+      lookupCount++
+      assert.equal(new URL(url).searchParams.get('mode'), 'LEARNING')
+      assert.equal(new URL(url).searchParams.get('goal'), 'summarize')
+      return Response.json({
+        code: 0, message: 'ok', data: { state: 'FAILED', message: '派发待确认已过期', version: 2 }
+      })
+    }
+    throw new Error('unexpected ' + url)
+  }
+  await import('../sidepanel.js?pending-deadline')
+  await flush()
+  element('video-url').value = 'https://example.com/video'
+  element('goal').value = 'summarize'
+  element('mode').value = 'LEARNING'
+  await element('submit-btn').handlers.get('click')()
+  await flush()
+  assert.equal(element('top-status').textContent, '派发待确认')
+  assert.equal(lookupCount, 0)
+  t.mock.timers.tick(1000)
+  await flush()
+  assert.equal(lookupCount, 1)
+  assert.equal(postCount, 1)
+  assert.equal(element('result').textContent, '派发待确认已过期')
+})
+
+test('a saved submission can be reopened in its original scope without importing, routing, or submitting again', async () => {
+  const elements = new Map()
+  const element = id => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id) }
+  globalThis.document = {
+    getElementById: element,
+    createElement: () => new Element(),
+    createDocumentFragment: () => new Element(),
+    createTextNode: text => ({ textContent: text })
+  }
+  const { API_BASE } = await import('../lib/config.js')
+  const stored = {
+    authToken: 'session', sourceImportUser: { id: 7 },
+    [`source-imports:${encodeURIComponent(API_BASE)}:7`]: [{
+      id: 'previous-submission', at: Date.now(), hint: 'example.com', state: 'SAVED', mediaId: 73,
+      goal: '检查论据', mode: 'AUTO', resolvedMode: 'REVIEW', analysisSubmitted: true
+    }]
+  }
+  globalThis.chrome = {
+    storage: { local: {
+      get: async key => ({ [key]: stored[key] }), set: async values => Object.assign(stored, values)
+    } },
+    tabs: { query: async () => [] }
+  }
+  const requests = []
+  globalThis.fetch = async (url, options) => {
+    const scope = new URL(url)
+    requests.push([options.method, scope.pathname, scope.searchParams.get('mode'), scope.searchParams.get('goal')])
+    const data = {
+      '/media/list': [{ id: 73, filename: 'saved video' }],
+      '/media/source': { sourceType: 'GENERIC' },
+      '/analysis/analysis-status': { state: 'COMPLETED', result: '审查报告' }
+    }[scope.pathname]
+    assert.ok(data)
+    return Response.json({ code: 0, message: 'ok', data })
+  }
+  await import('../sidepanel.js?open-saved-submission')
+  await flush()
+  const inspectClue = element('import-clues').children[0].children[1]
+  await inspectClue.handlers.get('click')()
+  element('import-candidate').value = '73'
+  await element('inspect-source').handlers.get('click')()
+  assert.equal(element('confirm-import').textContent, '确认并核对分析')
+  await element('confirm-import').handlers.get('click')()
+  assert.equal(element('top-status').textContent, '分析完成')
+  assert.equal(requests.some(([method]) => method === 'POST'), false)
+  assert.deepEqual(requests.at(-1).slice(1), ['/analysis/analysis-status', 'REVIEW', '检查论据'])
+})
+
+test('reopening after a lost AUTO submission response only reads the original scope', async () => {
   const elements = new Map()
   const element = id => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id) }
   globalThis.document = { getElementById: element, createElement: () => new Element() }
@@ -260,10 +366,16 @@ test('reopening a saved AUTO import reuses the actual analysis mode without rout
   } }, tabs: { query: async () => [] } }
   let routes = 0
   const modes = []
-  globalThis.fetch = async url => {
+  const lookups = []
+  globalThis.fetch = async (url, options) => {
     if (url.includes('/media/upload-url')) return Response.json({ code: 0, message: 'ok', data: { id: 73 } })
     if (url.includes('/analysis/route')) return Response.json({ code: 0, message: 'ok', data: { mode: ++routes === 1 ? 'LEARNING' : 'REVIEW' } })
     if (url.includes('/analysis/ai?')) { modes.push(new URL(url).searchParams.get('mode')); throw new Error('lost analysis reply') }
+    if (url.includes('/analysis/analysis-status')) {
+      const scope = new URL(url).searchParams
+      lookups.push([options.method || 'GET', scope.get('id'), scope.get('goal'), scope.get('mode')])
+      return Response.json({ code: 0, message: 'ok', data: { state: 'FAILED', message: '原分析执行失败' } })
+    }
     if (url.endsWith('/media/list')) return Response.json({ code: 0, message: 'ok', data: [{ id: 73, filename: 'saved.mp4' }] })
     if (url.includes('/media/source')) return Response.json({ code: 0, message: 'ok', data: { mediaId: 73, sourceType: 'YOUTUBE', adoptionState: 'UNFIXED' } })
     throw new Error('unexpected ' + url)
@@ -274,11 +386,15 @@ test('reopening a saved AUTO import reuses the actual analysis mode without rout
   element('goal').value = 'summarize'
   element('mode').value = 'AUTO'
   await element('submit-btn').handlers.get('click')()
+  await import('../sidepanel.js?auto-mode-reopen-second-view')
+  await flush()
   await element('import-clues').children[0].children[1].handlers.get('click')()
   element('import-candidate').value = '73'
   await element('inspect-source').handlers.get('click')()
   await element('confirm-import').handlers.get('click')()
-  assert.deepEqual(modes, ['LEARNING', 'LEARNING'])
+  assert.deepEqual(modes, ['LEARNING'])
+  assert.deepEqual(lookups, [['GET', '73', 'summarize', 'LEARNING']])
+  assert.equal(element('result').textContent, '原分析执行失败')
   assert.equal(routes, 1)
 })
 

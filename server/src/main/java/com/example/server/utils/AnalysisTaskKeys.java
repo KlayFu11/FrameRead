@@ -7,6 +7,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.regex.Pattern;
 
 public final class AnalysisTaskKeys {
@@ -24,28 +25,51 @@ public final class AnalysisTaskKeys {
     }
 
     public static String goalDigest(String goal) {
-        if (goal == null || goal.isBlank()) {
-            throw new IllegalArgumentException("analysis goal is required");
-        }
-        return sha256(goal.trim());
+        return sha256(normalizeGoal(goal));
     }
 
-    /**
-     * 模式感知的目标摘要:任务身份 = (媒体记录, 目标, 模式),结果复用范围 = (内容, 目标, 模式)。
-     *
-     * <p>GENERAL 直接委托 {@link #goalDigest(String)},摘要逐字节不变,与引入模式前的既有缓存/键
-     * 完全兼容;其余模式把模式名并入摘要,使"同一目标文本、不同模式"落在不同的 checkpoint / 去重 /
-     * 状态键上,互不污染。null 模式按 GENERAL 处理,保证历史消息与遗漏调用安全降级。
-     */
+    /** 用于已有媒体分区的目标级命名空间。 */
     public static String goalDigest(String goal, AnalysisMode mode) {
-        if (mode == null || mode == AnalysisMode.GENERAL) {
-            return goalDigest(goal);
+        return "v2:" + actualMode(mode).name() + ":" + goalDigest(goal);
+    }
+
+    public static Scope scope(Long mediaId, String goal, AnalysisMode mode) {
+        return new Scope(mediaId, goal, mode);
+    }
+
+    public record Scope(Long mediaId, String goal, AnalysisMode mode) {
+        public Scope {
+            Objects.requireNonNull(mediaId, "analysis media id is required");
+            goal = normalizeGoal(goal);
+            mode = actualMode(mode);
         }
-        if (goal == null || goal.isBlank()) {
+
+        public String namespace() {
+            return goalDigest(goal, mode);
+        }
+
+        public String key() {
+            return "v2:" + mediaId + ":" + mode.name() + ":" + goalDigest(goal);
+        }
+    }
+
+    /** 仅用于根据旧载荷中的目标证明报告归属。 */
+    public static String legacyGoalDigest(String goal, AnalysisMode mode) {
+        String normalized = normalizeGoal(goal);
+        if (actualMode(mode) == AnalysisMode.GENERAL) return sha256(normalized);
+        return sha256(mode.name() + '\u241F' + normalized);
+    }
+
+    private static String normalizeGoal(String goal) {
+        String normalized = goal == null ? "" : goal.trim();
+        if (normalized.isBlank()) {
             throw new IllegalArgumentException("analysis goal is required");
         }
-        // U+241F 是不可见的单元分隔符,避免"模式名+目标"与某个真实目标文本发生摘要碰撞。
-        return sha256(mode.name() + '␟' + goal.trim());
+        return normalized;
+    }
+
+    private static AnalysisMode actualMode(AnalysisMode mode) {
+        return mode == null ? AnalysisMode.GENERAL : mode;
     }
 
     private static String sha256(String value) {

@@ -10,6 +10,7 @@ const USER_KEY = 'sourceImportUser'
 const DEFAULT_GOAL = '理解视频核心内容，提炼关键结论，并给出带时间戳的证据和可执行建议'
 const MAX_RECONNECT = 3
 const STAGES = ANALYSIS_STAGES
+const DISPATCH_PENDING = 'DISPATCH_PENDING'
 
 const $ = id => document.getElementById(id)
 const els = {
@@ -101,7 +102,7 @@ function unwrap(response, envelope) {
   const payload = envelope.data ?? null
   return {
     code: envelope.code,
-    reason: payload?.reason,
+    reason: payload?.reason ?? envelope.reason,
     ok: response.ok,
     status: response.status,
     headers: response.headers,
@@ -230,7 +231,7 @@ function setTopStatus(text) {
   els.topStatus.textContent = text
 }
 
-function finishRunning({ failed, text }) {
+function finishRunning({ failed, text, notice = '' }) {
   els.result.replaceChildren()
   if (failed) {
     // 失败信息是后端给的纯文本，直接作为文本节点放入，不做 Markdown 解析。
@@ -239,10 +240,10 @@ function finishRunning({ failed, text }) {
     els.result.append(renderResult(text, { onSeek: seekTo }))
   }
   els.result.className = `result visible${failed ? ' failed' : ''}`
-  els.statusMessage.textContent = ''
+  els.statusMessage.textContent = notice
   els.backBtn.hidden = false
   setBusy(false)
-  setTopStatus(failed ? '分析失败' : '分析完成')
+  setTopStatus(failed ? '分析失败' : notice ? '已恢复报告' : '分析完成')
 }
 
 /**
@@ -287,15 +288,26 @@ function handleTaskEvent(event) {
     stopStream()
     finishRunning({
       failed: false,
+      notice: event.reason === 'ANALYSIS_DISPATCH_EXPIRED' ? '派发确认期限已过，已显示此前的报告' : '',
       text: typeof result === 'string' ? result : JSON.stringify(result, null, 2)
     })
-  } else if (state === 'FAILED') {
+  } else if (state === 'FAILED' || state === 'NOT_STARTED') {
     if (lastProgressStage) markStages(lastProgressStage, true)
     stopStream()
-    finishRunning({ failed: true, text: message || '分析失败，请稍后重试' })
+    finishRunning({ failed: true, text: message || (state === 'NOT_STARTED'
+      ? '未发现已受理分析，可以返回后重新提交'
+      : '分析失败，请稍后重试') })
+  } else if (stage === DISPATCH_PENDING) {
+    const expires = Date.parse(event.dispatchDeadline)
+    const deadline = Number.isFinite(expires) ? new Date(expires).toLocaleTimeString() : ''
+    els.statusMessage.textContent = [message || '派发结果待确认，正在核对同一任务',
+      deadline ? `${deadline} 到期回查` : ''].filter(Boolean).join(' · ')
+    setTopStatus('派发待确认')
   } else {
-    els.statusMessage.textContent = message
-      || (state === 'QUEUED' ? '任务已受理，排队中…' : '分析进行中…')
+    const expires = state === 'QUEUED' ? Date.parse(event.dispatchDeadline) : NaN
+    const deadline = Number.isFinite(expires) ? new Date(expires).toLocaleTimeString() : ''
+    const progress = message || (state === 'QUEUED' ? '任务已受理，排队中…' : '分析进行中…')
+    els.statusMessage.textContent = deadline ? `${progress} · ${deadline} 到期回查` : progress
     const stageLabel = analysisStageLabelOf(stage)
     setTopStatus(stageLabel || '处理中…')
   }
@@ -315,13 +327,61 @@ function sleep(delay, signal) {
   })
 }
 
-function startStream(mediaId, goal, mode) {
+function startStream(mediaId, goal, mode, initialStatus = null, onStatus = () => {}) {
   stopStream()
   const controller = new AbortController()
   streamController = controller
   const isActive = () => streamController === controller && !controller.signal.aborted
   let attempt = 0
+  let latestVersion = 0
+  let pendingTimer
+  let pendingDeadline
+  let checkedDeadline
+  let reconnectExhausted = false
+  let lastStatus
   const params = new URLSearchParams({ id: String(mediaId), goal, mode })
+  const cancelPendingCheck = () => {
+    clearTimeout(pendingTimer)
+    pendingDeadline = undefined
+  }
+  controller.signal.addEventListener('abort', cancelPendingCheck, { once: true })
+
+  const applyStatus = event => {
+    if (!isActive() || (Number.isFinite(event.version) && event.version < latestVersion)) return false
+    latestVersion = event.version ?? latestVersion
+    lastStatus = event
+    const expires = event.state === 'QUEUED' ? Date.parse(event.dispatchDeadline) : NaN
+    if (expires !== pendingDeadline) {
+      cancelPendingCheck()
+      if (Number.isFinite(expires) && expires !== checkedDeadline) {
+        pendingDeadline = expires
+        pendingTimer = setTimeout(async () => {
+          checkedDeadline = expires
+          try {
+            const status = await requestJson(`/analysis/analysis-status?${params}`, { signal: controller.signal })
+            if (!isActive() || pendingDeadline !== expires) return
+            if (reconnectExhausted && ['QUEUED', 'PROCESSING'].includes(status.state)
+              && (status.state === 'PROCESSING' || Date.parse(status.dispatchDeadline) > expires)) {
+              startStream(mediaId, goal, mode, status, onStatus)
+            } else {
+              applyStatus(status)
+            }
+          } catch (error) {
+            if (!isActive() || pendingDeadline !== expires) return
+            if (error.status === 404) invalidateMedia()
+            else if (reconnectExhausted) {
+              stopStream()
+              finishRunning({ failed: true, text: '暂时无法核对派发结果，请返回后核对同一任务' })
+            } else {
+              els.statusMessage.textContent = '暂时无法核对派发结果，正在等待状态同步'
+            }
+          }
+        }, Math.max(0, expires - Date.now()))
+      }
+    }
+    onStatus(event)
+    handleTaskEvent(event)
+  }
 
   const run = async () => {
     while (isActive() && attempt < MAX_RECONNECT) {
@@ -343,6 +403,7 @@ function startStream(mediaId, goal, mode) {
               invalidateMedia()
               return
             }
+            stopStream()
             finishRunning({ failed: true, text: error.message })
             return
           }
@@ -352,23 +413,42 @@ function startStream(mediaId, goal, mode) {
         const terminal = await consumeTaskStream(response.body, event => {
           if (!isActive()) return
           attempt = 0
-          handleTaskEvent(event)
+          return applyStatus(event)
         }, controller.signal)
         if (terminal) return
       } catch (error) {
         if (!isActive() || error?.name === 'AbortError') return
       }
       const delay = Math.min(15000, 1000 * 2 ** attempt++)
-      els.statusMessage.textContent = `连接中断，${Math.round(delay / 1000)} 秒后重连（第 ${attempt} 次）…`
+      const reconnect = `连接中断，${Math.round(delay / 1000)} 秒后重连（第 ${attempt} 次）`
+      const deadline = Number.isFinite(pendingDeadline) ? new Date(pendingDeadline).toLocaleTimeString() : ''
+      els.statusMessage.textContent = deadline ? `${reconnect} · ${deadline} 到期回查` : reconnect
       await sleep(delay, controller.signal)
     }
     if (isActive()) {
-      finishRunning({ failed: true, text: '事件流多次重连失败，请稍后重新提交' })
+      if (Number.isFinite(pendingDeadline)) {
+        reconnectExhausted = true
+        els.statusMessage.textContent = '连接中断，派发确认期限届满后会回查同一任务'
+      } else {
+        stopStream()
+        finishRunning({ failed: true, text: '事件流多次重连失败，请稍后核对分析状态' })
+      }
     }
   }
 
+  if (initialStatus) applyStatus(initialStatus)
+  if (initialStatus?.stage === DISPATCH_PENDING && !Number.isFinite(Date.parse(initialStatus.dispatchDeadline))) {
+    requestJson(`/analysis/analysis-status?${params}`, { signal: controller.signal }).then(status => {
+      if (lastStatus === initialStatus) applyStatus(status)
+    }).catch(error => {
+      if (error.status === 404 && isActive()) invalidateMedia()
+    })
+  }
   run().catch(error => {
-    if (isActive()) finishRunning({ failed: true, text: error.message || '任务连接异常，请稍后重试' })
+    if (isActive()) {
+      stopStream()
+      finishRunning({ failed: true, text: error.message || '任务连接异常，请稍后核对分析状态' })
+    }
   })
 }
 
@@ -483,6 +563,8 @@ async function inspectCandidate() {
     if (version !== operationVersion || review !== reviewVersion || id !== els.importCandidate.value) return
     els.candidateSource.textContent = sourceSummaryText(source)
     candidateVerified = true
+    const submitted = reviewingImport.analysisSubmitted && String(reviewingImport.mediaId) === id
+    els.confirmImport.textContent = submitted ? '确认并核对分析' : '确认并继续分析'
     els.confirmImport.disabled = false
   } catch (error) {
     if (version !== operationVersion || review !== reviewVersion) return
@@ -526,6 +608,24 @@ async function confirmImportCandidate() {
 }
 
 async function continueSavedAnalysis(mediaId, goal, requestedMode, version, journal, clue) {
+  const onStatus = status => {
+    if (status.state !== 'FAILED' && status.state !== 'NOT_STARTED') return
+    journal.patch(clue.id, { analysisSubmitted: false }).then(() => renderImportClues(journal)).catch(() => {})
+  }
+  if (clue.analysisSubmitted && String(clue.mediaId) === String(mediaId) && clue.resolvedMode) {
+    els.statusMessage.textContent = '正在核对已提交的分析…'
+    const mode = clue.resolvedMode
+    const params = new URLSearchParams({ id: String(mediaId), goal, mode })
+    const status = await requestJson(`/analysis/analysis-status?${params}`)
+    if (version !== operationVersion) return
+    if (status.state === 'QUEUED' || status.state === 'PROCESSING') {
+      startStream(mediaId, goal, mode, status, onStatus)
+    } else {
+      onStatus(status)
+      handleTaskEvent(status)
+    }
+    return
+  }
   els.statusMessage.textContent = '视频已保存，正在提交分析任务…'
   let mode = clue.resolvedMode || requestedMode
   if (mode === 'AUTO') {
@@ -540,17 +640,28 @@ async function continueSavedAnalysis(mediaId, goal, requestedMode, version, jour
     }
   }
   if (version !== operationVersion) return
-  await journal.patch(clue.id, { resolvedMode: mode })
+  // POST 可能已受理但未返回响应，重开需要先核对原作用域。
+  await journal.patch(clue.id, { resolvedMode: mode, analysisSubmitted: true })
   if (version !== operationVersion) return
   const params = new URLSearchParams({ id: String(mediaId), goal, mode })
   const response = await apiRequest(`/analysis/ai?${params}`, { method: 'POST' })
   const message = await response.text()
   if (version !== operationVersion) return
   const activeConflict = response.status === 409 && (!response.reason || response.reason === 'ANALYSIS_ACTIVE')
-  if (response.ok || activeConflict) {
+  const dispatchPending = response.status === 500 && response.reason === 'ANALYSIS_DISPATCH_UNKNOWN'
+  if (response.ok || activeConflict || dispatchPending) {
+    const admission = dispatchPending ? await response.json() : null
+    if (version !== operationVersion) return
+    await renderImportClues(journal)
+    if (version !== operationVersion) return
     els.statusMessage.textContent = '任务已提交，正在等待 Agent 流水线…'
-    startStream(mediaId, goal, mode)
+    startStream(mediaId, goal, mode, dispatchPending ? {
+      state: 'QUEUED', stage: DISPATCH_PENDING, message, dispatchDeadline: admission?.dispatchDeadline
+    } : null, onStatus)
   } else {
+    if (response.status >= 400 && response.status < 500 && response.status !== 408) {
+      await journal.patch(clue.id, { analysisSubmitted: false })
+    }
     const error = new Error(message || '分析提交失败')
     error.status = response.status
     throw error

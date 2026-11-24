@@ -86,7 +86,7 @@ export function createTaskStreams({ onActiveChange = () => {} } = {}) {
           const terminal = await consumeStream(response.body, async event => {
             if (!isActive()) return
             reconnectAttempt = 0
-            await onEvent(event, controller.signal)
+            return onEvent(event, controller.signal)
           }, controller.signal)
           if (terminal) {
             release()
@@ -108,6 +108,7 @@ export function createTaskStreams({ onActiveChange = () => {} } = {}) {
       release()
       onError?.(error, reconnectAttempt + 1, true)
     })
+    return controller.signal
   }
 
   return {
@@ -159,8 +160,8 @@ async function consumeStream(body, onEvent, signal) {
           .join('\n')
         if (!data) continue
         const event = JSON.parse(data)
-        await onEvent(event)
-        if (event.state === 'COMPLETED' || event.state === 'FAILED') return true
+        const accepted = await onEvent(event)
+        if (accepted !== false && (event.state === 'COMPLETED' || event.state === 'FAILED')) return true
       }
       if (done) return false
     }

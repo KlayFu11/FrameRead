@@ -80,6 +80,52 @@ class AiServicePersistenceTest {
         assertTrue(condition.getValue().getSqlSegment().contains("id ="));
     }
 
+    @Test
+    void durableCompletionLeavesMediaSummaryToTheSequencedProjectionAndOnlyBackfillsTranscript() {
+        MediaFileMapper mapper = mock(MediaFileMapper.class);
+        MediaFile media = new MediaFile();
+        media.setId(7L);
+        media.setUserId(3L);
+        MediaLifecycleService lifecycle = activeLifecycle(media);
+        AgentCheckpointService checkpoints = mock(AgentCheckpointService.class);
+        VideoContext context = new VideoContext("source", "goal", List.of(
+                new VideoContext.VideoSegment(0, 1000, "context transcript", List.of(), List.of())));
+        when(checkpoints.loadContext(7L)).thenReturn(context);
+        AgentLoopService loop = mock(AgentLoopService.class);
+        AgentState result = new AgentState("goal", null,
+                new AnalysisResult("summary", List.of("done"), List.of(), List.of(), List.of()), null, 1);
+        when(loop.run(eq(7L), any(VideoContext.class), any(), any())).thenReturn(result);
+        RetrievalSnapshotService retrieval = mock(RetrievalSnapshotService.class);
+        when(retrieval.executionBudget(any())).thenReturn(mock(AgentExecutionBudget.Scope.class));
+        when(retrieval.fingerprint(any())).thenReturn("fingerprint");
+        AnalysisWorkService work = mock(AnalysisWorkService.class);
+        SummaryProjectionService summaries = mock(SummaryProjectionService.class);
+        FixedMaterialStore.Execution execution =
+                new FixedMaterialStore.Execution(7L, "work:v2:GENERAL:hash", "admission", "execution", Long.MAX_VALUE);
+        when(summaries.recordPending(execution)).thenReturn(5L);
+        doAnswer(call -> {
+            ((java.util.function.LongSupplier) call.getArgument(1)).getAsLong();
+            return null;
+        }).when(work).completeWithSummary(eq(execution), any());
+        AiService service = new AiService(mapper, mock(VideoContextService.class),
+                mock(LongVideoContextService.class), loop, checkpoints, mock(AgentTelemetry.class),
+                mock(MediaService.class), mock(TaskEventService.class), mock(RedissonClient.class),
+                mock(StringRedisTemplate.class), mock(ModeRegistry.class), mock(DeepSeekUtils.class), new ObjectMapper(),
+                lifecycle, mock(FixedMaterialStore.class), retrieval, work, summaries);
+
+        service.asyncAnalyze(7L, "goal", AnalysisMode.GENERAL, execution);
+
+        verify(work).completeWithSummary(eq(execution), any());
+        verify(summaries).recordPending(execution);
+        verify(checkpoints).saveResult(eq(execution), eq(result), eq(AnalysisMode.GENERAL));
+        // 媒体摘要必须由带序号保护的投影应用，不能在这里直接覆写 ai_summary。
+        verify(mapper, never()).updateById(any(MediaFile.class));
+        ArgumentCaptor<MediaFile> transcript = ArgumentCaptor.forClass(MediaFile.class);
+        verify(mapper).update(transcript.capture(), any(Wrapper.class));
+        assertTrue(transcript.getValue().getTranscriptText().contains("context transcript"));
+        assertNull(transcript.getValue().getAiSummary());
+    }
+
     private MediaLifecycleService activeLifecycle(MediaFile media) {
         MediaLifecycleService lifecycle = mock(MediaLifecycleService.class);
         when(lifecycle.requireActive(7L)).thenReturn(media);

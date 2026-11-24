@@ -9,7 +9,13 @@ package com.example.server.common;
  *
  * @param <T> 业务数据类型
  */
-public record Result<T>(int code, String message, T data) {
+public record Result<T>(int code, String message, T data,
+                        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                        String reason) {
+
+    public Result(int code, String message, T data) {
+        this(code, message, data, null);
+    }
 
     /** 成功业务码。 */
     public static final int SUCCESS_CODE = 0;
@@ -29,5 +35,9 @@ public record Result<T>(int code, String message, T data) {
 
     public static <T> Result<T> error(ErrorCode errorCode, String message) {
         return new Result<>(errorCode.code(), message, null);
+    }
+
+    public static <T> Result<T> error(ErrorCode errorCode, String message, String reason) {
+        return new Result<>(errorCode.code(), message, null, reason);
     }
 }

@@ -7,6 +7,7 @@ import com.example.server.dto.AgentState;
 import com.example.server.service.AgentTelemetry;
 import com.example.server.service.AgentExecutionBudget;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.langchain4j.model.chat.ChatModel;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -16,6 +17,7 @@ import org.springframework.mock.env.MockEnvironment;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.support.ResourcePropertySource;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -38,6 +40,25 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ModelAdaptersTest {
 
     private final Map<String, HttpServer> servers = new HashMap<>();
+
+    @Test
+    void missingChatResponseRecordsUnknownUsageBeforeRejectingFurtherWorkUnderHardBudget() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.initialize();
+        try {
+            DeepSeekUtils adapter = new DeepSeekUtils("fixture", "http://127.0.0.1", "fixture", 5, 1, 1, 5,
+                    mock(AgentTelemetry.class), new ObjectMapper(), executor);
+            ReflectionTestUtils.setField(adapter, "chatModel", mock(ChatModel.class));
+            var evidence = new VideoContext.VideoSegment(0, 1_000, "fixture", List.of(), List.of());
+            try (var budget = AgentExecutionBudget.open(5_000, 1, 1_000, 5, null)) {
+                assertThrows(AgentExecutionBudget.BudgetExceededException.class,
+                        () -> adapter.matchRetrievalCandidates("query", List.of(evidence)));
+                assertEquals(new AgentExecutionBudget.Usage(1, 0, 0, 1), AgentExecutionBudget.usage());
+            }
+        } finally {
+            executor.shutdown();
+        }
+    }
 
     @Test
     void semanticMatcherUsesBoundedOriginalCandidatesAndSharedCallBudget() throws Exception {

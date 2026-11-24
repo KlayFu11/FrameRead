@@ -59,6 +59,7 @@ function unwrap(response, envelope) {
 
   return {
     code: envelope.code,
+    reason: payload?.reason ?? envelope.reason,
     ok: response.ok,
     status: response.status,
     statusText: response.statusText,

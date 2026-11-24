@@ -14,6 +14,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Duration;
+import java.util.List;
 
 /** MySQL 保存恢复真源，Redis 只承担热数据读取。 */
 @Repository
@@ -72,6 +73,18 @@ public class AgentCheckpointRepository {
         return TaskStage.from(persisted);
     }
 
+    public List<AgentCheckpointMapper.ResultPayload> readScopedResult(Long mediaId, String currentKey,
+                                                                     String legacyKey, String suppressedKey) {
+        if (!lifecycle.isActive(mediaId)) return List.of();
+        return checkpointMapper.findScopedResult(mediaId, currentKey, legacyKey, suppressedKey);
+    }
+
+    @Transactional
+    public void suppressLegacyResult(Long mediaId, String suppressedKey) {
+        lifecycle.lockActive(mediaId);
+        checkpointMapper.upsert(mediaId, suppressedKey, "LEGACY_RESULT_SUPPRESSED", null);
+    }
+
     @Transactional
     public void write(Long mediaId,
                       String checkpointName,
@@ -127,12 +140,26 @@ public class AgentCheckpointRepository {
 
     public <T> T readLocked(Long mediaId, String checkpointName, Class<T> type) {
         lifecycle.lockActive(mediaId);
+        return readUncached(mediaId, checkpointName, type);
+    }
+
+    public <T> T readUncached(Long mediaId, String checkpointName, Class<T> type) {
         String payload = checkpointMapper.findPayload(mediaId, checkpointName);
         if (payload == null) return null;
         try {
             return objectMapper.readValue(payload, type);
         } catch (Exception e) {
             throw new IllegalStateException("读取 Agent Checkpoint 失败: " + checkpointName, e);
+        }
+    }
+
+    @Transactional
+    public void writeUncached(Long mediaId, String checkpointName, TaskStage stage, Object value) {
+        lifecycle.lockActive(mediaId);
+        try {
+            checkpointMapper.upsert(mediaId, checkpointName, stage.name(), objectMapper.writeValueAsString(value));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
+            throw new IllegalStateException("保存 Agent Checkpoint 失败", error);
         }
     }
 

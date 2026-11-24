@@ -14,6 +14,9 @@ public class AnalysisTaskMsg implements Serializable {
     /** 分析模式名(见 {@link AnalysisMode})。可空,历史消息或缺省时按 GENERAL 处理。 */
     private String mode;
     private String admissionId;
+    private int protocolVersion;
+    private Long failedTaskId;
+    private String priorAdmissionId;
 
     public AnalysisTaskMsg() {}
 
@@ -42,6 +45,12 @@ public class AnalysisTaskMsg implements Serializable {
     public void setMode(String mode) { this.mode = mode; }
     public String getAdmissionId() { return admissionId; }
     public void setAdmissionId(String admissionId) { this.admissionId = admissionId; }
+    public int getProtocolVersion() { return protocolVersion; }
+    public void setProtocolVersion(int protocolVersion) { this.protocolVersion = protocolVersion; }
+    public Long getFailedTaskId() { return failedTaskId; }
+    public void setFailedTaskId(Long failedTaskId) { this.failedTaskId = failedTaskId; }
+    public String getPriorAdmissionId() { return priorAdmissionId; }
+    public void setPriorAdmissionId(String priorAdmissionId) { this.priorAdmissionId = priorAdmissionId; }
 
     public boolean isRevision() {
         return REVISE_ANALYSIS.equals(action);

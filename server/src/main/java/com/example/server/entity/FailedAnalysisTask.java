@@ -16,6 +16,7 @@ public class FailedAnalysisTask {
     private Long mediaId;
     private String action;
     private String mode;
+    private String admissionId;
     private String contentHash;
     private String userGoal;
     private Integer attemptCount;

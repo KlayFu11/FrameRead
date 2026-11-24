@@ -39,6 +39,9 @@ const STAGE_LABELS = {
   EXECUTOR: '生成结构化结果',
   CRITIC: '核验结论与证据'
 }
+const DISPATCH_PENDING = 'DISPATCH_PENDING'
+const DISPATCH_PENDING_MESSAGE = '派发结果待确认，正在核对同一任务'
+const RESTORED_REPORT_MESSAGE = '派发确认期限已过，已显示此前的报告'
 
 function createSidebarState() {
   return {
@@ -50,11 +53,18 @@ function createSidebarState() {
     error: '',
     loading: false,
     statusMessage: '',
+    dispatchPending: false,
+    dispatchDeadline: null,
     streamOffline: false,
     streamRetry: 0,
     mediaId: null,
     goal: DEFAULT_GOAL,
     analysisMode: 'GENERAL',
+    analysisScopes: [],
+    scopesPage: 0,
+    scopesHasMore: false,
+    scopesLoading: false,
+    scopesError: '',
     playbackUrl: '',
     playbackLoading: false,
     playbackError: '',
@@ -87,6 +97,7 @@ export function useAnalysisWorkspace({
 }) {
   const sidebar = ref(createSidebarState())
   const discardedMedia = new Set()
+  const dispatchChecks = new Map()
   let evidenceRequestVersion = 0
   let historyRequestVersion = 0
   let metadataRequestVersion = 0
@@ -129,14 +140,14 @@ export function useAnalysisWorkspace({
     sidebar.value.content = ''
     sidebar.value.error = ''
     sidebar.value.statusMessage = ''
+    sidebar.value.dispatchPending = false
+    sidebar.value.dispatchDeadline = null
     sidebar.value.streamOffline = false
     sidebar.value.streamRetry = 0
   }
 
   const closeSidebar = () => {
-    if (sidebar.value.type === 'ai' && sidebar.value.mediaId) {
-      // goal 与 mode 一起持久化:二者共同决定任务身份,重开时必须成对恢复,
-      // 否则会用错模式去查状态,导致"上次的非通用分析结果查不到"。
+    if (sidebar.value.type === 'ai' && sidebar.value.mode === 'compose' && sidebar.value.mediaId) {
       saveGoalDraft(sidebar.value.mediaId, sidebar.value.goal)
       saveModeDraft(sidebar.value.mediaId, sidebar.value.analysisMode)
     }
@@ -197,22 +208,31 @@ export function useAnalysisWorkspace({
     if (includeEvaluation && evaluation) sidebar.value.evaluation = evaluation
   }
 
-  const startTaskStream = (id, type, goal = '', analysisMode = 'GENERAL') => {
+  const startTaskStream = (id, type, goal = '', analysisMode = 'GENERAL', initialStatus = null) => {
     if (discardedMedia.has(String(id))) return
     const isCurrentSession = captureAuthSession()
     const resolvedMode = analysisMode || 'GENERAL'
     const scope = type === 'ai' ? analysisScope(goal, resolvedMode) : ''
+    const checkKey = JSON.stringify([id, scope])
+    dispatchChecks.get(checkKey)?.cancel()
+    let deadlineChecked = null
+    let latestVersion = 0
+    let lastStatus = null
+    let finished = false
+    let streamUnavailable = false
     const isCurrentTask = () => isCurrentSession() && isCurrentWorkspace(
       id, type, type === 'ai' ? goal : null, type === 'ai' ? resolvedMode : null)
       && (type !== 'ai' || sidebar.value.mode === 'result')
     const taskLabel = type === 'ai' ? 'AI 分析' : '文字提取'
-    const finish = async (result, failed = false, signal) => {
+    const finish = async (result, failed = false, signal, notice = '') => {
       if (!isCurrentSession() || signal?.aborted || discardedMedia.has(String(id))) return
       const watching = sidebar.value.visible && isCurrentTask()
       if (watching) {
         sidebar.value.content = failed ? '' : result
         sidebar.value.loading = false
-        sidebar.value.statusMessage = ''
+        sidebar.value.statusMessage = notice
+        sidebar.value.dispatchPending = false
+        sidebar.value.dispatchDeadline = null
         sidebar.value.streamOffline = false
         sidebar.value.streamRetry = 0
         sidebar.value.error = failed ? result : ''
@@ -226,7 +246,7 @@ export function useAnalysisWorkspace({
       showMessage(
         failed
           ? `${taskLabel}失败${suffix}：${result || '请稍后重试'}`
-          : `${taskLabel}完成${suffix}`,
+          : notice || `${taskLabel}完成${suffix}`,
         failed
       )
     }
@@ -239,38 +259,125 @@ export function useAnalysisWorkspace({
     const path = type === 'ai'
       ? `/analysis/analysis-events?${params}`
       : `/analysis/transcription-events?${params}`
+    const readDispatchStatus = async signal => {
+      const response = await mediaRequest(id, `/analysis/analysis-status?${params}`, { signal })
+      if (!response.ok) throw new Error(await response.text())
+      return response.json()
+    }
 
-    taskStreams.start(id, type, scope, path, async (status, signal) => {
-      if (!isCurrentSession() || signal?.aborted) return
+    const cancelDispatchCheck = () => dispatchChecks.get(checkKey)?.cancel()
+    const scheduleDispatchCheck = (deadline, signal) => {
+      const expires = Date.parse(deadline)
+      if (!Number.isFinite(expires) || deadlineChecked === expires
+        || dispatchChecks.get(checkKey)?.expires === expires) return
+      cancelDispatchCheck()
+      const check = {
+        id,
+        expires,
+        isCurrentSession,
+        cancel: () => {
+          clearTimeout(timer)
+          signal?.removeEventListener('abort', check.cancel)
+          if (dispatchChecks.get(checkKey) === check) dispatchChecks.delete(checkKey)
+        }
+      }
+      const timer = setTimeout(async () => {
+        deadlineChecked = expires
+        if (!isCurrentSession() || signal?.aborted || discardedMedia.has(String(id))) {
+          check.cancel()
+          return
+        }
+        try {
+          const status = await readDispatchStatus(signal)
+          if (dispatchChecks.get(checkKey) !== check || signal?.aborted) return
+          if (streamUnavailable && isActiveStatus(status)
+            && (status.state === 'PROCESSING' || Date.parse(status.dispatchDeadline) > expires)) {
+            startTaskStream(id, type, goal, resolvedMode, status)
+          } else {
+            await applyStatus(status, undefined, true)
+          }
+        } catch (error) {
+          if (dispatchChecks.get(checkKey) === check && isCurrentTask()) {
+            sidebar.value.statusMessage = '暂时无法核对派发结果，正在等待状态同步'
+          }
+        } finally {
+          check.cancel()
+        }
+      }, Math.max(0, expires - Date.now()))
+      dispatchChecks.set(checkKey, check)
+      signal?.addEventListener('abort', check.cancel, { once: true })
+    }
+
+    const applyStatus = async (status, signal, fromStatusRead = false) => {
+      if (!isCurrentSession() || signal?.aborted || finished) return
       if (status.type === 'media_deleted' || status.stage === 'MEDIA_DELETED') {
         invalidateMedia(id)
         return
       }
-      if (isCurrentTask()) {
-        // 收到任何事件都说明连接是通的，先把“重连中”提示撤掉。
-        sidebar.value.streamOffline = false
-        sidebar.value.streamRetry = 0
-        if (status.message && (status.state === 'PROCESSING' || status.state === 'QUEUED')) {
-          sidebar.value.statusMessage = status.message
+      if (Number.isFinite(status.version) && status.version < latestVersion) return false
+      latestVersion = status.version ?? latestVersion
+      const pending = type === 'ai' && status.stage === DISPATCH_PENDING && status.state === 'QUEUED'
+      const transitioned = lastStatus?.state !== status.state || lastStatus?.stage !== status.stage
+      lastStatus = status
+      const queuedDeadline = type === 'ai' && status.state === 'QUEUED' ? status.dispatchDeadline : null
+      if (Number.isFinite(Date.parse(queuedDeadline))) scheduleDispatchCheck(queuedDeadline, signal)
+      else cancelDispatchCheck()
+      if (type === 'ai' && sidebar.value.mediaId === id) {
+        const entry = sidebar.value.analysisScopes.find(item => item.goal === goal && item.mode === resolvedMode)
+        if (entry) {
+          entry.state = status.state
+          entry.resultReadable = status.state === 'COMPLETED'
         }
       }
-      if (type === 'ai' && status.stage && status.state !== 'COMPLETED' && isCurrentTask()) {
+      if (isCurrentTask()) {
+        // HTTP 回查可在流连接中断时成功，只有推送事件能确认 SSE 已恢复。
+        if (!fromStatusRead) {
+          sidebar.value.streamOffline = false
+          sidebar.value.streamRetry = 0
+        }
+        sidebar.value.dispatchPending = pending
+        sidebar.value.dispatchDeadline = queuedDeadline
+        if (isActiveStatus(status)) {
+          const runningMessage = type === 'ai' ? '分析进行中' : '文字提取进行中'
+          sidebar.value.statusMessage = status.message || (pending ? DISPATCH_PENDING_MESSAGE : runningMessage)
+        }
+      }
+      if (type === 'ai' && transitioned && status.stage && !pending
+        && status.state === 'PROCESSING' && isCurrentTask()) {
         await refreshAgentMeta(id, goal, false, resolvedMode)
       }
       if (!isCurrentSession() || signal?.aborted) return
+      const terminal = status.state === 'COMPLETED' || status.state === 'FAILED'
+      if (terminal) {
+        finished = true
+        if (fromStatusRead) taskStreams.stop(id, type, scope)
+      }
       if (status.state === 'COMPLETED') {
         await refreshMediaList()
-        await finish(status.result || (type === 'ai' ? '分析完成' : ''), false, signal)
+        const notice = status.reason === 'ANALYSIS_DISPATCH_EXPIRED' ? RESTORED_REPORT_MESSAGE : ''
+        await finish(status.result || (type === 'ai' ? '分析完成' : ''), false, signal, notice)
       } else if (status.state === 'FAILED') {
         await finish(status.message || '任务执行失败', true, signal)
       }
-    }, (error, attempt, terminal = false) => {
+    }
+
+    const streamSignal = taskStreams.start(id, type, scope, path, applyStatus, (error, attempt, terminal = false) => {
       if (terminal && error?.status === 404 && isCurrentSession()) {
         invalidateMedia(id)
         return
       }
       // isCurrentTask 保证用户已切换视频或关闭面板时，旧任务的错误不会写到新页面上。
       if (terminal) {
+        if (dispatchChecks.has(checkKey) && !(error?.status >= 400 && error.status < 500)) {
+          streamUnavailable = true
+          if (isCurrentTask()) {
+            sidebar.value.streamOffline = false
+            sidebar.value.streamRetry = 0
+            sidebar.value.statusMessage = '连接中断，将在期限届满时回查同一任务'
+          }
+          return
+        }
+        cancelDispatchCheck()
         console.warn('task event stream stopped', error)
         if (!isCurrentTask()) return
         sidebar.value.streamOffline = false
@@ -278,6 +385,8 @@ export function useAnalysisWorkspace({
         sidebar.value.loading = false
         sidebar.value.error = error?.message || '任务事件流已断开，请稍后重试'
         sidebar.value.statusMessage = ''
+        sidebar.value.dispatchPending = false
+        sidebar.value.dispatchDeadline = null
         if (type === 'ai') sidebar.value.mode = 'compose'
         return
       }
@@ -286,6 +395,13 @@ export function useAnalysisWorkspace({
       sidebar.value.streamOffline = true
       sidebar.value.streamRetry = attempt || 1
     })
+    if (initialStatus && isActiveStatus(initialStatus)) applyStatus(initialStatus, streamSignal)
+    if (initialStatus?.stage === DISPATCH_PENDING && !Number.isFinite(Date.parse(initialStatus.dispatchDeadline))) {
+      readDispatchStatus(streamSignal).then(status => {
+        if (streamSignal?.aborted || lastStatus !== initialStatus) return
+        return applyStatus(status, undefined, true)
+      }).catch(() => {})
+    }
   }
 
   const transcribe = async id => {
@@ -349,9 +465,7 @@ export function useAnalysisWorkspace({
     const resolvedMode = mode || 'GENERAL'
     const scope = analysisScope(goal, resolvedMode)
     if (taskStreams.has(id, 'ai', scope)) {
-      sidebar.value.mode = 'result'
-      sidebar.value.loading = true
-      sidebar.value.statusMessage = '这个目标已有分析在进行，正在接管进度'
+      if (isCurrent()) await openAnalysisScope({ goal, mode: resolvedMode })
       return
     }
 
@@ -366,7 +480,16 @@ export function useAnalysisWorkspace({
       const response = await mediaRequest(id, `/analysis/ai?${params}`, { method: 'POST' })
       const message = await response.text()
       if (!isCurrentSession()) return
-      if (response.status === 409) {
+      if (response.status === 500 && response.reason === 'ANALYSIS_DISPATCH_UNKNOWN') {
+        const admission = await response.json()
+        if (!isCurrentSession()) return
+        startTaskStream(id, 'ai', goal, resolvedMode, {
+          state: 'QUEUED', stage: DISPATCH_PENDING, message: message || DISPATCH_PENDING_MESSAGE,
+          dispatchDeadline: admission?.dispatchDeadline
+        })
+        return
+      }
+      if (response.status === 409 && (!response.reason || response.reason === 'ANALYSIS_ACTIVE')) {
         startTaskStream(id, 'ai', goal, resolvedMode)
         refreshAgentMeta(id, goal, false, resolvedMode)
         return
@@ -393,59 +516,136 @@ export function useAnalysisWorkspace({
     }
   }
 
-  const openAgent = async item => {
+  const openAnalysisScope = async ({ goal, mode: analysisMode }) => {
+    const id = sidebar.value.mediaId
+    if (!id || !goal || !isConcreteMode(analysisMode)) return
     workspaceVersion += 1
     const historyVersion = ++historyRequestVersion
     const isCurrent = captureWorkspace()
     evidenceRequestVersion += 1
-    const goal = loadGoalDraft(item.id)
-    // 恢复上次使用的模式,与 goal 一起构成任务身份;缺省为通用模式。
-    const analysisMode = loadModeDraft(item.id)
-    sidebar.value = {
-      ...createSidebarState(),
-      visible: true,
-      title: `Video Agent · ${item.filename}`,
-      mediaId: item.id,
+    const panel = sidebar.value
+    const alive = () => isCurrent() && historyVersion === historyRequestVersion
+      && isCurrentWorkspace(id, 'ai', goal, analysisMode)
+    Object.assign(panel, {
       goal,
-      analysisMode
-    }
-    if (demoMode) return
+      analysisMode,
+      mode: 'result',
+      content: '',
+      loading: true,
+      error: '',
+      statusMessage: '正在读取分析状态',
+      streamOffline: false,
+      streamRetry: 0,
+      dispatchPending: false,
+      dispatchDeadline: null,
+      plan: null,
+      trace: null,
+      evaluation: null,
+      feedback: null,
+      editingPlan: false,
+      planDraft: [],
+      rerunLoading: false,
+      feedbackLoading: false,
+      followUp: '',
+      followUpLoading: false,
+      evidenceQuery: '',
+      evidenceLoading: false,
+      evidenceResults: [],
+      evidenceError: '',
+      evidenceRetrievalMode: '',
+      evidenceWarnings: []
+    })
 
-    loadPlayback(item.id)
     try {
-      const params = new URLSearchParams({ id: String(item.id), goal, mode: sidebar.value.analysisMode || 'GENERAL' })
-      const response = await mediaRequest(item.id, `/analysis/analysis-status?${params}`)
+      const params = new URLSearchParams({ id: String(id), goal, mode: analysisMode })
+      const response = await mediaRequest(id, `/analysis/analysis-status?${params}`)
       if (!response.ok) {
         const detail = await response.text()
         throw new Error(detail || '历史分析状态加载失败')
       }
       const status = await response.json()
-      if (!isCurrent() || historyVersion !== historyRequestVersion || sidebar.value.mediaId !== item.id
-        || sidebar.value.goal !== goal
-        || sidebar.value.analysisMode !== analysisMode) return
+      if (!alive()) return
 
       if (status.state === 'COMPLETED') {
-        sidebar.value.mode = 'result'
-        sidebar.value.content = status.result || ''
-        sidebar.value.loading = false
-        await refreshAgentMeta(item.id, goal, true, analysisMode)
-      } else if (status.state === 'QUEUED' || status.state === 'PROCESSING') {
-        sidebar.value.mode = 'result'
-        sidebar.value.loading = true
-        sidebar.value.statusMessage = status.message || '正在恢复上一次未完成的分析任务'
-        startTaskStream(item.id, 'ai', goal, analysisMode)
-        await refreshAgentMeta(item.id, goal, false, analysisMode)
-      } else if (status.state === 'FAILED') {
-        sidebar.value.error = status.message || '上次分析未完成，可以重新提交'
+        panel.content = status.result || ''
+        panel.statusMessage = status.reason === 'ANALYSIS_DISPATCH_EXPIRED' ? RESTORED_REPORT_MESSAGE : ''
+        panel.loading = false
+        await refreshAgentMeta(id, goal, true, analysisMode)
+      } else if (isActiveStatus(status)) {
+        panel.statusMessage = status.message || '正在恢复上一次未完成的分析任务'
+        startTaskStream(id, 'ai', goal, analysisMode, status)
+      } else {
+        panel.mode = 'compose'
+        panel.loading = false
+        panel.statusMessage = ''
+        if (status.state === 'FAILED') {
+          panel.error = status.message || '上次分析未完成，可以重新提交'
+        }
       }
     } catch (error) {
       console.warn('Previous analysis unavailable', error)
-      if (isCurrent() && historyVersion === historyRequestVersion && sidebar.value.mediaId === item.id
-        && sidebar.value.goal === goal
-        && sidebar.value.analysisMode === analysisMode) {
-        sidebar.value.error = error.message || '历史分析状态加载失败，可以重新提交'
+      if (alive()) {
+        panel.mode = 'compose'
+        panel.loading = false
+        panel.statusMessage = ''
+        panel.error = error.message || '历史分析状态加载失败，可以重新提交'
       }
     }
+  }
+
+  const loadAnalysisScopes = async ({ restart = false, autoSelect = false } = {}) => {
+    const panel = sidebar.value
+    const id = panel.mediaId
+    if (demoMode || !id || panel.scopesLoading || (!restart && !panel.scopesHasMore)) return
+    const isCurrentSession = captureAuthSession()
+    const isCurrent = captureWorkspace()
+    const draft = { goal: panel.goal, mode: panel.analysisMode }
+    const page = restart ? 1 : panel.scopesPage + 1
+    const params = new URLSearchParams({ id: String(id), page: String(page), pageSize: '20' })
+    panel.scopesLoading = true
+    panel.scopesError = ''
+    try {
+      const response = await mediaRequest(id, `/analysis/analysis-scopes?${params}`)
+      if (!response.ok) throw new Error(await response.text() || '分析目录加载失败')
+      const directory = await response.json()
+      if (!isCurrentSession() || sidebar.value !== panel) return
+      const items = directory?.items?.filter(item => isConcreteMode(item.mode) && item.goal) || []
+      const scopes = new Map((restart ? [] : panel.analysisScopes)
+        .map(scope => [analysisScope(scope.goal, scope.mode), scope]))
+      for (const scope of items) scopes.set(analysisScope(scope.goal, scope.mode), scope)
+      panel.analysisScopes = [...scopes.values()]
+      panel.scopesPage = page
+      panel.scopesHasMore = Boolean(directory?.hasMore)
+      if (autoSelect && isCurrent() && panel.visible && panel.mode === 'compose'
+        && panel.goal === draft.goal && panel.analysisMode === draft.mode) {
+        const preferred = items.find(isActiveStatus) || items.find(item => item.resultReadable)
+        if (preferred) await openAnalysisScope(preferred)
+      }
+    } catch (error) {
+      if (isCurrentSession() && sidebar.value === panel) {
+        panel.scopesError = error.message || '分析目录加载失败'
+      }
+    } finally {
+      if (isCurrentSession() && sidebar.value === panel) panel.scopesLoading = false
+    }
+  }
+
+  const openAgent = async item => {
+    workspaceVersion += 1
+    historyRequestVersion += 1
+    evidenceRequestVersion += 1
+    sidebar.value = {
+      ...createSidebarState(),
+      visible: true,
+      title: `Video Agent · ${item.filename}`,
+      mediaId: item.id,
+      goal: loadGoalDraft(item.id),
+      analysisMode: loadModeDraft(item.id)
+    }
+    if (demoMode) return
+
+    loadPlayback(item.id)
+    await loadAnalysisScopes({ restart: true, autoSelect: true })
   }
 
   const showDemoResult = () => {
@@ -510,7 +710,7 @@ export function useAnalysisWorkspace({
       }
       // 路由是异步的,用户可能已切到别的视频或改了目标;仅当仍停留在同一任务时才落定并继续。
       if (!isCurrent() || sidebar.value.mediaId !== mediaId || sidebar.value.goal.trim() !== goal) return
-      if (decision && decision.mode) {
+      if (isConcreteMode(decision?.mode)) {
         mode = decision.mode
         showMessage(`AI 已识别为「${modeTitle(mode)}」模式：${decision.reason || ''}`.trim())
       } else {
@@ -519,7 +719,7 @@ export function useAnalysisWorkspace({
       }
       sidebar.value.analysisMode = mode
     }
-    // 记住这次实际使用的具体模式,重开面板时据此恢复,保证能查回本次分析结果。
+    // 具体模式可用作下次编辑的默认值，历史工作由服务端目录定位。
     saveModeDraft(mediaId, mode)
     await analyze(mediaId, goal, mode)
   }
@@ -530,6 +730,8 @@ export function useAnalysisWorkspace({
     sidebar.value.mode = 'compose'
     sidebar.value.loading = false
     sidebar.value.error = ''
+    sidebar.value.dispatchPending = false
+    sidebar.value.dispatchDeadline = null
   }
 
   const startPlanEdit = () => {
@@ -590,10 +792,13 @@ export function useAnalysisWorkspace({
         })
       })
       const message = await response.text()
-      if (!response.ok) throw new Error(message || '重新提交失败')
+      const pending = response.status === 500 && response.reason === 'ANALYSIS_DISPATCH_UNKNOWN'
+      const existing = response.status === 409 && response.reason === 'ANALYSIS_ACTIVE'
+      if (!response.ok && !pending && !existing) throw new Error(message || '重新提交失败')
+      const admission = pending ? await response.json() : null
       if (!isCurrentSession()) return
       if (isCurrent() && isCurrentWorkspace(mediaId, 'ai', goal, analysisMode)) {
-        sidebar.value.plan = { ...sidebar.value.plan, tasks }
+        sidebar.value.plan = response.ok ? { ...sidebar.value.plan, tasks } : null
         cancelPlanEdit()
         sidebar.value.content = ''
         metadataRequestVersion += 1
@@ -601,11 +806,15 @@ export function useAnalysisWorkspace({
         sidebar.value.evaluation = null
         sidebar.value.feedback = null
         sidebar.value.loading = true
-        sidebar.value.statusMessage = '已按新计划重新提交，正在重新执行'
+        sidebar.value.statusMessage = existing ? '这个目标已有分析在进行，正在接续进度'
+          : '已按新计划重新提交，正在重新执行'
         sidebar.value.streamOffline = false
         sidebar.value.streamRetry = 0
       }
-      startTaskStream(mediaId, 'ai', goal, analysisMode)
+      startTaskStream(mediaId, 'ai', goal, analysisMode, pending ? {
+        state: 'QUEUED', stage: DISPATCH_PENDING, message: message || DISPATCH_PENDING_MESSAGE,
+        dispatchDeadline: admission?.dispatchDeadline
+      } : null)
     } catch (error) {
       if (isCurrent() && isCurrentWorkspace(mediaId, 'ai', goal, analysisMode)) {
         showMessage(error.message || '重新提交失败', true)
@@ -762,6 +971,9 @@ export function useAnalysisWorkspace({
   }
 
   const resetWorkspace = () => {
+    for (const check of dispatchChecks.values()) {
+      if (!check.isCurrentSession()) check.cancel()
+    }
     workspaceVersion += 1
     historyRequestVersion += 1
     evidenceRequestVersion += 1
@@ -771,6 +983,9 @@ export function useAnalysisWorkspace({
   const discardMediaWorkspace = mediaId => {
     discardedMedia.add(String(mediaId))
     taskStreams.stopMedia(mediaId)
+    for (const check of dispatchChecks.values()) {
+      if (String(check.id) === String(mediaId)) check.cancel()
+    }
     try {
       localStorage.removeItem(goalDraftKey(mediaId))
       localStorage.removeItem(modeDraftKey(mediaId))
@@ -789,6 +1004,8 @@ export function useAnalysisWorkspace({
     transcribe,
     closeSidebar,
     openAgent,
+    openAnalysisScope,
+    loadAnalysisScopes,
     submitAgent,
     startNewAnalysis,
     showDemoResult,
@@ -820,6 +1037,14 @@ async function readSettledJson(result) {
 
 function modeTitle(value) {
   return ANALYSIS_MODES.find(m => m.value === value)?.title || value
+}
+
+function isConcreteMode(mode) {
+  return mode !== 'AUTO' && ANALYSIS_MODES.some(option => option.value === mode)
+}
+
+function isActiveStatus(status) {
+  return status.state === 'QUEUED' || status.state === 'PROCESSING'
 }
 
 function analysisScope(goal, mode) {

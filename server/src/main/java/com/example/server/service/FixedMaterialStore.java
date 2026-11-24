@@ -9,7 +9,7 @@ import com.example.server.common.ErrorCode;
 import com.example.server.exception.BusinessException;
 import com.example.server.mapper.AgentCheckpointMapper;
 import com.example.server.mapper.MediaFileMapper;
-import com.example.server.utils.AnalysisTaskKeys;
+import com.example.server.dto.AnalysisTaskMsg;
 import com.example.server.utils.MinioUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -31,7 +31,6 @@ import java.util.UUID;
 @Service
 public class FixedMaterialStore {
     private static final long LEASE_MS = 120_000;
-    private static final long RECOVERY_MS = 6 * 60 * 60 * 1000;
     private static final long MAX_FRAME_BYTES = 32L * 1024 * 1024;
     private static final String BUILD = "media:material-build";
     private static final String MANIFEST = "media:fixed-materials";
@@ -42,8 +41,8 @@ public class FixedMaterialStore {
     private final ObjectMapper json;
     private final TransactionTemplate transactions;
     private final Clock clock;
+    private final AnalysisWorkService work;
 
-    @Autowired
     public FixedMaterialStore(MediaFileMapper media, AgentCheckpointMapper checkpoints,
                               MediaLifecycleService lifecycle, MinioUtils objects, ObjectMapper json,
                               PlatformTransactionManager manager) {
@@ -53,42 +52,38 @@ public class FixedMaterialStore {
     FixedMaterialStore(MediaFileMapper media, AgentCheckpointMapper checkpoints,
                        MediaLifecycleService lifecycle, MinioUtils objects, ObjectMapper json,
                        PlatformTransactionManager manager, Clock clock) {
+        this(media, checkpoints, lifecycle, objects, json, manager,
+                new AnalysisWorkService(media, checkpoints, json, manager, clock), clock);
+    }
+
+    @Autowired
+    public FixedMaterialStore(MediaFileMapper media, AgentCheckpointMapper checkpoints, MediaLifecycleService lifecycle,
+                              MinioUtils objects, ObjectMapper json, PlatformTransactionManager manager,
+                              AnalysisWorkService work) {
+        this(media, checkpoints, lifecycle, objects, json, manager, work, Clock.systemUTC());
+    }
+
+    private FixedMaterialStore(MediaFileMapper media, AgentCheckpointMapper checkpoints,
+                               MediaLifecycleService lifecycle, MinioUtils objects, ObjectMapper json,
+                               PlatformTransactionManager manager, AnalysisWorkService work, Clock clock) {
         this.media = media; this.checkpoints = checkpoints; this.lifecycle = lifecycle;
         this.objects = objects; this.json = json; this.clock = clock;
+        this.work = work;
         this.transactions = new TransactionTemplate(manager);
         this.transactions.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
-    public String admit(Long mediaId, String goal, AnalysisMode mode) {
-        return transactions.execute(status -> {
-            requireActive(mediaId);
-            String scope = scope(goal, mode);
-            Authorization current = load(mediaId, scope, Authorization.class);
-            long now = clock.millis();
-            if (current != null && !current.finished && current.deadline > now) return current.admissionId;
-            String admission = UUID.randomUUID().toString();
-            save(mediaId, scope, new Authorization(admission, null, now + RECOVERY_MS, 0, false));
-            return admission;
-        });
+    String admit(Long mediaId, String goal, AnalysisMode mode) {
+        var message = new AnalysisTaskMsg(mediaId, AnalysisTaskMsg.START_ANALYSIS, null, goal, mode.name());
+        work.admit(message, () -> false, () -> {});
+        return message.getAdmissionId() == null ? work.current(mediaId, goal, mode).admissionId : message.getAdmissionId();
     }
 
-    public Execution claimExecution(Long mediaId, String goal, AnalysisMode mode, String admissionId) {
-        return transactions.execute(status -> {
-            requireActive(mediaId);
-            String scope = scope(goal, mode);
-            Authorization current = load(mediaId, scope, Authorization.class);
-            long now = clock.millis();
-            if (current == null || admissionId == null || !admissionId.equals(current.admissionId)
-                    || current.deadline <= now) throw authorizationRejected("EXECUTION_NOT_ADMITTED");
-            // 消费者可能在结果已持久化后收到同一消息的重复投递。已完成的受理
-            // 不再签发新的 execution，但返回 null 让消费者读取并发布已保存结果。
-            if (current.finished) return null;
-            if (current.executionId != null && current.leaseUntil > now) throw unavailable("EXECUTION_BUSY");
-            String execution = UUID.randomUUID().toString();
-            save(mediaId, scope, new Authorization(admissionId, execution, current.deadline,
-                    Math.min(current.deadline, now + LEASE_MS), false));
-            return new Execution(mediaId, scope, admissionId, execution, current.deadline);
-        });
+    Execution claimExecution(Long mediaId, String goal, AnalysisMode mode, String admissionId) {
+        var message = new AnalysisTaskMsg(mediaId, AnalysisTaskMsg.START_ANALYSIS, null, goal, mode.name());
+        message.setAdmissionId(admissionId);
+        message.setProtocolVersion(AnalysisWorkService.PROTOCOL);
+        return work.claim(message, () -> {});
     }
 
     /**
@@ -97,40 +92,22 @@ public class FixedMaterialStore {
      * <p>消费者只有在这个确认成功时才可以清理 active/attempts 投影；旧 admission
      * 或受理状态已被替换的消息必须原样 ACK，不能触碰后来任务的运行状态。</p>
      */
-    public boolean isFinishedAdmission(Long mediaId, String goal, AnalysisMode mode, String admissionId) {
-        return transactions.execute(status -> {
-            requireActive(mediaId);
-            Authorization current = load(mediaId, scope(goal, mode), Authorization.class);
-            return current != null && admissionId != null && admissionId.equals(current.admissionId)
-                    && current.finished && current.deadline > clock.millis();
-        });
+    boolean isFinishedAdmission(Long mediaId, String goal, AnalysisMode mode, String admissionId) {
+        var current = work.current(mediaId, goal, mode);
+        return current != null && Objects.equals(admissionId, current.admissionId)
+                && current.stage == com.example.server.dto.TaskStage.COMPLETED;
     }
 
-    public void renewExecution(Execution execution) {
-        transactions.executeWithoutResult(status -> {
-            requireActive(execution.mediaId);
-            Authorization current = authorized(execution);
-            save(execution.mediaId, execution.scope, new Authorization(current.admissionId, current.executionId,
-                    current.deadline, Math.min(current.deadline, clock.millis() + LEASE_MS), false));
-        });
+    void renewExecution(Execution execution) {
+        work.renew(execution);
     }
 
-    public void finishExecution(Execution execution) {
-        transactions.executeWithoutResult(status -> {
-            requireActive(execution.mediaId);
-            Authorization current = authorized(execution);
-            save(execution.mediaId, execution.scope, new Authorization(current.admissionId, current.executionId,
-                    current.deadline, 0, true));
-        });
+    void finishExecution(Execution execution) {
+        work.finish(execution, () -> {});
     }
 
-    public void releaseExecution(Execution execution) {
-        transactions.executeWithoutResult(status -> {
-            requireActive(execution.mediaId);
-            Authorization current = authorized(execution);
-            save(execution.mediaId, execution.scope, new Authorization(current.admissionId, null,
-                    current.deadline, 0, false));
-        });
+    void releaseExecution(Execution execution) {
+        work.release(execution);
     }
 
     public BuildClaim claimBuild(Execution execution) {
@@ -391,24 +368,14 @@ public class FixedMaterialStore {
         authorized(execution);
     }
 
-    private Authorization authorized(Execution execution) {
-        Authorization current = load(execution.mediaId, execution.scope, Authorization.class);
-        long now = clock.millis();
-        if (current == null || current.finished || current.deadline <= now || current.leaseUntil <= now
-                || !Objects.equals(current.admissionId, execution.admissionId)
-                || !Objects.equals(current.executionId, execution.executionId)
-                || current.deadline != execution.deadlineMs) throw unavailable("EXECUTION_LOST");
-        return current;
+    private void authorized(Execution execution) {
+        work.requireLocked(execution);
     }
 
     private com.example.server.entity.MediaFile requireActive(Long id) {
         var row = media.lockById(id);
         if (row == null || Boolean.TRUE.equals(row.getDeleted())) throw unavailable("MEDIA_UNAVAILABLE");
         return row;
-    }
-
-    private String scope(String goal, AnalysisMode mode) {
-        return "goal:" + AnalysisTaskKeys.goalDigest(goal, mode) + ":material-execution";
     }
 
     private <T> T load(Long id, String key, Class<T> type) {
@@ -427,13 +394,13 @@ public class FixedMaterialStore {
         return new MaterialCoordinationException(reason);
     }
 
-    private static AuthorizationRejectedException authorizationRejected(String reason) {
-        return new AuthorizationRejectedException(reason);
+    public record Execution(Long mediaId, String scope, String admissionId, String executionId, long deadlineMs,
+                            AnalysisBudgetPolicy policy) {
+        public Execution(Long mediaId, String scope, String admissionId, String executionId, long deadlineMs) {
+            this(mediaId, scope, admissionId, executionId, deadlineMs, null);
+        }
     }
-
-    public record Execution(Long mediaId, String scope, String admissionId, String executionId, long deadlineMs) { }
     public record BuildClaim(Long mediaId, String attemptId, Execution execution) { }
-    private record Authorization(String admissionId, String executionId, long deadline, long leaseUntil, boolean finished) { }
     private record BuildState(String attemptId, Execution execution, long leaseUntil) { }
     private record Manifest(String attemptId, String fingerprint, String objectName, String payloadSha256) { }
     private static String adoptionDiagnostic(FixedMediaMaterials.TextMaterial text) {

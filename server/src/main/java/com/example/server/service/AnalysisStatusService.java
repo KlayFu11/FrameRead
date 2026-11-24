@@ -5,46 +5,57 @@ import com.example.server.dto.AnalysisMode;
 import com.example.server.dto.TaskStage;
 import com.example.server.dto.TaskStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class AnalysisStatusService {
 
     private final AgentCheckpointService checkpointService;
-    private final AnalysisDispatchService dispatchService;
+    private final AnalysisWorkService workService;
 
     public AnalysisStatusService(AgentCheckpointService checkpointService,
-                                 AnalysisDispatchService dispatchService) {
+                                 AnalysisWorkService workService) {
         this.checkpointService = checkpointService;
-        this.dispatchService = dispatchService;
+        this.workService = workService;
     }
 
+    @Transactional(readOnly = true)
     public TaskStatus current(Long mediaId, String goal) {
         return current(mediaId, goal, AnalysisMode.GENERAL);
     }
 
+    @Transactional(readOnly = true)
     public TaskStatus current(Long mediaId, String goal, AnalysisMode mode) {
-        // The last successful result is retained until the worker applies a revision.
-        // It must not terminate the new revision's SSE stream while that revision is queued.
-        if (checkpointService.isRevisionPending(mediaId, goal, mode)
-                && dispatchService.isActive(mediaId, goal, mode)) {
-            return TaskStatus.of(TaskStatus.State.QUEUED, "修订任务已排队，等待按新计划执行");
+        var work = workService.current(mediaId, goal, mode);
+        if (work != null && work.active(workService.now())) {
+            if (work.pending()) return TaskStatus.of(TaskStatus.State.QUEUED, "派发待确认")
+                    .project(TaskStage.DISPATCH_PENDING, work.firstClaimUntil, "ANALYSIS_DISPATCH_UNKNOWN", work.version * 2);
+            return TaskStatus.of(work.claimed ? TaskStatus.State.PROCESSING : TaskStatus.State.QUEUED,
+                    statusMessage(work.stage)).project(work.stage,
+                    work.claimed ? null : work.firstClaimUntil, null, work.version * 2);
         }
         AgentState result = checkpointService.loadResult(mediaId, goal, mode);
+        long version = work == null ? 0 : work.version * 2;
+        if (work != null && !work.claimed) {
+            TaskStatus status = result != null && result.result() != null
+                    ? TaskStatus.completed(result)
+                    : TaskStatus.of(TaskStatus.State.FAILED, "派发期限已过，未开始执行");
+            return status.project(TaskStage.DISPATCH_EXPIRED, null, "ANALYSIS_DISPATCH_EXPIRED", version + 1);
+        }
         if (result != null && result.result() != null) {
-            return TaskStatus.completed(result);
+            return TaskStatus.completed(result).project(TaskStage.COMPLETED, null, null, version);
         }
 
-        TaskStage stage = checkpointService.loadStage(mediaId, goal, mode);
-        if (dispatchService.isActive(mediaId, goal, mode)) {
-            TaskStatus.State state = stage == null ? TaskStatus.State.QUEUED : TaskStatus.State.PROCESSING;
-            return TaskStatus.of(state, statusMessage(stage));
-        }
+        TaskStage stage = work == null ? checkpointService.loadStage(mediaId, goal, mode) : work.stage;
         if (stage == TaskStage.BUDGET_EXHAUSTED) {
-            return TaskStatus.of(TaskStatus.State.FAILED, "Agent 已达到本次任务预算，请调整目标后重试");
+            return TaskStatus.of(TaskStatus.State.FAILED, "Agent 已达到本次任务预算，请调整目标后重试")
+                    .project(stage, null, "ANALYSIS_BUDGET_EXHAUSTED", version);
         }
         if (stage == TaskStage.FAILED || stage == TaskStage.DEAD_LETTERED) {
-            return TaskStatus.of(TaskStatus.State.FAILED, "分析失败，请稍后重试");
+            return TaskStatus.of(TaskStatus.State.FAILED, "分析失败，请稍后重试").project(stage, null, null, version);
         }
+        if (work != null) return TaskStatus.of(TaskStatus.State.FAILED, "分析恢复期限已过")
+                .project(TaskStage.FAILED, null, "ANALYSIS_RECOVERY_EXPIRED", version + 1);
         return TaskStatus.of(TaskStatus.State.NOT_STARTED, "尚未提交分析任务");
     }
 
@@ -53,7 +64,7 @@ public class AnalysisStatusService {
     }
 
     public TaskStage stage(Long mediaId, String goal, AnalysisMode mode) {
-        return checkpointService.loadStage(mediaId, goal, mode);
+        return current(mediaId, goal, mode).stage();
     }
 
     private String statusMessage(TaskStage stage) {

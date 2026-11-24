@@ -75,7 +75,7 @@ public class RetrievalSnapshotService {
     public RetrievalSnapshot prepare(Long mediaId, VideoContext context, FixedMaterialStore.Execution execution) {
         if (execution == null || !mediaId.equals(execution.mediaId()))
             throw new SecurityException("派生构建缺少有效分析执行授权");
-        try (var phase = AgentExecutionBudget.open(preparationMs)) {
+        try (var phase = AgentExecutionBudget.open(preparationWindow(execution))) {
             return build(mediaId, context, execution, false);
         } catch (AgentExecutionBudget.DeadlineExceededException budget) {
             throw new AgentLoopService.BudgetExceededException(budget.getMessage(), budget);
@@ -87,8 +87,7 @@ public class RetrievalSnapshotService {
         if (execution == null) throw new SecurityException("缺少执行授权");
         long remaining = execution.deadlineMs() - now();
         if (remaining <= 0) throw new AgentExecutionBudget.DeadlineExceededException("受理期限已耗尽");
-        return AgentExecutionBudget.open(remaining, maxCalls, maxTokens, maxCost,
-                accounting(execution.mediaId(), execution.admissionId(), execution, null));
+        return openBudget(remaining, execution.mediaId(), execution.admissionId(), execution, null);
     }
 
     public RetrievalSnapshot repair(Long mediaId) {
@@ -127,8 +126,7 @@ public class RetrievalSnapshotService {
         Work work = claim(id, context, execution, maintenance, existing);
         try (MaterialLeaseHeartbeat heartbeat = new MaterialLeaseHeartbeat(() -> renew(id, work));
              AgentExecutionBudget.Scope ignored = maintenance
-                     ? AgentExecutionBudget.open(Math.max(1, work.deadline - now()), maxCalls, maxTokens, maxCost,
-                        accounting(id, work.operation, null, work))
+                     ? openBudget(Math.max(1, work.deadline - now()), id, work.operation, null, work)
                      : AgentExecutionBudget.open(Math.max(1, work.deadline - now()))) {
             List<VideoChunk> chunks = new ArrayList<>(work.chunks);
             if (chunks.isEmpty()) chunks.addAll(chunking.partition(context.segments()));
@@ -196,7 +194,7 @@ public class RetrievalSnapshotService {
             if (previous != null && previous.leaseUntil > now()) throw coordination("RETRIEVAL_BUILD_BUSY");
             if (previous != null) lifecycle.abandonCandidates(row, previous.attempt);
             String operation = maintenance ? UUID.randomUUID().toString() : execution.admissionId();
-            long remaining = Math.min(preparationMs, AgentExecutionBudget.remainingMillis());
+            long remaining = Math.min(preparationWindow(execution), AgentExecutionBudget.remainingMillis());
             long deadline = Math.min(now() + remaining, maintenance ? Long.MAX_VALUE : execution.deadlineMs());
             List<VideoChunk> resumed = existing == null ? List.of() : existing.chunks();
             if (previous != null && fingerprint.equals(previous.fingerprint) && version().equals(previous.version)) {
@@ -314,8 +312,23 @@ public class RetrievalSnapshotService {
         return current;
     }
 
+    private long preparationWindow(FixedMaterialStore.Execution execution) {
+        return execution == null || execution.policy() == null ? preparationMs : execution.policy().preparationMs();
+    }
+
+    private AgentExecutionBudget.Scope openBudget(long remaining, Long id, String operation,
+                                                   FixedMaterialStore.Execution execution, Work work) {
+        AnalysisBudgetPolicy policy = execution == null ? null : execution.policy();
+        long callLimit = policy == null ? maxCalls : policy.maxCalls();
+        long tokenLimit = policy == null ? maxTokens : policy.maxTokens();
+        double costLimit = policy == null ? maxCost : policy.maxCost();
+        return AgentExecutionBudget.open(remaining, callLimit, tokenLimit, costLimit,
+                accounting(id, operation, execution, work, callLimit, tokenLimit, costLimit));
+    }
+
     private AgentExecutionBudget.BudgetListener accounting(Long id, String operation,
-                                                           FixedMaterialStore.Execution execution, Work work) {
+                                                           FixedMaterialStore.Execution execution, Work work,
+                                                           long callLimit, long tokenLimit, double costLimit) {
         String key = "media:retrieval:usage:" + digest(operation);
         return new AgentExecutionBudget.BudgetListener() {
             @Override public void onCall(String category) {
@@ -325,8 +338,8 @@ public class RetrievalSnapshotService {
                     if (work != null) requireWork(id, row, work);
                     Usage prior = read(id, key, Usage.class);
                     if (prior == null) prior = new Usage(0, 0, 0, 0, 0);
-                    if (prior.calls >= maxCalls || prior.tokens >= maxTokens
-                            || (maxCost > 0 && (prior.cost >= maxCost || prior.unknown > 0 || prior.pending > 0)))
+                    if (prior.calls >= callLimit || prior.tokens >= tokenLimit
+                            || (costLimit > 0 && (prior.cost >= costLimit || prior.unknown > 0 || prior.pending > 0)))
                         throw new AgentExecutionBudget.BudgetExceededException("已耗尽同受理累计预算");
                     save(id, key, new Usage(prior.calls + 1, prior.tokens, prior.cost, prior.unknown, prior.pending + 1));
                     return null;
@@ -337,14 +350,14 @@ public class RetrievalSnapshotService {
                 Usage total = accountingTransaction(() -> {
                     lifecycle.lockActive(id);
                     Usage prior = read(id, key, Usage.class);
-                    if (prior == null) throw coordination("RETRIEVAL_USAGE_WITHOUT_CALL");
+                    if (prior == null || prior.pending < 1) throw coordination("RETRIEVAL_USAGE_WITHOUT_CALL");
                     Usage next = new Usage(prior.calls, Math.addExact(prior.tokens, tokens), prior.cost + cost,
-                            prior.unknown + (known ? 0 : 1), Math.max(0, prior.pending - 1));
+                            prior.unknown + (known ? 0 : 1), prior.pending - 1);
                     save(id, key, next);
                     return next;
                 });
                 // 超限用量也先保存，避免异常回滚后被下一次消费当作未发生。
-                if (total.tokens > maxTokens || (maxCost > 0 && (total.cost > maxCost || !known)))
+                if (total.tokens > tokenLimit || (costLimit > 0 && (total.cost > costLimit || !known)))
                     throw new AgentExecutionBudget.BudgetExceededException("已超出同受理累计用量或费用预算");
             }
         };
@@ -375,7 +388,7 @@ public class RetrievalSnapshotService {
         return legacy != null && fingerprint.equals(fingerprint(legacy));
     }
 
-    private String fingerprint(VideoContext context) {
+    String fingerprint(VideoContext context) {
         if (context == null) throw new IllegalArgumentException("检索缺少固定上下文");
         return context.binding() == null ? "legacy:" + digest(context.withGoal("")) : context.binding().fingerprint();
     }

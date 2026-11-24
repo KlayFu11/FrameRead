@@ -12,13 +12,23 @@ import com.example.server.common.ErrorCode;
 public class BusinessException extends RuntimeException {
 
     private final ErrorCode errorCode;
+    private final String reason;
 
     public BusinessException(ErrorCode errorCode, String message) {
+        this(errorCode, message, null);
+    }
+
+    public BusinessException(ErrorCode errorCode, String message, String reason) {
         super(message);
         this.errorCode = errorCode;
+        this.reason = reason;
     }
 
     public ErrorCode errorCode() {
         return errorCode;
+    }
+
+    public String reason() {
+        return reason;
     }
 }

@@ -43,7 +43,8 @@ public class ApiExceptionHandler {
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<Result<Void>> business(BusinessException error) {
         ErrorCode code = error.errorCode();
-        return build(code.httpStatus(), code.code(), safe(error.getMessage(), "请求处理失败"));
+        return ResponseEntity.status(code.httpStatus()).body(
+                Result.error(code, safe(error.getMessage(), "请求处理失败"), error.reason()));
     }
 
     @ExceptionHandler(SourceException.class)

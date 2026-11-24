@@ -56,6 +56,8 @@ public class AiService {
     private final MediaLifecycleService lifecycle;
     private final FixedMaterialStore materials;
     private final RetrievalSnapshotService retrievalSnapshots;
+    private final AnalysisWorkService analysisWork;
+    private final SummaryProjectionService summaries;
     @org.springframework.beans.factory.annotation.Value("${frameread.retrieval.query-ms:10000}")
     private long queryMs = 10_000;
     @org.springframework.beans.factory.annotation.Value("${frameread.retrieval.query-max-calls:6}")
@@ -65,6 +67,7 @@ public class AiService {
     @org.springframework.beans.factory.annotation.Value("${agent.budget.max-estimated-cost:0}")
     private double queryMaxCost;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public AiService(MediaFileMapper mediaFileMapper,
                      VideoContextService videoContextService,
                      LongVideoContextService longVideoContextService,
@@ -80,7 +83,9 @@ public class AiService {
                      ObjectMapper objectMapper,
                      MediaLifecycleService lifecycle,
                      FixedMaterialStore materials,
-                     RetrievalSnapshotService retrievalSnapshots) {
+                     RetrievalSnapshotService retrievalSnapshots,
+                     AnalysisWorkService analysisWork,
+                     SummaryProjectionService summaries) {
         this.mediaFileMapper = mediaFileMapper;
         this.videoContextService = videoContextService;
         this.longVideoContextService = longVideoContextService;
@@ -97,6 +102,55 @@ public class AiService {
         this.lifecycle = lifecycle;
         this.materials = materials;
         this.retrievalSnapshots = retrievalSnapshots;
+        this.analysisWork = analysisWork;
+        this.summaries = summaries;
+    }
+
+    /** 兼容 S6 过程测试中仅注入工作协调器的装配方。 */
+    public AiService(MediaFileMapper mediaFileMapper,
+                     VideoContextService videoContextService,
+                     LongVideoContextService longVideoContextService,
+                     AgentLoopService agentLoopService,
+                     AgentCheckpointService checkpointService,
+                     AgentTelemetry telemetry,
+                     MediaService mediaService,
+                     TaskEventService taskEventService,
+                     RedissonClient redissonClient,
+                     StringRedisTemplate redisTemplate,
+                     ModeRegistry modeRegistry,
+                     DeepSeekUtils deepSeekUtils,
+                     ObjectMapper objectMapper,
+                     MediaLifecycleService lifecycle,
+                     FixedMaterialStore materials,
+                     RetrievalSnapshotService retrievalSnapshots,
+                     AnalysisWorkService analysisWork) {
+        this(mediaFileMapper, videoContextService, longVideoContextService, agentLoopService,
+                checkpointService, telemetry, mediaService, taskEventService, redissonClient,
+                redisTemplate, modeRegistry, deepSeekUtils, objectMapper, lifecycle, materials,
+                retrievalSnapshots, analysisWork, null);
+    }
+
+    /** 兼容现有单元测试和直接装配方，生产 Spring 使用带 AnalysisWorkService 的构造器。 */
+    public AiService(MediaFileMapper mediaFileMapper,
+                     VideoContextService videoContextService,
+                     LongVideoContextService longVideoContextService,
+                     AgentLoopService agentLoopService,
+                     AgentCheckpointService checkpointService,
+                     AgentTelemetry telemetry,
+                     MediaService mediaService,
+                     TaskEventService taskEventService,
+                     RedissonClient redissonClient,
+                     StringRedisTemplate redisTemplate,
+                     ModeRegistry modeRegistry,
+                     DeepSeekUtils deepSeekUtils,
+                     ObjectMapper objectMapper,
+                     MediaLifecycleService lifecycle,
+                     FixedMaterialStore materials,
+                     RetrievalSnapshotService retrievalSnapshots) {
+        this(mediaFileMapper, videoContextService, longVideoContextService, agentLoopService,
+                checkpointService, telemetry, mediaService, taskEventService, redissonClient,
+                redisTemplate, modeRegistry, deepSeekUtils, objectMapper, lifecycle, materials,
+                retrievalSnapshots, null, null);
     }
 
     /** 兼容旧调用方:未指定模式时按 GENERAL 分析。 */
@@ -112,6 +166,7 @@ public class AiService {
                              FixedMaterialStore.Execution execution) {
         MediaFile mediaFile = lifecycle.requireActive(mediaId);
         AnalysisMode resolvedMode = mode == null ? AnalysisMode.GENERAL : mode;
+        boolean durableExecution = execution != null && analysisWork != null && summaries != null;
         String traceId = telemetry.start(mediaId, userGoal, resolvedMode);
         telemetry.bind(traceId);
         TaskStage currentStage = TaskStage.VIDEO_CONTEXT;
@@ -122,40 +177,64 @@ public class AiService {
             // 因此这里带 mode 读取,不会误取别的模式已完成的结果。
             AgentState agentState = checkpointService.loadResult(mediaId, userGoal, resolvedMode);
             if (agentState != null && agentState.result() != null) {
-                persistResult(mediaFile, agentState, null);
+                // 已完成结果的重投只发布已有成果，不再次调用模型。带执行代次的路径由
+                // 消费者在 AnalysisWorkService 中先行判定，避免旧消息覆写当前受理。
+                if (!durableExecution) persistResult(mediaFile, agentState, null);
                 telemetry.increment(traceId, "checkpointHits", 1);
                 return;
             }
 
             if (execution != null) executionBudget = retrievalSnapshots.executionBudget(execution);
             VideoContext videoContext = resolveContext(mediaFile, userGoal, traceId, resolvedMode, execution);
+            bindExecutionInput(execution, videoContext);
             currentStage = TaskStage.RETRIEVAL;
             if (execution != null) retrievalSnapshots.prepare(mediaId, videoContext, execution);
+            stageExecution(execution, TaskStage.RETRIEVAL);
             currentStage = TaskStage.AGENT_LOOP;
+            stageExecution(execution, TaskStage.AGENT_LOOP);
             taskEventService.publishAnalysis(mediaId, userGoal, resolvedMode,
                     TaskStatus.of(TaskStatus.State.PROCESSING, "多模态上下文已就绪，Agent 开始分析"),
                     TaskStage.AGENT_LOOP);
             long agentStarted = System.nanoTime();
             try {
-                agentState = agentLoopService.run(mediaId, videoContext, modeRegistry.of(resolvedMode));
+                agentState = !durableExecution
+                        ? agentLoopService.run(mediaId, videoContext, modeRegistry.of(resolvedMode))
+                        : agentLoopService.run(mediaId, videoContext, modeRegistry.of(resolvedMode), execution);
                 telemetry.stage(traceId, TaskStage.AGENT_LOOP.name(), agentStarted, true);
             } catch (RuntimeException e) {
                 telemetry.stage(traceId, TaskStage.AGENT_LOOP.name(), agentStarted, false);
                 throw e;
             }
-            persistResult(mediaFile, agentState, videoContext.transcriptText());
+            if (!durableExecution) {
+                persistResult(mediaFile, agentState, videoContext.transcriptText());
+            } else {
+                AgentState completedState = agentState;
+                // 结果 Checkpoint 与受理完成标记在同一短事务提交；媒体 Markdown 摘要由
+                // SummaryProjectionService 按媒体内序号在提交后独立应用，不能在这里绕过
+                // 序号保护直接覆写 ai_summary。独立转写只填补空文本。
+                analysisWork.completeWithSummary(execution, () -> {
+                    if (!userGoal.trim().equals(completedState.goal())) {
+                        throw new FixedMaterialStore.MaterialCoordinationException("ANALYSIS_RESULT_SCOPE_MISMATCH");
+                    }
+                    checkpointService.saveResult(execution, completedState, resolvedMode);
+                    return summaries.recordPending(execution);
+                });
+                backfillTranscript(mediaFile, videoContext.transcriptText());
+            }
             log.info("agent_analysis_completed traceId={} mediaId={} rounds={}",
                     traceId, mediaId, agentState.round());
         } catch (Exception e) {
             if (e instanceof AgentExecutionBudget.DeadlineExceededException deadline)
                 throw new AgentLoopService.BudgetExceededException(deadline.getMessage(), deadline);
             if (e instanceof FixedMaterialStore.MaterialCoordinationException coordination) throw coordination;
-            try {
-                checkpointService.saveFailure(mediaId, userGoal, resolvedMode, currentStage, e);
-            } catch (RuntimeException checkpointError) {
-                e.addSuppressed(checkpointError);
-                log.error("agent_failure_checkpoint_write_failed traceId={} mediaId={}",
-                        traceId, mediaId, checkpointError);
+            if (!durableExecution) {
+                try {
+                    checkpointService.saveFailure(mediaId, userGoal, resolvedMode, currentStage, e);
+                } catch (RuntimeException checkpointError) {
+                    e.addSuppressed(checkpointError);
+                    log.error("agent_failure_checkpoint_write_failed traceId={} mediaId={}",
+                            traceId, mediaId, checkpointError);
+                }
             }
             log.error("agent_analysis_failed traceId={} mediaId={}", traceId, mediaId, e);
             if (e instanceof AgentLoopService.BudgetExceededException budgetExceeded) {
@@ -189,6 +268,7 @@ public class AiService {
         // 领取与读取之间可能已有另一目标发布，必须先回查固定事实。
         fixed = materials.read(mediaFile.getId());
         if (fixed != null) return fixedContext(fixed).withGoal(userGoal);
+        stageExecution(execution, TaskStage.VIDEO_CONTEXT);
         taskEventService.publishAnalysis(mediaFile.getId(), userGoal, mode,
                 TaskStatus.of(TaskStatus.State.PROCESSING, "正在准备字幕、语音与关键帧材料"),
                 TaskStage.VIDEO_CONTEXT);
@@ -214,7 +294,12 @@ public class AiService {
             FixedMediaMaterials adopted = materials.publish(claim, candidate);
             // 兼容 context 是可重建投影，固定真源和采用绑定已经在 store 原子提交。
             VideoContext bound = fixedContext(adopted);
-            checkpointService.saveContext(mediaFile.getId(), bound);
+            if (execution != null && analysisWork != null) {
+                checkpointService.saveContext(execution, bound);
+            } else {
+                checkpointService.saveContext(mediaFile.getId(), bound);
+            }
+            stageExecution(execution, TaskStage.CONTEXT_COMPLETED);
             telemetry.stage(traceId, TaskStage.VIDEO_CONTEXT.name(), started, true);
             return bound.withGoal(userGoal);
         } catch (RuntimeException e) {
@@ -225,6 +310,23 @@ public class AiService {
 
     private VideoContext executionView(VideoContext context, String goal) {
         return context.withGoal(goal);
+    }
+
+    private void bindExecutionInput(FixedMaterialStore.Execution execution, VideoContext context) {
+        if (execution == null) return;
+        if (analysisWork == null) {
+            return;
+        }
+        VideoContext.MaterialBinding binding = context == null ? null : context.binding();
+        String fingerprint = binding == null ? retrievalSnapshots.fingerprint(context) : binding.fingerprint();
+        if (fingerprint == null || fingerprint.isBlank()) {
+            throw new FixedMaterialStore.MaterialCoordinationException("EXECUTION_INPUT_UNBOUND");
+        }
+        analysisWork.bindInput(execution, fingerprint);
+    }
+
+    private void stageExecution(FixedMaterialStore.Execution execution, TaskStage stage) {
+        if (execution != null && analysisWork != null) analysisWork.stage(execution, stage);
     }
 
     private VideoContext fixedContext(FixedMediaMaterials fixed) {
@@ -510,16 +612,27 @@ public class AiService {
         // Do not write back the stale transcript loaded before the long-running analysis.
         lifecycle.withActiveMedia(mediaFile.getId(), () -> {
             mediaFileMapper.updateById(update);
-            // 独立转写并发完成时，分析只填补空文本。
-            if (transcript != null && !transcript.isBlank()) {
-                MediaFile transcriptUpdate = new MediaFile();
-                transcriptUpdate.setTranscriptText(transcript);
-                mediaFileMapper.update(transcriptUpdate, new UpdateWrapper<MediaFile>()
-                        .eq("id", mediaFile.getId())
-                        .and(query -> query.isNull("transcript_text").or().eq("transcript_text", "")));
-            }
+            fillEmptyTranscript(mediaFile.getId(), transcript);
             return null;
         });
         mediaService.invalidateUserList(mediaFile.getUserId());
+    }
+
+    /** 独立转写并发完成时，分析只填补空文本，不覆盖已有转写。 */
+    private void backfillTranscript(MediaFile mediaFile, String transcript) {
+        if (transcript == null || transcript.isBlank()) return;
+        lifecycle.withActiveMedia(mediaFile.getId(), () -> {
+            fillEmptyTranscript(mediaFile.getId(), transcript);
+            return null;
+        });
+    }
+
+    private void fillEmptyTranscript(Long mediaId, String transcript) {
+        if (transcript == null || transcript.isBlank()) return;
+        MediaFile transcriptUpdate = new MediaFile();
+        transcriptUpdate.setTranscriptText(transcript);
+        mediaFileMapper.update(transcriptUpdate, new UpdateWrapper<MediaFile>()
+                .eq("id", mediaId)
+                .and(query -> query.isNull("transcript_text").or().eq("transcript_text", "")));
     }
 }

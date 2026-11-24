@@ -33,6 +33,27 @@ public class MediaFile {
     private Integer uploadTotalChunks;
 
     private String aiSummary;
+    /** 媒体内单调摘要候选序号。内部投影字段，不对外序列化。 */
+    @JsonIgnore
+    private Long analysisSummarySequence;
+    /** 已应用到 ai_summary 的候选序号。 */
+    @JsonIgnore
+    private Long analysisSummaryAppliedSequence;
+    /** 待同步候选序号。 */
+    @JsonIgnore
+    private Long analysisSummaryPendingSequence;
+    /** 待同步 Markdown 候选。结果 Checkpoint 提交后独立写入 ai_summary。 */
+    @JsonIgnore
+    private String analysisSummaryPendingPayload;
+    /** 待同步候选所属作用域。 */
+    @JsonIgnore
+    private String analysisSummaryPendingScope;
+    @JsonIgnore
+    private LocalDateTime analysisSummaryNextAttemptAt;
+    @JsonIgnore
+    private Integer analysisSummaryAttempts;
+    @JsonIgnore
+    private String analysisSummaryLastError;
     private String transcriptText;
     private String coverUrl;
 

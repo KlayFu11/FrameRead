@@ -1,12 +1,15 @@
 package com.example.server.service;
 
 import com.example.server.dto.AnalysisMode;
+import com.example.server.dto.AnalysisTaskMsg;
+import com.example.server.dto.AgentState;
 import com.example.server.dto.FixedMediaMaterials;
 import com.example.server.dto.MediaCleanupResource;
 import com.example.server.entity.MediaFile;
 import com.example.server.exception.BusinessException;
 import com.example.server.mapper.AgentCheckpointMapper;
 import com.example.server.mapper.MediaFileMapper;
+import com.example.server.repository.AgentCheckpointRepository;
 import com.example.server.utils.MinioUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.minio.MinioClient;
@@ -15,11 +18,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -28,6 +34,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
 
 /** 真实 MySQL/MinIO 的发布、删除与候选清理接缝；不调用平台或模型。 */
 @SpringJUnitConfig(MediaLifecycleMysqlIntegrationTest.Config.class)
@@ -99,6 +106,84 @@ class FixedMaterialMysqlIntegrationTest {
             }
             for (String key : objectKeys) objects().removeObject(key);
         } finally { http.connectionPool().evictAll(); http.dispatcher().executorService().shutdown(); }
+    }
+
+    @Test
+    void phaseRecoveryAcceptsSameAdmissionAndInputButRejectsOldExecutionAndNewAdmission() {
+        Long id = fixture();
+        String fingerprint = "a".repeat(64);
+        jdbc.update("UPDATE media_files SET fixed_materials_fingerprint=? WHERE id=?", fingerprint, id);
+        var redis = mock(StringRedisTemplate.class);
+        var repository = new AgentCheckpointRepository(redis, json, checkpoints, lifecycle);
+        var epoch = Instant.parse("2026-11-24T00:00:00Z");
+        var first = new AnalysisWorkService(media, checkpoints, json, transactions, Clock.fixed(epoch, ZoneOffset.UTC));
+        var firstCheckpoints = new AgentCheckpointService(redis, json, repository, lifecycle, first);
+        var msg = new AnalysisTaskMsg(id, AnalysisTaskMsg.START_ANALYSIS, "media", "recover", "LEARNING");
+        first.admit(msg, () -> false, () -> {});
+        var firstExecution = first.claim(msg, () -> {});
+        first.bindInput(firstExecution, fingerprint);
+        var savedPlan = new AgentState.AgentPlan("recover", List.of("saved phase"));
+        firstCheckpoints.savePlan(firstExecution, "recover", AnalysisMode.LEARNING, savedPlan);
+        assertEquals(savedPlan, firstCheckpoints.loadPlan(id, "recover", AnalysisMode.LEARNING));
+
+        var resumed = new AnalysisWorkService(media, checkpoints, json, transactions,
+                Clock.fixed(epoch.plusSeconds(121), ZoneOffset.UTC));
+        var resumedCheckpoints = new AgentCheckpointService(redis, json, repository, lifecycle, resumed);
+        var takeover = resumed.claim(msg, () -> {});
+        assertEquals(savedPlan, resumedCheckpoints.loadPlan(takeover, "recover", AnalysisMode.LEARNING));
+        assertThrows(FixedMaterialStore.MaterialCoordinationException.class,
+                () -> resumedCheckpoints.savePlan(firstExecution, "recover", AnalysisMode.LEARNING, savedPlan));
+        resumed.complete(takeover, () -> {});
+        assertNull(resumed.claim(msg, () -> fail()));
+
+        var next = new AnalysisTaskMsg(id, AnalysisTaskMsg.START_ANALYSIS, "media", "recover", "LEARNING");
+        resumed.admit(next, () -> false, () -> {});
+        var nextExecution = resumed.claim(next, () -> {});
+        resumed.bindInput(nextExecution, fingerprint);
+        assertNull(resumedCheckpoints.loadPlan(nextExecution, "recover", AnalysisMode.LEARNING));
+    }
+
+    @Test
+    void pendingAdmissionExpiresBeforeFirstClaimAndLateMessageCannotReplaceNewWork() {
+        Long id = fixture();
+        Instant start = Instant.parse("2026-11-24T00:00:00Z");
+        var original = new AnalysisWorkService(media, checkpoints, json, transactions, Clock.fixed(start, ZoneOffset.UTC));
+        var message = new AnalysisTaskMsg(id, AnalysisTaskMsg.START_ANALYSIS, "media", "late", "REVIEW");
+        assertEquals(AnalysisWorkService.Admission.CREATED, original.admit(message, () -> false, () -> {}));
+        assertEquals(AnalysisWorkService.Admission.UNKNOWN, original.inspect(message, () -> true));
+
+        var expired = new AnalysisWorkService(media, checkpoints, json, transactions,
+                Clock.fixed(start.plusSeconds(300), ZoneOffset.UTC));
+        assertFalse(expired.confirm(message, true));
+        assertThrows(FixedMaterialStore.AuthorizationRejectedException.class, () -> expired.claim(message, () -> fail()));
+
+        var replacement = new AnalysisTaskMsg(id, AnalysisTaskMsg.START_ANALYSIS, "media", "late", "REVIEW");
+        assertEquals(AnalysisWorkService.Admission.CREATED, expired.admit(replacement, () -> false, () -> {}));
+        assertNotEquals(message.getAdmissionId(), replacement.getAdmissionId());
+        assertThrows(FixedMaterialStore.AuthorizationRejectedException.class, () -> expired.claim(message, () -> fail()));
+        assertNotNull(expired.claim(replacement, () -> {}));
+    }
+
+    @Test
+    void terminalFailureKeepsPublicationPendingAcrossServiceRestart() {
+        Long id = fixture();
+        var first = new AnalysisWorkService(media, checkpoints, json, transactions);
+        var message = new AnalysisTaskMsg(id, AnalysisTaskMsg.START_ANALYSIS, "media", "terminal", "GENERAL");
+        first.admit(message, () -> false, () -> {});
+        var execution = first.claim(message, () -> {});
+        first.fail(execution, true, false, attempts -> assertEquals(1, attempts));
+
+        var restarted = new AnalysisWorkService(media, checkpoints, json, transactions);
+        assertNull(restarted.claim(message, () -> fail("failed work must not be executed again")));
+        assertTrue(restarted.isDeadLetterPending(message));
+        restarted.markDeadLetterPublished(message);
+        assertFalse(first.isDeadLetterPending(message));
+
+        var replacement = new AnalysisTaskMsg(id, AnalysisTaskMsg.START_ANALYSIS, "media", "terminal", "GENERAL");
+        first.admit(replacement, () -> false, () -> {});
+        restarted.markDeadLetterPublished(message);
+        assertFalse(first.current(id, "terminal", AnalysisMode.GENERAL).deadLetterPublished);
+        assertFalse(first.isDeadLetterPending(message));
     }
 
     @Test
