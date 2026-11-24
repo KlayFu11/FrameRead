@@ -27,11 +27,13 @@ public class MediaRuntimeCleanupHandler implements MediaCleanupHandler {
     @Override
     public void clean(Long mediaId, String reference) {
         redis.delete(List.of("media:md5:" + mediaId, "transcription:active:" + mediaId,
-                "transcription:state:" + mediaId, "agent:feedback:" + mediaId));
+                "transcription:state:" + mediaId, "agent:feedback:" + mediaId,
+                "agent:feedback:v2:" + mediaId));
         // SCAN 支持目标索引丢失后的确定性回收，不依赖即将删除的 checkpoint 数据。
         for (String pattern : List.of("agent:checkpoint:" + mediaId, "agent:checkpoint:" + mediaId + ":*",
                 "agent:trace:task:" + mediaId + ":*", "analysis:active:media-" + mediaId + ":*",
-                "analysis:attempts:media-" + mediaId + ":*", "followup:history:" + mediaId + ":*")) {
+                "analysis:attempts:media-" + mediaId + ":*", "followup:history:" + mediaId + ":*",
+                "followup:history:v2:" + mediaId + ":*")) {
             try (Cursor<String> cursor = redis.scan(ScanOptions.scanOptions().match(pattern).count(200).build())) {
                 List<String> batch = new ArrayList<>();
                 while (cursor.hasNext()) {

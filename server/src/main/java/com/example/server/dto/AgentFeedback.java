@@ -61,4 +61,16 @@ public record AgentFeedback(
                 createdAt == null ? Instant.now() : createdAt
         );
     }
+
+    /** 客户端反馈里描述报告作用域的模式；缺省时退回本次请求的实际模式。 */
+    public AnalysisMode originalMode(AnalysisMode fallback) {
+        if (mode == null || mode.isBlank()) return fallback == null ? AnalysisMode.GENERAL : fallback;
+        return AnalysisMode.fromNullable(mode);
+    }
+
+    /** 以服务器写入时间计期，不沿用客户端提供的时间。 */
+    public AgentFeedback recordedAt(Instant writeTime) {
+        return new AgentFeedback(mediaId, goal, mode, rating, errorType, comment, correctedGoal,
+                correctedTasks, evidenceTimestamp, evidenceAccepted, writeTime);
+    }
 }

@@ -21,6 +21,7 @@ import java.time.Duration;
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
 import java.util.function.LongSupplier;
@@ -71,17 +72,32 @@ public class AnalysisWorkService {
         return load(mediaId, key(goal, mode));
     }
 
+    /** 当前作用域已提交报告的完成身份；从未完成或没有工作记录时为空。 */
+    public String reportCompletionId(Long mediaId, String goal, AnalysisMode mode) {
+        Work work = load(mediaId, key(goal, mode));
+        return work == null ? null : work.completionId;
+    }
+
     public long now() {
         return clock.millis();
     }
 
     public Admission admit(AnalysisTaskMsg message, Supplier<Boolean> resultApplicable, Runnable onAdmission) {
+        return admit(message, resultApplicable, onAdmission, null);
+    }
+
+    /**
+     * @param expectedReport 非空时在受理事务内复核该作用域仍是客户端所见报告
+     */
+    public Admission admit(AnalysisTaskMsg message, Supplier<Boolean> resultApplicable, Runnable onAdmission,
+                           ExpectedReport expectedReport) {
         AnalysisMode mode = AnalysisMode.fromRequest(message.getMode());
         String key = key(message.getUserGoal(), mode);
         return locked(message.getMediaId(), () -> {
             Work previous = load(message.getMediaId(), key);
             Admission decision = assess(message, previous, resultApplicable);
             if (decision != Admission.CREATED) return decision;
+            requireExpectedReport(message.getMediaId(), expectedReport);
             long now = now();
             Work work = new Work();
             work.goal = message.getUserGoal();
@@ -97,18 +113,32 @@ public class AnalysisWorkService {
             work.recoverUntil = now + RECOVERY_MS;
             work.stage = TaskStage.DISPATCH_PENDING;
             work.version = previous == null ? 0 : previous.version;
-            if (previous != null && message.isRevision()) work.completionSequence = previous.completionSequence;
+            if (previous != null && (message.isRevision() || message.getFailedTaskId() != null)) {
+                // 新执行开始前，旧报告仍是该作用域当前可读成果，完成身份保持到下一次完成。
+                work.completionSequence = previous.completionSequence;
+                work.completionId = previous.completionId;
+            }
             if (previous != null && message.getFailedTaskId() != null) {
                 work.processOriginAdmissionId = previous.admissionId.equals(message.getPriorAdmissionId())
                         ? previous.admissionId : previous.processOriginAdmissionId;
                 work.revisionApplied = previous.revisionApplied;
             }
-            onAdmission.run();
-            save(message.getMediaId(), key, work);
+            // 受理 ID 必须在同事务的受理钩子（修订暂存）之前可读，Worker 才能按受理核对修订输入。
             message.setProtocolVersion(PROTOCOL);
             message.setAdmissionId(work.admissionId);
+            onAdmission.run();
+            save(message.getMediaId(), key, work);
             return Admission.CREATED;
         });
+    }
+
+    private void requireExpectedReport(Long mediaId, ExpectedReport expected) {
+        if (expected == null) return;
+        Work original = load(mediaId, key(expected.goal(), expected.mode()));
+        String current = original == null ? null : original.completionId;
+        if (!expected.completionId().equals(current)) {
+            throw new BusinessException(ErrorCode.CONFLICT, "报告已更新，请刷新后重试", "REPORT_CHANGED");
+        }
     }
 
     public Admission inspect(AnalysisTaskMsg message, Supplier<Boolean> resultApplicable) {
@@ -253,6 +283,10 @@ public class AnalysisWorkService {
                 throw unavailable("EXECUTION_INPUT_MISMATCH");
             }
             work.completionSequence = write.getAsLong();
+            if (verifyInput) {
+                // 每次结果提交形成新的报告完成身份，迟到的追问据此仍归属原报告。
+                work.completionId = UUID.randomUUID().toString();
+            }
             work.stage = TaskStage.COMPLETED;
             work.leaseUntil = 0;
             save(execution.mediaId(), execution.scope(), work);
@@ -265,10 +299,14 @@ public class AnalysisWorkService {
     }
 
     public void applyRevision(FixedMaterialStore.Execution execution, Runnable reset) {
+        applyRevision(execution, work -> reset.run());
+    }
+
+    public void applyRevision(FixedMaterialStore.Execution execution, Consumer<Work> reset) {
         locked(execution.mediaId(), () -> {
             Work work = requireLocked(execution);
             if (!work.revisionApplied) {
-                reset.run();
+                reset.accept(work);
                 work.revisionApplied = true;
                 work.completionSequence = 0;
                 save(execution.mediaId(), execution.scope(), work);
@@ -411,6 +449,9 @@ public class AnalysisWorkService {
 
     public enum Admission { CREATED, RESULT, UNKNOWN, ACTIVE, CONFIRMED }
 
+    /** 客户端所见报告的作用域与完成身份，用于受理事务内复核。 */
+    public record ExpectedReport(String goal, AnalysisMode mode, String completionId) { }
+
     public record Failure(int attempts, boolean retry) { }
 
     public static final class Work {
@@ -433,6 +474,7 @@ public class AnalysisWorkService {
         public long leaseUntil;
         public String inputFingerprint;
         public long completionSequence;
+        public String completionId;
         public TaskStage stage;
         public int failures;
         public long version;

@@ -37,4 +37,25 @@ class AnalysisStatusServiceTest {
         assertTrue(expired.result().contains("old report"));
         assertTrue(expired.version() > pending.version());
     }
+
+    @Test
+    void completedReportExposesTheCommittedCompletionIdentity() {
+        var checkpoints = mock(AgentCheckpointService.class);
+        var workService = mock(AnalysisWorkService.class);
+        var work = new AnalysisWorkService.Work();
+        work.stage = TaskStage.COMPLETED;
+        work.claimed = true;
+        work.completionId = "report-1";
+        work.version = 2;
+        when(workService.current(7L, "goal", AnalysisMode.GENERAL)).thenReturn(work);
+        when(checkpoints.loadResult(7L, "goal", AnalysisMode.GENERAL)).thenReturn(new AgentState("goal", null,
+                new AnalysisResult("report", List.of("done"), List.of(), List.of(), List.of()), null, 1));
+        var service = new AnalysisStatusService(checkpoints, workService);
+
+        var status = service.current(7L, "goal", AnalysisMode.GENERAL);
+
+        assertEquals(TaskStatus.State.COMPLETED, status.state());
+        assertEquals("report-1", status.completionId());
+        assertEquals(4L, status.version());
+    }
 }

@@ -36,14 +36,19 @@ public class AnalysisStatusService {
         }
         AgentState result = checkpointService.loadResult(mediaId, goal, mode);
         long version = work == null ? 0 : work.version * 2;
+        String completionId = work == null ? null : work.completionId;
         if (work != null && !work.claimed) {
-            TaskStatus status = result != null && result.result() != null
-                    ? TaskStatus.completed(result)
-                    : TaskStatus.of(TaskStatus.State.FAILED, "派发期限已过，未开始执行");
-            return status.project(TaskStage.DISPATCH_EXPIRED, null, "ANALYSIS_DISPATCH_EXPIRED", version + 1);
+            if (result != null && result.result() != null) {
+                return TaskStatus.completed(result)
+                        .project(TaskStage.DISPATCH_EXPIRED, null, "ANALYSIS_DISPATCH_EXPIRED", version + 1)
+                        .withCompletionId(completionId);
+            }
+            return TaskStatus.of(TaskStatus.State.FAILED, "派发期限已过，未开始执行")
+                    .project(TaskStage.DISPATCH_EXPIRED, null, "ANALYSIS_DISPATCH_EXPIRED", version + 1);
         }
         if (result != null && result.result() != null) {
-            return TaskStatus.completed(result).project(TaskStage.COMPLETED, null, null, version);
+            return TaskStatus.completed(result).project(TaskStage.COMPLETED, null, null, version)
+                    .withCompletionId(completionId);
         }
 
         TaskStage stage = work == null ? checkpointService.loadStage(mediaId, goal, mode) : work.stage;

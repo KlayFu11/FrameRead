@@ -64,20 +64,32 @@ public class AnalysisDispatchService {
     }
 
     public SubmissionResult submit(MediaFile mediaFile, String goal, AgentFeedback revision, AnalysisMode mode) {
+        return submit(mediaFile, goal, revision, mode, null);
+    }
+
+    /**
+     * @param expectedReportId 客户端所见报告的完成身份；仅修订使用，为空时按原作用域入口处理
+     */
+    public SubmissionResult submit(MediaFile mediaFile, String goal, AgentFeedback revision, AnalysisMode mode,
+                                   String expectedReportId) {
         AnalysisMode resolvedMode = mode == null ? AnalysisMode.GENERAL : mode;
         String action = revision == null ? AnalysisTaskMsg.START_ANALYSIS : AnalysisTaskMsg.REVISE_ANALYSIS;
-        return submit(mediaFile, goal, revision, resolvedMode, action, null, null);
+        return submit(mediaFile, goal, revision, resolvedMode, action, null, null,
+                revision == null ? null : expectedReportId);
     }
 
     public SubmissionResult dispatchReplay(MediaFile mediaFile, String goal, AnalysisMode mode, String action,
                                            Long failedTaskId, String priorAdmissionId) {
-        return submit(mediaFile, goal, null, mode, action, failedTaskId, priorAdmissionId);
+        return submit(mediaFile, goal, null, mode, action, failedTaskId, priorAdmissionId, null);
     }
 
     private SubmissionResult submit(MediaFile mediaFile, String goal, AgentFeedback revision, AnalysisMode mode,
-                                    String action, Long failedTaskId, String priorAdmissionId) {
+                                    String action, Long failedTaskId, String priorAdmissionId,
+                                    String expectedReportId) {
         Long mediaId = mediaFile.getId();
         mediaService.requireOwnedMedia(mediaId, mediaFile.getUserId());
+        AnalysisWorkService.ExpectedReport expectedReport = expectedReport(revision, mode, expectedReportId);
+        if (expectedReport != null) requireSameReport(mediaId, expectedReport);
         boolean ordinary = revision == null && failedTaskId == null;
         var message = new AnalysisTaskMsg(mediaId, action, "media-" + mediaId, goal, mode.name());
         message.setFailedTaskId(failedTaskId);
@@ -93,9 +105,9 @@ public class AnalysisDispatchService {
         message.setContentHash(contentHash(mediaId));
         var admission = work.admit(message, resultApplicable,
                 () -> {
-                    if (revision != null) aiService.stageRevision(revision, mode);
+                    if (revision != null) aiService.stageRevision(revision, mode, message.getAdmissionId());
                     if (ordinary) checkpoints.suppressLegacyResult(mediaId, goal, mode);
-                });
+                }, expectedReport);
         alreadySubmitted = existingResult(admission);
         if (alreadySubmitted != null) return alreadySubmitted;
 
@@ -118,6 +130,22 @@ public class AnalysisDispatchService {
         }
         taskEventService.signalAnalysis(mediaId, goal, mode);
         return accepted ? SubmissionResult.ACCEPTED : SubmissionResult.UNKNOWN;
+    }
+
+    /** 修订前核对客户端所见报告仍是该作用域当前已提交成果。 */
+    private void requireSameReport(Long mediaId, AnalysisWorkService.ExpectedReport expected) {
+        String current = work.reportCompletionId(mediaId, expected.goal(), expected.mode());
+        if (!expected.completionId().equals(current)) {
+            throw new BusinessException(ErrorCode.CONFLICT, "报告已更新，请刷新后重试", "REPORT_CHANGED");
+        }
+    }
+
+    private AnalysisWorkService.ExpectedReport expectedReport(AgentFeedback revision, AnalysisMode mode,
+                                                             String expectedReportId) {
+        if (revision == null || expectedReportId == null || expectedReportId.isBlank()) return null;
+        String originalGoal = revision.goal() == null ? null : revision.goal().trim();
+        if (originalGoal == null || originalGoal.isBlank()) return null;
+        return new AnalysisWorkService.ExpectedReport(originalGoal, revision.originalMode(mode), expectedReportId);
     }
 
     private SubmissionResult existingResult(AnalysisWorkService.Admission admission) {

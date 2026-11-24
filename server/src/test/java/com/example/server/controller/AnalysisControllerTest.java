@@ -20,20 +20,28 @@ class AnalysisControllerTest {
         AnalysisDispatchService dispatch = mock(AnalysisDispatchService.class);
         MediaService media = mock(MediaService.class);
         MediaFile owned = new MediaFile();
+        owned.setId(7L);
         when(media.requireOwnedMedia(7L, 3L)).thenReturn(owned);
         when(ai.revisionGoal(any())).thenReturn("goal");
-        when(dispatch.submit(any(), anyString(), any(), any()))
+        when(dispatch.submit(any(), anyString(), any(), any(), any()))
                 .thenReturn(AnalysisDispatchService.SubmissionResult.ACCEPTED);
         AnalysisController controller = new AnalysisController(ai, dispatch,
                 mock(AgentCheckpointService.class), mock(AgentEvaluationService.class),
                 mock(AgentTelemetry.class), media, mock(TaskEventService.class),
-                mock(AnalysisStatusService.class), mock(AnalysisScopeDirectory.class), mock(ModeRouter.class), Runnable::run);
+                mock(AnalysisStatusService.class), mock(AnalysisScopeDirectory.class), mock(ModeRouter.class),
+                mock(AnalysisInteractionService.class), Runnable::run);
         AgentFeedback feedback = new AgentFeedback(7L, "goal", "LEARNING", null,
                 null, null, null, List.of("new task"), null, null, null);
 
-        assertEquals(202, controller.reviseAgentResult(feedback, null, 3L).getStatusCode().value());
-        verify(dispatch).submit(owned, "goal", feedback, AnalysisMode.LEARNING);
-        assertEquals(202, controller.reviseAgentResult(feedback, "REVIEW", 3L).getStatusCode().value());
-        verify(dispatch).submit(owned, "goal", feedback, AnalysisMode.REVIEW);
+        var accepted = controller.reviseAgentResult(feedback, null, null, 3L);
+        assertEquals(202, accepted.getStatusCode().value());
+        assertEquals(java.util.Map.of("mediaId", 7L, "goal", "goal", "mode", "LEARNING"),
+                accepted.getBody().data());
+        verify(dispatch).submit(owned, "goal", feedback, AnalysisMode.LEARNING, null);
+        var review = controller.reviseAgentResult(feedback, "REVIEW", "report-1", 3L);
+        assertEquals(202, review.getStatusCode().value());
+        assertEquals(java.util.Map.of("mediaId", 7L, "goal", "goal", "mode", "REVIEW"),
+                review.getBody().data());
+        verify(dispatch).submit(owned, "goal", feedback, AnalysisMode.REVIEW, "report-1");
     }
 }

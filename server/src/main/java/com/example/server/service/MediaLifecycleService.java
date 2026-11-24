@@ -262,15 +262,21 @@ public class MediaLifecycleService {
     }
 
     public void writeRuntimeProjection(Long mediaId, Runnable action) {
+        tryWriteRuntimeProjection(mediaId, action);
+    }
+
+    /** 与 {@link #writeRuntimeProjection} 相同，但告知调用方投影是否真的执行（媒体已被删除时不再执行）。 */
+    public boolean tryWriteRuntimeProjection(Long mediaId, Runnable action) {
         String token;
         try {
             token = reserveResource(mediaId, new MediaCleanupResource("RUNTIME_REDIS", mediaId.toString()),
                     Duration.ofSeconds(30));
         } catch (NoSuchElementException deleted) {
-            return;
+            return false;
         }
         try {
             action.run();
+            return true;
         } finally {
             settleResource(mediaId, token);
         }

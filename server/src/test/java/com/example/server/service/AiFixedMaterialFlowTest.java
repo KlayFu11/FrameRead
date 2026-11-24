@@ -42,8 +42,7 @@ class AiFixedMaterialFlowTest {
     AiService service() {
         return new AiService(mock(MediaFileMapper.class), builder, mock(LongVideoContextService.class), agent,
                 checkpoints, mock(AgentTelemetry.class), mock(MediaService.class), mock(TaskEventService.class),
-                mock(RedissonClient.class), mock(StringRedisTemplate.class), mock(ModeRegistry.class),
-                mock(DeepSeekUtils.class), new ObjectMapper(), lifecycle, materials, retrieval);
+                mock(ModeRegistry.class), lifecycle, materials, retrieval);
     }
 
     @Test void oldReportWithoutRecoverableMaterialsRejectsDependentWorkWithReimportHint() {
@@ -51,8 +50,52 @@ class AiFixedMaterialFlowTest {
         var failure = assertThrows(com.example.server.exception.BusinessException.class,
                 () -> service().requireMaterialContext(7L));
         assertEquals(com.example.server.common.ErrorCode.CONFLICT, failure.errorCode());
+        assertEquals("SOURCE_CONTEXT_UNAVAILABLE", failure.reason());
         assertTrue(failure.getMessage().contains("重新导入"));
         verifyNoInteractions(builder, agent, retrieval);
+        assertEquals("saved historical report", media.getAiSummary());
+    }
+
+    @Test void mediaWithoutReportOrMaterialsReportsContextNotReady() {
+        assertThrows(VideoContextNotReadyException.class, () -> service().requireMaterialContext(7L));
+        verifyNoInteractions(builder, agent, retrieval);
+    }
+
+    @Test void dependencyFailureIsReportedAsTemporarilyUnavailableInsteadOfMissingMaterials() {
+        when(materials.read(7L)).thenThrow(new IllegalStateException("database unavailable"));
+
+        var failure = assertThrows(com.example.server.exception.BusinessException.class,
+                () -> service().requireMaterialContext(7L));
+
+        assertEquals(com.example.server.common.ErrorCode.SERVICE_UNAVAILABLE, failure.errorCode());
+        assertEquals("MATERIAL_CHECK_UNAVAILABLE", failure.reason());
+        verify(builder, never()).prepare(any(), any(), any(), any(), any());
+    }
+
+    @Test void wrappedStorageFailureIsTemporarilyUnavailableInsteadOfMissingMaterials() {
+        var unavailable = new com.example.server.exception.BusinessException(
+                com.example.server.common.ErrorCode.CONFLICT, "SOURCE_MATERIALS_UNAVAILABLE");
+        unavailable.initCause(new IllegalStateException("MATERIAL_SNAPSHOT_READ_FAILED",
+                new IllegalStateException("object store unreachable")));
+        when(materials.read(7L)).thenThrow(unavailable);
+
+        var failure = assertThrows(com.example.server.exception.BusinessException.class,
+                () -> service().requireMaterialContext(7L));
+
+        assertEquals(com.example.server.common.ErrorCode.SERVICE_UNAVAILABLE, failure.errorCode());
+        assertEquals("MATERIAL_CHECK_UNAVAILABLE", failure.reason());
+    }
+
+    @Test void confirmedMissingMaterialsStillKeepTheSavedReportReadable() {
+        when(materials.read(7L)).thenThrow(new com.example.server.exception.BusinessException(
+                com.example.server.common.ErrorCode.CONFLICT, "SOURCE_MATERIALS_UNAVAILABLE"));
+        media.setAiSummary("saved historical report");
+
+        var failure = assertThrows(com.example.server.exception.BusinessException.class,
+                () -> service().requireMaterialContext(7L));
+
+        assertEquals(com.example.server.common.ErrorCode.CONFLICT, failure.errorCode());
+        assertEquals("SOURCE_CONTEXT_UNAVAILABLE", failure.reason());
         assertEquals("saved historical report", media.getAiSummary());
     }
 

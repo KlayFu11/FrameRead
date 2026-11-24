@@ -36,7 +36,9 @@ class MediaRuntimeCleanupHandlerTest {
         cleanup.clean(42L, "42");
 
         assertTrue(scannedPatterns.containsAll(List.of("analysis:active:media-42:*",
-                "analysis:attempts:media-42:*", "followup:history:42:*")));
+                "analysis:attempts:media-42:*", "followup:history:42:*", "followup:history:v2:42:*")));
+        verify(redis).delete(argThat((java.util.Collection<String> keys) ->
+                keys.containsAll(List.of("agent:feedback:42", "agent:feedback:v2:42"))));
         verify(redis).execute(any(RedisScript.class), eq(List.of("analysis:context-owner:hash")), eq("42"));
         verify(redis).execute(any(RedisScript.class), eq(List.of("analysis:completed:hash:goal")), eq("42"));
         verify(redis, never()).delete("analysis:context-owner:hash");

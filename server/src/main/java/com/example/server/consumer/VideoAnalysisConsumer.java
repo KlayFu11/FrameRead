@@ -84,9 +84,10 @@ public class VideoAnalysisConsumer implements RocketMQListener<AnalysisTaskMsg> 
         try (var heartbeat = new MaterialLeaseHeartbeat(() -> work.renew(execution))) {
             if (message.isRevision() && work.revisionNeedsApply(execution)) {
                 ai.requireMaterialContext(id);
-                work.applyRevision(execution, () -> {
-                    if (!checkpoints.beginStagedRevision(id, goal, mode)) {
-                        throw new IllegalStateException("修订计划暂存记录缺失");
+                work.applyRevision(execution, current -> {
+                    if (!checkpoints.beginStagedRevision(id, goal, mode,
+                            current.admissionId, current.processOriginAdmissionId)) {
+                        throw new IllegalStateException("修订计划暂存记录缺失或不属于本次受理");
                     }
                     checkpoints.suppressLegacyResult(id, goal, mode);
                 });

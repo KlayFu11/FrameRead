@@ -22,7 +22,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -38,12 +40,15 @@ public class AgentCheckpointService {
     private static final Logger log = LoggerFactory.getLogger(AgentCheckpointService.class);
     private static final int MAX_FEEDBACK_SAMPLES = 200;
     private static final Duration FEEDBACK_TTL = Duration.ofDays(30);
+    private static final String FEEDBACK_KEY_PREFIX = "agent:feedback:";
+    private static final String CURRENT_FEEDBACK_KEY_PREFIX = "agent:feedback:v2:";
 
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
     private final AgentCheckpointRepository checkpointRepository;
     private final MediaLifecycleService lifecycle;
     private final AnalysisWorkService analysisWork;
+    private final Clock clock;
 
     /** Spring 构造器。分析过程写入通过 AnalysisWorkService 核对受理代次。 */
     @org.springframework.beans.factory.annotation.Autowired
@@ -52,11 +57,22 @@ public class AgentCheckpointService {
                                   AgentCheckpointRepository checkpointRepository,
                                   MediaLifecycleService lifecycle,
                                   AnalysisWorkService analysisWork) {
+        this(redisTemplate, objectMapper, checkpointRepository, lifecycle, analysisWork,
+                Clock.systemUTC());
+    }
+
+    AgentCheckpointService(StringRedisTemplate redisTemplate,
+                           ObjectMapper objectMapper,
+                           AgentCheckpointRepository checkpointRepository,
+                           MediaLifecycleService lifecycle,
+                           AnalysisWorkService analysisWork,
+                           Clock clock) {
         this.redisTemplate = redisTemplate;
         this.objectMapper = objectMapper;
         this.checkpointRepository = checkpointRepository;
         this.lifecycle = lifecycle;
         this.analysisWork = analysisWork;
+        this.clock = clock;
     }
 
     /** 保留测试和历史装配方的构造器。执行上下文重载在此路径上退回普通媒体校验。 */
@@ -64,7 +80,7 @@ public class AgentCheckpointService {
                                   ObjectMapper objectMapper,
                                   AgentCheckpointRepository checkpointRepository,
                                   MediaLifecycleService lifecycle) {
-        this(redisTemplate, objectMapper, checkpointRepository, lifecycle, null);
+        this(redisTemplate, objectMapper, checkpointRepository, lifecycle, null, Clock.systemUTC());
     }
 
     public VideoContext loadContext(Long mediaId) {
@@ -94,6 +110,14 @@ public class AgentCheckpointService {
     public void suppressLegacyResult(Long mediaId, String goal, AnalysisMode mode) {
         Scope scope = AnalysisTaskKeys.scope(mediaId, goal, mode);
         checkpointRepository.suppressLegacyResult(mediaId, suppressedResultKey(scope));
+    }
+
+    /** 在同一读取快照内取得已提交报告及其完成身份，避免并发完成时报告与身份一新一旧。 */
+    @Transactional(readOnly = true)
+    public ReportView loadReportView(Long mediaId, String goal, AnalysisMode mode) {
+        AgentState report = loadResult(mediaId, goal, mode);
+        String completionId = analysisWork == null ? null : analysisWork.reportCompletionId(mediaId, goal, mode);
+        return new ReportView(report, completionId);
     }
 
     private AgentState parseResult(Scope scope, ResultPayload row, boolean legacy) {
@@ -344,6 +368,12 @@ public class AgentCheckpointService {
     }
 
     public void stageRevision(Long mediaId, String goal, AnalysisMode mode, AgentState.AgentPlan plan) {
+        stageRevision(mediaId, goal, mode, plan, null, goal, mode);
+    }
+
+    /** 在受理事务内暂存修订，并把原作用域、有效修订作用域和计划一起绑定到受理。 */
+    public void stageRevision(Long mediaId, String goal, AnalysisMode mode, AgentState.AgentPlan plan,
+                              String admissionId, String originalGoal, AnalysisMode originalMode) {
         String key = revisionKey(mediaId, goal, mode);
         checkpointRepository.writeStandalone(
                 mediaId,
@@ -351,7 +381,8 @@ public class AgentCheckpointService {
                 key,
                 "revision",
                 TaskStage.REVISION_PENDING,
-                new RevisionCheckpoint(plan, false));
+                new RevisionCheckpoint(admissionId, originalGoal,
+                        originalMode == null ? null : originalMode.name(), plan, false));
         rememberGoalKey(mediaId, key);
     }
 
@@ -368,11 +399,29 @@ public class AgentCheckpointService {
 
     @Transactional
     public boolean beginStagedRevision(Long mediaId, String goal, AnalysisMode mode) {
+        return beginStagedRevision(mediaId, goal, mode, null, null);
+    }
+
+    /**
+     * 按领取的受理应用修订。待应用的修订必须属于当前受理或可证明的原受理；
+     * 已应用修订在重投时直接继承，不再次重置。
+     */
+    @Transactional
+    public boolean beginStagedRevision(Long mediaId, String goal, AnalysisMode mode,
+                                       String admissionId, String originAdmissionId) {
         String key = revisionKey(mediaId, goal, mode);
         RevisionCheckpoint revision = checkpointRepository.readLocked(
                 mediaId, revisionCheckpoint(goal, mode), RevisionCheckpoint.class);
         if (revision == null) return false;
         if (revision.applied()) return true;
+        if (revision.admissionId() != null && admissionId != null
+                && !revision.admissionId().equals(admissionId)
+                && !revision.admissionId().equals(originAdmissionId)) {
+            log.warn("agent_revision_admission_mismatch mediaId={} admissionId={} revisionAdmission={} "
+                            + "originalGoal={} originalMode={}",
+                    mediaId, admissionId, revision.admissionId(), revision.originalGoal(), revision.originalMode());
+            return false;
+        }
 
         checkpointRepository.deleteByPrefix(mediaId, goalCheckpoint(goal, mode, ""));
         afterCommit(() -> {
@@ -389,7 +438,8 @@ public class AgentCheckpointService {
                 key,
                 "revision",
                 TaskStage.REVISION_APPLIED,
-                new RevisionCheckpoint(revision.plan(), true));
+                new RevisionCheckpoint(revision.admissionId(), revision.originalGoal(),
+                        revision.originalMode(), revision.plan(), true));
         return true;
     }
 
@@ -407,31 +457,111 @@ public class AgentCheckpointService {
                 mediaId, revisionCheckpoint(goal, mode), revisionKey(mediaId, goal, mode));
     }
 
+    /** 普通反馈以 Redis 实际写入为成功条件，写入时间由服务器确定。 */
     public void saveFeedback(AgentFeedback feedback) {
+        AgentFeedback recorded = feedback.recordedAt(Instant.ofEpochMilli(clock.millis()));
+        String payload;
         try {
-            String payload = objectMapper.writeValueAsString(feedback.normalized());
-            afterCommit(() -> lifecycle.writeRuntimeProjection(feedback.mediaId(), () -> {
-                redisTemplate.opsForList().rightPush(feedbackKey(feedback.mediaId()), payload);
-                redisTemplate.opsForList().trim(feedbackKey(feedback.mediaId()), -MAX_FEEDBACK_SAMPLES, -1);
-                redisTemplate.expire(feedbackKey(feedback.mediaId()), FEEDBACK_TTL);
-            }));
-        } catch (Exception e) {
-            throw new IllegalStateException("保存 Agent 用户反馈失败", e);
+            payload = objectMapper.writeValueAsString(recorded);
+        } catch (Exception error) {
+            throw new IllegalStateException("保存 Agent 用户反馈失败", error);
+        }
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            // 修订受理事务内只登记投影：提交后再写，避免嵌套媒体行锁；失败保留诊断不撤销受理。
+            afterCommit(() -> {
+                try {
+                    writeFeedback(recorded, payload, false);
+                } catch (RuntimeException error) {
+                    log.warn("agent_feedback_projection_failed mediaId={}", recorded.mediaId(), error);
+                }
+            });
+            return;
+        }
+        writeFeedback(recorded, payload, true);
+    }
+
+    private void writeFeedback(AgentFeedback recorded, String payload, boolean requireConfirmation) {
+        boolean written;
+        try {
+            written = lifecycle.tryWriteRuntimeProjection(recorded.mediaId(), () -> {
+                var zset = redisTemplate.opsForZSet();
+                zset.add(currentFeedbackKey(recorded.mediaId()), payload, recorded.createdAt().toEpochMilli());
+                zset.removeRangeByScore(currentFeedbackKey(recorded.mediaId()), 0,
+                        Math.nextDown(feedbackExpiryBoundary()));
+                zset.removeRange(currentFeedbackKey(recorded.mediaId()), 0,
+                        -(MAX_FEEDBACK_SAMPLES + 1));
+                redisTemplate.expire(currentFeedbackKey(recorded.mediaId()), FEEDBACK_TTL);
+            });
+        } catch (RuntimeException error) {
+            log.warn("agent_feedback_write_failed mediaId={}", recorded.mediaId(), error);
+            throw new com.example.server.exception.BusinessException(
+                    com.example.server.common.ErrorCode.SERVICE_UNAVAILABLE,
+                    "反馈暂时无法保存，请稍后再试", "FEEDBACK_UNSAVED");
+        }
+        if (!written && requireConfirmation) {
+            throw new com.example.server.exception.BusinessException(
+                    com.example.server.common.ErrorCode.NOT_FOUND, "媒体已删除或不可用");
         }
     }
 
+    /** 修订反馈只是投影：写入失败保留诊断，不撤销已提交的受理与计划事实。 */
+    public void saveRevisionFeedback(AgentFeedback feedback) {
+        saveFeedback(feedback);
+    }
+
+    /**
+     * 合并读取存量与新版反馈：逐条按写入时间剔除过期记录，再共用每媒体 200 条上限。
+     * 存量记录按合法 {@code createdAt} 回读，回读期限取 createdAt 后 30 天与原键到期的较早者。
+     */
     public List<AgentFeedback> loadFeedback(Long mediaId) {
         lifecycle.requireActive(mediaId);
+        long now = clock.millis();
+        List<AgentFeedback> feedback = new ArrayList<>(readLegacyFeedback(mediaId, now));
+        feedback.addAll(readCurrentFeedback(mediaId, now));
+        feedback.sort(java.util.Comparator.comparing(AgentFeedback::createdAt));
+        return feedback.size() <= MAX_FEEDBACK_SAMPLES
+                ? feedback
+                : feedback.subList(feedback.size() - MAX_FEEDBACK_SAMPLES, feedback.size());
+    }
+
+    private List<AgentFeedback> readLegacyFeedback(Long mediaId, long now) {
         List<String> values = redisTemplate.opsForList().range(feedbackKey(mediaId), 0, -1);
-        if (values == null) return List.of();
-        return values.stream().map(value -> {
-            try {
-                return objectMapper.readValue(value, AgentFeedback.class);
-            } catch (Exception e) {
-                log.warn("agent_feedback_deserialize_failed mediaId={}", mediaId, e);
-                return null;
-            }
-        }).filter(java.util.Objects::nonNull).toList();
+        if (values == null || values.isEmpty()) return List.of();
+        // 键仍存在即说明尚未到期，因此逐条期限等于 createdAt 后 30 天。
+        long limit = now - FEEDBACK_TTL.toMillis();
+        List<AgentFeedback> result = new ArrayList<>();
+        for (String value : values) {
+            AgentFeedback record = parseFeedback(mediaId, value);
+            if (record == null || record.createdAt() == null) continue;
+            if (record.createdAt().toEpochMilli() < limit) continue;
+            result.add(record);
+        }
+        return result;
+    }
+
+    private List<AgentFeedback> readCurrentFeedback(Long mediaId, long now) {
+        Set<String> values = redisTemplate.opsForZSet().rangeByScore(
+                currentFeedbackKey(mediaId), now - FEEDBACK_TTL.toMillis(), Double.MAX_VALUE);
+        if (values == null || values.isEmpty()) return List.of();
+        List<AgentFeedback> result = new ArrayList<>();
+        for (String value : values) {
+            AgentFeedback record = parseFeedback(mediaId, value);
+            if (record != null && record.createdAt() != null) result.add(record);
+        }
+        return result;
+    }
+
+    private AgentFeedback parseFeedback(Long mediaId, String value) {
+        try {
+            return objectMapper.readValue(value, AgentFeedback.class);
+        } catch (Exception error) {
+            log.warn("agent_feedback_deserialize_failed mediaId={}", mediaId, error);
+            return null;
+        }
+    }
+
+    private long feedbackExpiryBoundary() {
+        return clock.millis() - FEEDBACK_TTL.toMillis();
     }
 
     public void saveFailure(Long mediaId, String goal, TaskStage failedStage, Exception error) {
@@ -457,6 +587,7 @@ public class AgentCheckpointService {
             List<String> keys = new ArrayList<>();
             keys.add(checkpointKey(mediaId));
             keys.add(feedbackKey(mediaId));
+            keys.add(currentFeedbackKey(mediaId));
             keys.add(goalIndexKey(mediaId));
             if (goalKeys != null) keys.addAll(goalKeys);
             redisTemplate.delete(keys);
@@ -500,7 +631,11 @@ public class AgentCheckpointService {
     }
 
     private String feedbackKey(Long mediaId) {
-        return "agent:feedback:" + mediaId;
+        return FEEDBACK_KEY_PREFIX + mediaId;
+    }
+
+    private String currentFeedbackKey(Long mediaId) {
+        return CURRENT_FEEDBACK_KEY_PREFIX + mediaId;
     }
 
     private String revisionKey(Long mediaId, String goal, AnalysisMode mode) {
@@ -534,8 +669,12 @@ public class AgentCheckpointService {
         return "goal:" + AnalysisTaskKeys.goalDigest(goal, mode) + ":" + field;
     }
 
-    private record RevisionCheckpoint(AgentState.AgentPlan plan, boolean applied) {
+    private record RevisionCheckpoint(String admissionId, String originalGoal, String originalMode,
+                                      AgentState.AgentPlan plan, boolean applied) {
     }
+
+    /** @param report 已提交报告，可为空；@param completionId 与该报告同快照的完成身份 */
+    public record ReportView(AgentState report, String completionId) { }
 
     private record ProcessSnapshot(String admissionId, String executionId, String inputFingerprint, JsonNode value) {
     }

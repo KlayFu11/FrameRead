@@ -18,6 +18,7 @@ import com.example.server.service.AnalysisScopeDirectory;
 import com.example.server.service.AgentEvaluationService;
 import com.example.server.service.AgentTelemetry;
 import com.example.server.service.AiService;
+import com.example.server.service.AnalysisInteractionService;
 import com.example.server.service.AuthService;
 import com.example.server.service.MediaService;
 import com.example.server.service.TaskEventService;
@@ -58,6 +59,7 @@ public class AnalysisController {
     private final AnalysisStatusService statusService;
     private final AnalysisScopeDirectory scopeDirectory;
     private final ModeRouter modeRouter;
+    private final AnalysisInteractionService interactionService;
     private final Executor aiTaskExecutor;
 
     public AnalysisController(AiService aiService,
@@ -70,6 +72,7 @@ public class AnalysisController {
                               AnalysisStatusService statusService,
                               AnalysisScopeDirectory scopeDirectory,
                               ModeRouter modeRouter,
+                              AnalysisInteractionService interactionService,
                               @Qualifier("aiTaskExecutor") Executor aiTaskExecutor) {
         this.aiService = aiService;
         this.dispatchService = dispatchService;
@@ -81,6 +84,7 @@ public class AnalysisController {
         this.statusService = statusService;
         this.scopeDirectory = scopeDirectory;
         this.modeRouter = modeRouter;
+        this.interactionService = interactionService;
         this.aiTaskExecutor = aiTaskExecutor;
     }
 
@@ -118,16 +122,18 @@ public class AnalysisController {
             @RequestParam String question,
             @RequestParam(required = false) String goal,
             @RequestParam(required = false) String mode,
+            @RequestParam(required = false) String completionId,
             @RequestAttribute(AuthService.REQUEST_USER_ID) Long userId) {
         String normalizedQuestion = normalizeText(question, "追问内容");
         String normalizedGoal = goal == null || goal.isBlank()
                 ? null : normalizeText(goal, "原始分析目标");
         mediaService.requireOwnedMedia(id, userId);
-        requireVideoContext(id);
-        dispatchService.requireAiQuota(userId);
         AnalysisMode analysisMode = AnalysisMode.fromRequest(mode);
-        return runInteractive(() -> aiService.followUp(
-                id, normalizedGoal, normalizedQuestion, analysisMode));
+        return runResult(() -> {
+            AnalysisInteractionService.FollowUpResult result = interactionService.followUp(
+                    userId, id, normalizedGoal, analysisMode, normalizedQuestion, completionId);
+            return Result.ok(result.answer(), result.reason());
+        });
     }
 
     @GetMapping("/evidence-search")
@@ -166,17 +172,18 @@ public class AnalysisController {
     }
 
     @PostMapping("/agent-revise")
-    public ResponseEntity<Result<Void>> reviseAgentResult(
+    public ResponseEntity<Result<Map<String, Object>>> reviseAgentResult(
             @Valid @RequestBody AgentFeedback feedback,
             @RequestParam(required = false) String mode,
+            @RequestParam(required = false) String completionId,
             @RequestAttribute(AuthService.REQUEST_USER_ID) Long userId) {
         ensureRating(feedback);
         MediaFile mediaFile = mediaService.requireOwnedMedia(feedback.mediaId(), userId);
         String revisedGoal = aiService.revisionGoal(feedback);
         AnalysisMode analysisMode = AnalysisMode.fromRequest(
                 mode == null || mode.isBlank() ? feedback.mode() : mode);
-        return submissionResponse(
-                dispatchService.submit(mediaFile, revisedGoal, feedback, analysisMode));
+        return revisionResponse(dispatchService.submit(mediaFile, revisedGoal, feedback, analysisMode, completionId),
+                mediaFile.getId(), revisedGoal, analysisMode);
     }
 
     @GetMapping("/agent-feedback")
@@ -281,8 +288,13 @@ public class AnalysisController {
     }
 
     private <T> CompletableFuture<Result<T>> runInteractive(Supplier<T> action) {
+        return runResult(() -> Result.ok(action.get()));
+    }
+
+    /** 允许结果自带提示原因（例如答案已生成但对话未保存）。 */
+    private <T> CompletableFuture<Result<T>> runResult(Supplier<Result<T>> action) {
         try {
-            return CompletableFuture.supplyAsync(() -> Result.ok(action.get()), aiTaskExecutor);
+            return CompletableFuture.supplyAsync(action, aiTaskExecutor);
         } catch (RejectedExecutionException e) {
             throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "AI 请求较多，请稍后再试");
         }
@@ -300,6 +312,25 @@ public class AnalysisController {
             case RATE_LIMITED -> throw new BusinessException(ErrorCode.RATE_LIMITED, "系统繁忙，请稍后再试");
             case DUPLICATE -> ResponseEntity.status(409).body(Result.error(
                     ErrorCode.CONFLICT, "相同视频和分析目标正在处理中", "ANALYSIS_ACTIVE"));
+            case UNKNOWN -> ResponseEntity.status(500).body(Result.error(
+                    ErrorCode.INTERNAL_ERROR, "派发待确认，请回查任务状态", "ANALYSIS_DISPATCH_UNKNOWN"));
+            case FAILED -> throw new BusinessException(ErrorCode.INTERNAL_ERROR, "任务提交失败");
+        };
+    }
+
+    /** 修订响应在 data 返回有效作用域，客户端据此回查与订阅。 */
+    private ResponseEntity<Result<Map<String, Object>>> revisionResponse(
+            AnalysisDispatchService.SubmissionResult result, Long mediaId, String goal, AnalysisMode mode) {
+        Map<String, Object> scope = new java.util.LinkedHashMap<>();
+        scope.put("mediaId", mediaId);
+        scope.put("goal", goal);
+        scope.put("mode", mode.name());
+        return switch (result) {
+            case ACCEPTED -> ResponseEntity.accepted().body(Result.ok(scope));
+            case RESULT -> ResponseEntity.ok(Result.ok(scope));
+            case RATE_LIMITED -> throw new BusinessException(ErrorCode.RATE_LIMITED, "系统繁忙，请稍后再试");
+            case DUPLICATE -> ResponseEntity.status(409).body(Result.error(
+                    ErrorCode.CONFLICT, "相同视频和分析目标正在处理中", scope, "ANALYSIS_ACTIVE"));
             case UNKNOWN -> ResponseEntity.status(500).body(Result.error(
                     ErrorCode.INTERNAL_ERROR, "派发待确认，请回查任务状态", "ANALYSIS_DISPATCH_UNKNOWN"));
             case FAILED -> throw new BusinessException(ErrorCode.INTERNAL_ERROR, "任务提交失败");

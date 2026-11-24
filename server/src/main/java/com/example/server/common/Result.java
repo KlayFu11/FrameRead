@@ -25,6 +25,11 @@ public record Result<T>(int code, String message, T data,
         return new Result<>(SUCCESS_CODE, SUCCESS_MESSAGE, data);
     }
 
+    /** 成功但带一条可展示提示（例如结果已生成、附带动作未确认）。 */
+    public static <T> Result<T> ok(T data, String reason) {
+        return new Result<>(SUCCESS_CODE, SUCCESS_MESSAGE, data, reason);
+    }
+
     public static <T> Result<T> ok() {
         return new Result<>(SUCCESS_CODE, SUCCESS_MESSAGE, null);
     }
@@ -39,5 +44,9 @@ public record Result<T>(int code, String message, T data,
 
     public static <T> Result<T> error(ErrorCode errorCode, String message, String reason) {
         return new Result<>(errorCode.code(), message, null, reason);
+    }
+
+    public static <T> Result<T> error(ErrorCode errorCode, String message, T data, String reason) {
+        return new Result<>(errorCode.code(), message, data, reason);
     }
 }

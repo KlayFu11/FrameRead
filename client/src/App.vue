@@ -439,6 +439,12 @@
                 </div>
               </div>
               <div class="markdown-content" v-html="renderedMarkdown" @click="seekEvidence"></div>
+              <div v-if="sidebar.followUpMessages.length" class="follow-up-thread">
+                <div v-for="(message, index) in renderedFollowUps" :key="index" class="follow-up-entry">
+                  <p class="follow-up-question">{{ message.question }}</p>
+                  <div class="markdown-content" v-html="message.html" @click="seekEvidence"></div>
+                </div>
+              </div>
               <details v-if="sidebar.plan?.tasks?.length || traceStages.length" class="agent-inspector">
                 <summary>分析详情</summary>
                 <div class="agent-inspector-content">
@@ -473,6 +479,7 @@
                 </div>
                 </div>
               </details>
+              <p v-if="sidebar.followUpNotice" class="follow-up-notice" role="status">{{ sidebar.followUpNotice }}</p>
               <div class="follow-up-box">
                 <textarea
                     v-model="sidebar.followUp"
@@ -1141,6 +1148,7 @@ const {
   analysisModes,
   traceStages,
   renderedMarkdown,
+  renderedFollowUps,
   transcribe,
   closeSidebar,
   openAgent,
@@ -1187,13 +1195,11 @@ const selectedAnalysisScope = computed({
   }
 })
 
-/** 追问的答案追加在长文末尾，主动滚过去，否则用户会以为“点了没反应”。 */
+/** 追问的答案在独立问答区末尾，主动滚过去，否则用户会以为“点了没反应”。 */
 const scrollToLatestAnswer = async () => {
   await nextTick()
-  const container = sidebarBody.value?.querySelector('.markdown-content')
-  if (!container) return
-  const headings = container.querySelectorAll('h2, h3')
-  const anchor = headings.length ? headings[headings.length - 1] : container.lastElementChild
+  const answers = sidebarBody.value?.querySelectorAll('.follow-up-entry')
+  const anchor = answers?.[answers.length - 1]
   anchor?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
@@ -1969,6 +1975,14 @@ html, body, #app {
   border: 1px solid var(--border-tech); border-radius: 4px; padding: 6px 8px; color: var(--text-sub); font-size: 0.78rem;
 }
 .quality-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.follow-up-thread {
+  display: grid; gap: 18px; margin-top: 26px; padding-top: 18px;
+  border-top: 1px solid var(--border-tech);
+}
+.follow-up-entry { display: grid; gap: 10px; }
+.follow-up-question { color: var(--accent-lime); font-weight: 700; line-height: 1.6; overflow-wrap: anywhere; }
+.follow-up-entry .markdown-content { padding-left: 14px; border-left: 2px solid var(--border-tech); }
+.follow-up-notice { margin-top: 18px; color: #ff9aa4; font-size: 0.82rem; line-height: 1.5; }
 .follow-up-box { display: grid; grid-template-columns: 1fr auto; gap: 10px; margin-top: 24px; }
 .follow-up-box textarea { min-height: 76px; }
 .follow-up-box button {

@@ -11,21 +11,13 @@ import com.example.server.dto.FixedMediaMaterials;
 import com.example.server.dto.VideoEvidenceHit;
 import com.example.server.dto.EvidenceSearchResult;
 import com.example.server.entity.MediaFile;
+import com.example.server.exception.BusinessException;
 import com.example.server.mapper.MediaFileMapper;
 import com.example.server.service.mode.ModeRegistry;
-import com.example.server.utils.AnalysisTaskKeys;
-import com.example.server.utils.DeepSeekUtils;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import dev.langchain4j.agent.tool.ToolSpecification;
-import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
-import org.redisson.api.RedissonClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
-import java.time.Duration;
 import java.util.List;
 
 /** 视频分析的应用层入口，负责串起上下文构建、AgentLoop 和结果落库。 */
@@ -33,12 +25,9 @@ import java.util.List;
 public class AiService {
 
     private static final Logger log = LoggerFactory.getLogger(AiService.class);
-    /** 追问历史在 Redis 中的前缀。 */
-    private static final String FOLLOW_UP_HISTORY_KEY_PREFIX = "followup:history:";
-    /** 每个视频最多保留的追问轮数。 */
-    private static final int FOLLOW_UP_HISTORY_MAX = 10;
-    /** 追问历史的保留时间。 */
-    private static final Duration FOLLOW_UP_HISTORY_TTL = Duration.ofDays(7);
+    /** 固定材料读取阶段中属于依赖/设施故障的稳定阶段名；其余阶段按确认缺失或损坏处理。 */
+    private static final java.util.Set<String> TRANSIENT_MATERIAL_STAGES = java.util.Set.of(
+            "MATERIAL_MANIFEST_READ_FAILED", "MATERIAL_SNAPSHOT_READ_FAILED", "MATERIAL_FRAME_READ_FAILED");
 
     private final MediaFileMapper mediaFileMapper;
     private final VideoContextService videoContextService;
@@ -48,11 +37,7 @@ public class AiService {
     private final AgentTelemetry telemetry;
     private final MediaService mediaService;
     private final TaskEventService taskEventService;
-    private final RedissonClient redissonClient;
-    private final StringRedisTemplate redisTemplate;
     private final ModeRegistry modeRegistry;
-    private final DeepSeekUtils deepSeekUtils;
-    private final ObjectMapper objectMapper;
     private final MediaLifecycleService lifecycle;
     private final FixedMaterialStore materials;
     private final RetrievalSnapshotService retrievalSnapshots;
@@ -76,11 +61,7 @@ public class AiService {
                      AgentTelemetry telemetry,
                      MediaService mediaService,
                      TaskEventService taskEventService,
-                     RedissonClient redissonClient,
-                     StringRedisTemplate redisTemplate,
                      ModeRegistry modeRegistry,
-                     DeepSeekUtils deepSeekUtils,
-                     ObjectMapper objectMapper,
                      MediaLifecycleService lifecycle,
                      FixedMaterialStore materials,
                      RetrievalSnapshotService retrievalSnapshots,
@@ -94,11 +75,7 @@ public class AiService {
         this.telemetry = telemetry;
         this.mediaService = mediaService;
         this.taskEventService = taskEventService;
-        this.redissonClient = redissonClient;
-        this.redisTemplate = redisTemplate;
         this.modeRegistry = modeRegistry;
-        this.deepSeekUtils = deepSeekUtils;
-        this.objectMapper = objectMapper;
         this.lifecycle = lifecycle;
         this.materials = materials;
         this.retrievalSnapshots = retrievalSnapshots;
@@ -115,19 +92,14 @@ public class AiService {
                      AgentTelemetry telemetry,
                      MediaService mediaService,
                      TaskEventService taskEventService,
-                     RedissonClient redissonClient,
-                     StringRedisTemplate redisTemplate,
                      ModeRegistry modeRegistry,
-                     DeepSeekUtils deepSeekUtils,
-                     ObjectMapper objectMapper,
                      MediaLifecycleService lifecycle,
                      FixedMaterialStore materials,
                      RetrievalSnapshotService retrievalSnapshots,
                      AnalysisWorkService analysisWork) {
         this(mediaFileMapper, videoContextService, longVideoContextService, agentLoopService,
-                checkpointService, telemetry, mediaService, taskEventService, redissonClient,
-                redisTemplate, modeRegistry, deepSeekUtils, objectMapper, lifecycle, materials,
-                retrievalSnapshots, analysisWork, null);
+                checkpointService, telemetry, mediaService, taskEventService, modeRegistry, lifecycle,
+                materials, retrievalSnapshots, analysisWork, null);
     }
 
     /** 兼容现有单元测试和直接装配方，生产 Spring 使用带 AnalysisWorkService 的构造器。 */
@@ -139,18 +111,13 @@ public class AiService {
                      AgentTelemetry telemetry,
                      MediaService mediaService,
                      TaskEventService taskEventService,
-                     RedissonClient redissonClient,
-                     StringRedisTemplate redisTemplate,
                      ModeRegistry modeRegistry,
-                     DeepSeekUtils deepSeekUtils,
-                     ObjectMapper objectMapper,
                      MediaLifecycleService lifecycle,
                      FixedMaterialStore materials,
                      RetrievalSnapshotService retrievalSnapshots) {
         this(mediaFileMapper, videoContextService, longVideoContextService, agentLoopService,
-                checkpointService, telemetry, mediaService, taskEventService, redissonClient,
-                redisTemplate, modeRegistry, deepSeekUtils, objectMapper, lifecycle, materials,
-                retrievalSnapshots, null, null);
+                checkpointService, telemetry, mediaService, taskEventService, modeRegistry, lifecycle,
+                materials, retrievalSnapshots, null, null);
     }
 
     /** 兼容旧调用方:未指定模式时按 GENERAL 分析。 */
@@ -335,53 +302,59 @@ public class AiService {
                 text == null ? "NONE" : text.kind(), text == null ? "UNKNOWN" : text.precision()));
     }
 
+    /**
+     * 只读材料预检并返回执行视图。已发布固定材料或旧 context 可用为就绪；
+     * 明确缺失返回重新导入提示，依赖故障返回暂不可用，二者不伪装成同一种失败。
+     */
     public VideoContext requireMaterialContext(Long mediaId) {
-        FixedMediaMaterials fixed = materials.read(mediaId);
-        if (fixed != null) return fixedContext(fixed);
-        VideoContext legacy = checkpointService.loadContext(mediaId);
-        if (legacy == null) {
-            MediaFile row = lifecycle.requireActive(mediaId);
-            if (row.getAiSummary() != null && !row.getAiSummary().isBlank())
-                throw new com.example.server.exception.BusinessException(com.example.server.common.ErrorCode.CONFLICT,
-                        "原始材料不可恢复，请重新导入视频；已有报告仍可读取和导出");
-            throw new VideoContextNotReadyException();
+        FixedMediaMaterials fixed;
+        try {
+            fixed = materials.read(mediaId);
+        } catch (com.example.server.exception.BusinessException confirmed) {
+            if (transientMaterialFailure(confirmed)) throw materialCheckUnavailable(mediaId, confirmed);
+            throw materialsMissing(mediaId);
+        } catch (RuntimeException unavailable) {
+            throw materialCheckUnavailable(mediaId, unavailable);
         }
+        if (fixed != null) return fixedContext(fixed);
+        VideoContext legacy;
+        try {
+            legacy = checkpointService.loadContext(mediaId);
+        } catch (RuntimeException unavailable) {
+            throw materialCheckUnavailable(mediaId, unavailable);
+        }
+        if (legacy == null) throw materialsMissing(mediaId);
         return legacy;
     }
 
-    public String followUp(Long mediaId, String originalGoal, String question) {
-        return followUp(mediaId, originalGoal, question, AnalysisMode.GENERAL);
+    /**
+     * 固定材料读取失败时区分“确认缺失/损坏”和“暂时无法核实”。
+     * 存储层把两类都包成 {@code SOURCE_MATERIALS_UNAVAILABLE}，真实阶段保留在 cause 中。
+     */
+    private boolean transientMaterialFailure(BusinessException failure) {
+        for (Throwable current = failure.getCause(); current != null; current = current.getCause()) {
+            if (TRANSIENT_MATERIAL_STAGES.contains(current.getMessage())) return true;
+            if (current.getCause() == current) break;
+        }
+        return false;
     }
 
-    public String followUp(Long mediaId,
-                           String originalGoal,
-                           String question,
-                           AnalysisMode mode) {
-        lifecycle.requireActive(mediaId);
-        AnalysisMode resolvedMode = mode == null ? AnalysisMode.GENERAL : mode;
-        VideoContext context = requireMaterialContext(mediaId);
+    private RuntimeException materialCheckUnavailable(Long mediaId, Throwable cause) {
+        log.warn("material_precheck_unavailable mediaId={}", mediaId, cause);
+        return new com.example.server.exception.BusinessException(
+                com.example.server.common.ErrorCode.SERVICE_UNAVAILABLE,
+                "视频材料暂时无法核对，请稍后再试", "MATERIAL_CHECK_UNAVAILABLE");
+    }
 
-        String traceId = telemetry.start(mediaId, question, resolvedMode);
-        telemetry.bind(traceId);
-        try {
-            return agentLoopService.executeWithinBudget(() -> {
-                AgentState previous = originalGoal == null
-                        ? null : checkpointService.loadResult(mediaId, originalGoal, resolvedMode);
-                String historyKey = followUpHistoryKey(mediaId, originalGoal, resolvedMode);
-                List<String> history = loadFollowUpHistory(historyKey, mediaId);
-                String evidenceSummary = retrieveEvidenceWithFunctionCalling(mediaId, context, question);
-                String followUpGoal = contextualQuestion(originalGoal, previous, question, history, evidenceSummary);
-                VideoContext followUpContext = context.withGoal(followUpGoal);
-                String answer = agentLoopService.run(
-                        mediaId, followUpContext, modeRegistry.of(resolvedMode)).result().toMarkdown();
-                saveFollowUpHistory(historyKey, mediaId, question, answer);
-                lifecycle.requireActive(mediaId);
-                return answer;
-            });
-        } finally {
-            telemetry.flush(traceId);
-            telemetry.clear();
+    private RuntimeException materialsMissing(Long mediaId) {
+        MediaFile row = lifecycle.requireActive(mediaId);
+        if (row.getAiSummary() != null && !row.getAiSummary().isBlank()) {
+            return new com.example.server.exception.BusinessException(
+                    com.example.server.common.ErrorCode.CONFLICT,
+                    "原始材料不可恢复，请重新导入视频；已有报告仍可读取和导出",
+                    "SOURCE_CONTEXT_UNAVAILABLE");
         }
+        return new VideoContextNotReadyException();
     }
 
     public List<VideoEvidenceHit> searchEvidence(Long mediaId, String query) {
@@ -422,9 +395,20 @@ public class AiService {
     }
 
     public void stageRevision(AgentFeedback feedback, AnalysisMode mode) {
+        stageRevision(feedback, mode, null);
+    }
+
+    /**
+     * 在受理事务内暂存修订：绑定受理 ID、原作用域与有效修订作用域。
+     *
+     * <p>修订反馈投影失败只记录诊断，不影响已经提交的受理与计划事实。
+     */
+    public void stageRevision(AgentFeedback feedback, AnalysisMode mode, String admissionId) {
         lifecycle.requireActive(feedback.mediaId());
         AnalysisMode resolvedMode = mode == null ? AnalysisMode.GENERAL : mode;
+        AnalysisMode originalMode = feedback.originalMode(resolvedMode);
         AgentFeedback normalized = feedback.normalized(resolvedMode);
+        // 受理事务内只登记提交后投影；投影失败保留诊断，不影响已提交的受理与计划事实。
         checkpointService.saveFeedback(normalized);
 
         String goal = normalized.correctedGoal() == null || normalized.correctedGoal().isBlank()
@@ -433,7 +417,8 @@ public class AiService {
         AgentState.AgentPlan correctedPlan = normalized.correctedTasks().isEmpty()
                 ? null
                 : new AgentState.AgentPlan(goal, normalized.correctedTasks());
-        checkpointService.stageRevision(normalized.mediaId(), goal, resolvedMode, correctedPlan);
+        checkpointService.stageRevision(normalized.mediaId(), goal, resolvedMode, correctedPlan,
+                admissionId, normalized.goal(), originalMode);
     }
 
     public String revisionGoal(AgentFeedback feedback) {
@@ -468,140 +453,6 @@ public class AiService {
                 state.goal(), state.plan(), state.result(), state.critique(), state.round()), mode);
         persistResult(mediaFile, state, null);
         return true;
-    }
-
-    private String contextualQuestion(String originalGoal, AgentState previous, String question, List<String> history, String evidenceSummary) {
-        StringBuilder sb = new StringBuilder("这是对同一视频的继续追问。请结合原始视频证据和已有分析回答当前问题。\n");
-        if (originalGoal != null && !originalGoal.isBlank()) {
-            sb.append("原始目标：").append(originalGoal).append("\n");
-        }
-        if (previous != null && previous.result() != null) {
-            String previousResult = previous.result().toMarkdown();
-            if (previousResult.length() > 4_000) previousResult = previousResult.substring(0, 4_000);
-            sb.append("已有分析：").append(previousResult).append("\n");
-        }
-        if (history != null && !history.isEmpty()) {
-            sb.append("历史对话：\n");
-            for (String item : history) {
-                sb.append(item).append("\n");
-            }
-        }
-        if (evidenceSummary != null && !evidenceSummary.isBlank()) {
-            sb.append("Function Calling 检索到的证据：\n").append(evidenceSummary).append("\n");
-        }
-        sb.append("当前追问：").append(question);
-        return sb.toString();
-    }
-
-    private List<String> loadFollowUpHistory(String key, Long mediaId) {
-        try {
-            List<String> history = redisTemplate.opsForList().range(key, 0, FOLLOW_UP_HISTORY_MAX - 1);
-            return history == null ? List.of() : history;
-        } catch (Exception e) {
-            log.warn("读取追问历史失败 mediaId={}", mediaId, e);
-            return List.of();
-        }
-    }
-
-    private void saveFollowUpHistory(String key, Long mediaId, String question, String answer) {
-        lifecycle.requireActive(mediaId);
-        try {
-            String entry = "问：" + question + "\n答：" + answer;
-            lifecycle.writeRuntimeProjection(mediaId, () -> {
-                redisTemplate.opsForList().rightPush(key, entry);
-                redisTemplate.opsForList().trim(key, -FOLLOW_UP_HISTORY_MAX, -1);
-                redisTemplate.expire(key, FOLLOW_UP_HISTORY_TTL);
-            });
-        } catch (Exception e) {
-            log.warn("保存追问历史失败 mediaId={}", mediaId, e);
-        }
-    }
-
-    private String followUpHistoryKey(Long mediaId, String originalGoal, AnalysisMode mode) {
-        String scopedGoal = originalGoal == null || originalGoal.isBlank()
-                ? "__FOLLOW_UP_WITHOUT_ORIGINAL_GOAL__"
-                : originalGoal;
-        return FOLLOW_UP_HISTORY_KEY_PREFIX + mediaId + ":"
-                + AnalysisTaskKeys.goalDigest(scopedGoal, mode);
-    }
-
-    /**
-     * 轻量 Function Calling：让模型通过 searchEvidence 工具检索视频证据，
-     * 再把检索结果摘要返回给上层。任何异常都不会阻断追问主流程。
-     */
-    private String retrieveEvidenceWithFunctionCalling(Long mediaId, VideoContext context, String question) {
-        try {
-            ToolSpecification searchTool = ToolSpecification.builder()
-                    .name("searchEvidence")
-                    .description("在视频的时间轴证据中检索与问题相关的片段，返回时间戳、语音文字和 OCR 文本。")
-                    .parameters(JsonObjectSchema.builder()
-                            .addStringProperty("query", "检索关键词或问题描述")
-                            .required("query")
-                            .build())
-                    .build();
-
-            String systemPrompt = """
-                    你是视频证据检索助手。根据用户的追问，调用 searchEvidence 工具检索相关视频证据。
-                    如果一次检索不够，可以多次调用。最后用简短中文总结检索到的证据要点。
-                    """;
-            String userPrompt = "当前追问：" + question;
-
-            return deepSeekUtils.chatWithTools(
-                    "FOLLOW_UP_RETRIEVAL",
-                    systemPrompt,
-                    userPrompt,
-                    List.of(searchTool),
-                    arguments -> {
-                        String query = extractQuery(arguments);
-                        VideoContext searchContext = context.withGoal(query);
-                        List<VideoEvidenceHit> hits = longVideoContextService.searchEvidence(mediaId, searchContext);
-                        return formatHits(hits);
-                    },
-                    3
-            );
-        } catch (AgentExecutionBudget.DeadlineExceededException e) {
-            throw e;
-        } catch (RuntimeException e) {
-            // 删除、失权与协调失败不能伪装成“没有检索到证据”。
-            RetrievalSnapshotService.rethrowTerminal(e);
-            log.warn("Function Calling 检索证据失败，跳过增强检索 mediaId={}", mediaId, e);
-            return "";
-        } catch (Exception e) {
-            log.warn("Function Calling 检索证据失败，跳过增强检索 mediaId={}", mediaId, e);
-            return "";
-        }
-    }
-
-    private String extractQuery(String arguments) {
-        try {
-            JsonNode node = objectMapper.readTree(arguments);
-            JsonNode query = node.get("query");
-            return query == null ? "" : query.asText();
-        } catch (Exception e) {
-            log.warn("解析 searchEvidence 参数失败: {}", arguments, e);
-            return "";
-        }
-    }
-
-    private String formatHits(List<VideoEvidenceHit> hits) {
-        if (hits == null || hits.isEmpty()) {
-            return "未检索到相关证据";
-        }
-        StringBuilder sb = new StringBuilder();
-        int limit = Math.min(hits.size(), 5);
-        for (int i = 0; i < limit; i++) {
-            VideoEvidenceHit hit = hits.get(i);
-            sb.append(i + 1).append(". [")
-                    .append(hit.startMs()).append("ms-").append(hit.endMs()).append("ms] ")
-                    .append(hit.snippet() == null ? "" : hit.snippet()).append("\n");
-            if (hit.transcript() != null && !hit.transcript().isBlank()) {
-                sb.append("语音：").append(hit.transcript()).append("\n");
-            }
-            if (hit.ocrTexts() != null && !hit.ocrTexts().isEmpty()) {
-                sb.append("OCR：").append(String.join(" ", hit.ocrTexts())).append("\n");
-            }
-        }
-        return sb.toString();
     }
 
     private void persistResult(MediaFile mediaFile, AgentState agentState, String transcript) {

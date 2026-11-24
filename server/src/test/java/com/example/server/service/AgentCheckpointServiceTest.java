@@ -1,5 +1,6 @@
 package com.example.server.service;
 
+import com.example.server.dto.AgentFeedback;
 import com.example.server.dto.AgentState;
 import com.example.server.dto.AnalysisMode;
 import com.example.server.dto.AnalysisResult;
@@ -17,8 +18,11 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -128,12 +132,170 @@ class AgentCheckpointServiceTest {
             TransactionSynchronizationManager.clearSynchronization();
             TransactionSynchronizationManager.setActualTransactionActive(false);
         }
+    }
+
+    @Test
+    void feedbackUsesServerWriteTimeAndExpiresPerRecord() throws Exception {
+        ObjectMapper json = new ObjectMapper().findAndRegisterModules();
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        RedisSortedSetFake backing = new RedisSortedSetFake();
+        when(redis.opsForZSet()).thenReturn(backing.operations);
+        var listOps = mock(org.springframework.data.redis.core.ListOperations.class);
+        when(redis.opsForList()).thenReturn(listOps);
+        when(listOps.range(anyString(), anyLong(), anyLong())).thenReturn(List.of());
+        MediaLifecycleService lifecycle = mock(MediaLifecycleService.class);
+        when(lifecycle.tryWriteRuntimeProjection(anyLong(), any())).thenAnswer(call -> {
+            ((Runnable) call.getArgument(1)).run();
+            return true;
+        });
+        MutableTestClock clock = new MutableTestClock(java.time.Instant.parse("2026-11-24T00:00:00Z"));
+        AgentCheckpointService service = new AgentCheckpointService(redis, json,
+                mock(AgentCheckpointRepository.class), lifecycle, null, clock);
+
+        service.saveFeedback(new AgentFeedback(7L, "goal", "GENERAL", 1, null, null, null,
+                List.of(), null, null, java.time.Instant.parse("2020-01-01T00:00:00Z")));
+
+        AgentFeedback stored = json.readValue(
+                backing.entries("agent:feedback:v2:7").get(0).member(), AgentFeedback.class);
+        assertEquals(clock.instant(), stored.createdAt());
+        assertEquals(1, service.loadFeedback(7L).size());
+        clock.advance(java.time.Duration.ofDays(31));
+        assertTrue(service.loadFeedback(7L).isEmpty());
+    }
+
+    @Test
+    void feedbackInsideTheAdmissionTransactionIsProjectedAfterCommit() {
+        ObjectMapper json = new ObjectMapper().findAndRegisterModules();
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        RedisSortedSetFake backing = new RedisSortedSetFake();
+        when(redis.opsForZSet()).thenReturn(backing.operations);
+        var listOps = mock(org.springframework.data.redis.core.ListOperations.class);
+        when(redis.opsForList()).thenReturn(listOps);
+        when(listOps.range(anyString(), anyLong(), anyLong())).thenReturn(List.of());
+        MediaLifecycleService lifecycle = mock(MediaLifecycleService.class);
+        when(lifecycle.tryWriteRuntimeProjection(anyLong(), any())).thenAnswer(call -> {
+            ((Runnable) call.getArgument(1)).run();
+            return true;
+        });
+        AgentCheckpointService service = new AgentCheckpointService(redis, json,
+                mock(AgentCheckpointRepository.class), lifecycle, null,
+                new MutableTestClock(java.time.Instant.parse("2026-11-24T00:00:00Z")));
+
+        TransactionSynchronizationManager.initSynchronization();
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            service.saveFeedback(new AgentFeedback(7L, "goal", "GENERAL", 1, null, null, null,
+                    List.of(), null, null, null));
+            verify(lifecycle, never()).tryWriteRuntimeProjection(anyLong(), any());
+            TransactionSynchronizationManager.getSynchronizations().forEach(sync -> sync.afterCommit());
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+            TransactionSynchronizationManager.setActualTransactionActive(false);
+        }
+
+        verify(lifecycle).tryWriteRuntimeProjection(eq(7L), any());
+        assertEquals(1, backing.entries("agent:feedback:v2:7").size());
+    }
+
+    @Test
+    void legacyAndCurrentFeedbackShareThePerMediaLimit() throws Exception {
+        ObjectMapper json = new ObjectMapper().findAndRegisterModules();
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        RedisSortedSetFake backing = new RedisSortedSetFake();
+        when(redis.opsForZSet()).thenReturn(backing.operations);
+        MutableTestClock clock = new MutableTestClock(java.time.Instant.parse("2026-11-24T00:00:00Z"));
+        List<String> legacy = new java.util.ArrayList<>();
+        for (int index = 0; index < 250; index++) {
+            legacy.add(json.writeValueAsString(new AgentFeedback(7L, "goal", "GENERAL", 1,
+                    null, "legacy-" + index, null, List.of(), null, null,
+                    clock.instant().minus(java.time.Duration.ofMinutes(index)))));
+        }
+        legacy.add(json.writeValueAsString(new AgentFeedback(7L, "goal", "GENERAL", 1,
+                null, "expired", null, List.of(), null, null,
+                clock.instant().minus(java.time.Duration.ofDays(40)))));
+        legacy.add(json.writeValueAsString(new AgentFeedback(7L, "goal", "GENERAL", 1,
+                null, "no-time", null, List.of(), null, null, null)));
+        var listOps = mock(org.springframework.data.redis.core.ListOperations.class);
+        when(redis.opsForList()).thenReturn(listOps);
+        when(listOps.range("agent:feedback:7", 0, -1)).thenReturn(legacy);
+        when(redis.opsForZSet()).thenReturn(backing.operations);
+        MediaLifecycleService lifecycle = mock(MediaLifecycleService.class);
+        when(lifecycle.tryWriteRuntimeProjection(anyLong(), any())).thenAnswer(call -> {
+            ((Runnable) call.getArgument(1)).run();
+            return true;
+        });
+        AgentCheckpointService service = new AgentCheckpointService(redis, json,
+                mock(AgentCheckpointRepository.class), lifecycle, null, clock);
+        service.saveFeedback(new AgentFeedback(7L, "goal", "GENERAL", -1, null, "current",
+                null, List.of(), null, null, null));
+
+        List<AgentFeedback> merged = service.loadFeedback(7L);
+
+        assertEquals(200, merged.size());
+        assertEquals("current", merged.get(199).comment());
+        assertFalse(merged.stream().anyMatch(item -> "expired".equals(item.comment())));
+        assertFalse(merged.stream().anyMatch(item -> "no-time".equals(item.comment())));
+        assertEquals("legacy-0", merged.get(198).comment());
+    }
+
+    @Test
+    void unconfirmedFeedbackWriteIsNotReportedAsSuccess() throws Exception {
+        ObjectMapper json = new ObjectMapper().findAndRegisterModules();
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        RedisSortedSetFake backing = new RedisSortedSetFake();
+        when(redis.opsForZSet()).thenReturn(backing.operations);
+        var listOps = mock(org.springframework.data.redis.core.ListOperations.class);
+        when(redis.opsForList()).thenReturn(listOps);
+        when(listOps.range(anyString(), anyLong(), anyLong())).thenReturn(List.of());
+        doThrow(new IllegalStateException("redis unavailable"))
+                .when(backing.operations).add(anyString(), anyString(), anyDouble());
+        MediaLifecycleService lifecycle = mock(MediaLifecycleService.class);
+        when(lifecycle.tryWriteRuntimeProjection(anyLong(), any())).thenAnswer(call -> {
+            ((Runnable) call.getArgument(1)).run();
+            return true;
+        });
+        AgentCheckpointService service = new AgentCheckpointService(redis, json,
+                mock(AgentCheckpointRepository.class), lifecycle);
+
+        var error = assertThrows(com.example.server.exception.BusinessException.class,
+                () -> service.saveFeedback(new AgentFeedback(7L, "goal", "GENERAL", 1,
+                        null, null, null, List.of(), null, null, null)));
+        assertEquals(com.example.server.common.ErrorCode.SERVICE_UNAVAILABLE, error.errorCode());
+        assertEquals("FEEDBACK_UNSAVED", error.reason());
+    }
+
+    @Test
+    void revisionInputIsBoundToTheAdmissionThatStagedIt() throws Exception {
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        AgentCheckpointRepository repository = mock(AgentCheckpointRepository.class);
+        MediaLifecycleService lifecycle = mock(MediaLifecycleService.class);
+        doAnswer(call -> { ((Runnable) call.getArgument(1)).run(); return null; })
+                .when(lifecycle).writeRuntimeProjection(anyLong(), any());
+        AgentCheckpointService service =
+                new AgentCheckpointService(redis, new ObjectMapper(), repository, lifecycle);
+        AgentState.AgentPlan plan = new AgentState.AgentPlan("重新审查", List.of("核验第一条结论"));
+
+        service.stageRevision(7L, "审查视频", AnalysisMode.REVIEW, plan, "admission-1",
+                "原目标", AnalysisMode.LEARNING);
+
+        ArgumentCaptor<Object> staged = ArgumentCaptor.forClass(Object.class);
+        verify(repository).writeStandalone(eq(7L), anyString(), anyString(), eq("revision"),
+                eq(TaskStage.REVISION_PENDING), staged.capture());
+        when(repository.readLocked(anyLong(), anyString(), any(Class.class)))
+                .thenReturn(staged.getValue());
+
+        assertFalse(service.beginStagedRevision(7L, "审查视频", AnalysisMode.REVIEW,
+                "admission-2", null));
+        verify(repository, never()).deleteByPrefix(anyLong(), anyString());
+
+        assertTrue(service.beginStagedRevision(7L, "审查视频", AnalysisMode.REVIEW,
+                "admission-2", "admission-1"));
         verify(repository).deleteByPrefix(eq(7L), anyString());
-        verify(repository).write(
-                eq(7L), anyString(), anyString(), anyString(), eq("plan"),
-                eq(TaskStage.PLAN_COMPLETED), eq(plan));
-        verify(repository).writeStandalone(
-                eq(7L), anyString(), anyString(), eq("revision"),
-                eq(TaskStage.REVISION_APPLIED), any());
+        ArgumentCaptor<Object> applied = ArgumentCaptor.forClass(Object.class);
+        verify(repository).writeStandalone(eq(7L), anyString(), anyString(), eq("revision"),
+                eq(TaskStage.REVISION_APPLIED), applied.capture());
+        String serialized = new ObjectMapper().writeValueAsString(applied.getValue());
+        assertTrue(serialized.contains("admission-1"));
+        assertTrue(serialized.contains("原目标"));
     }
 }

@@ -1,5 +1,6 @@
 package com.example.server.service;
 
+import com.example.server.dto.AgentFeedback;
 import com.example.server.dto.AnalysisMode;
 import com.example.server.dto.AnalysisTaskMsg;
 import com.example.server.entity.MediaFile;
@@ -18,6 +19,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -27,6 +29,7 @@ class AnalysisDispatchServiceTest {
     private final RocketMQTemplate mq = mock(RocketMQTemplate.class);
     private final MediaService media = mock(MediaService.class);
     private final AgentCheckpointService checkpoints = mock(AgentCheckpointService.class);
+    private final AiService ai = mock(AiService.class);
     private AnalysisWorkService work;
     private AnalysisDispatchService dispatch;
 
@@ -48,7 +51,7 @@ class AnalysisDispatchServiceTest {
         var limiter = mock(RRateLimiter.class);
         when(redisson.getRateLimiter(anyString())).thenReturn(limiter);
         when(limiter.tryAcquire()).thenReturn(true);
-        dispatch = new AnalysisDispatchService(mock(AiService.class), media, mq, redisson,
+        dispatch = new AnalysisDispatchService(ai, media, mq, redisson,
                 mock(TaskEventService.class), work, checkpoints, "analysis");
     }
 
@@ -99,6 +102,37 @@ class AnalysisDispatchServiceTest {
         var row = new MediaFile();
         row.setId(id);
         row.setUserId(1L);
+        row.setFixedMaterialsFingerprint("fingerprint");
         return row;
+    }
+
+    @Test
+    void staleReportIdentityRejectsRevisionBeforeStagingAndDispatch() {
+        var accepted = new SendResult();
+        accepted.setSendStatus(SendStatus.SEND_OK);
+        AnalysisTaskMsg[] sent = new AnalysisTaskMsg[1];
+        when(mq.syncSend(eq("analysis"), any(Message.class), eq(3_000L))).thenAnswer(call -> {
+            sent[0] = (AnalysisTaskMsg) ((Message<?>) call.getArgument(1)).getPayload();
+            return accepted;
+        });
+        assertEquals(AnalysisDispatchService.SubmissionResult.ACCEPTED,
+                dispatch.submit(mediaRow(7L), "goal", null, AnalysisMode.GENERAL));
+        var execution = work.claim(sent[0], () -> {});
+        work.bindInput(execution, "fingerprint");
+        work.completeWithSummary(execution, () -> 1L);
+        String completed = work.reportCompletionId(7L, "goal", AnalysisMode.GENERAL);
+        assertNotNull(completed);
+        var feedback = new AgentFeedback(7L, "goal", "GENERAL", null,
+                null, null, null, List.of("task"), null, null, null);
+
+        var error = assertThrows(com.example.server.exception.BusinessException.class,
+                () -> dispatch.submit(mediaRow(7L), "goal", feedback, AnalysisMode.GENERAL, "stale"));
+        assertEquals("REPORT_CHANGED", error.reason());
+        verify(mq, times(1)).syncSend(eq("analysis"), any(Message.class), eq(3_000L));
+        verify(ai, never()).stageRevision(any(), any(), anyString());
+
+        assertEquals(AnalysisDispatchService.SubmissionResult.ACCEPTED,
+                dispatch.submit(mediaRow(7L), "goal", feedback, AnalysisMode.GENERAL, completed));
+        verify(ai).stageRevision(eq(feedback), eq(AnalysisMode.GENERAL), anyString());
     }
 }

@@ -363,3 +363,159 @@ test('a late follow-up from the previous plan cannot append to a revision of the
   assert.equal(workspace.sidebar.value.followUpLoading, false)
   assert.equal(workspace.sidebar.value.rerunLoading, false)
 })
+
+test('follow-up uses the completed report identity and keeps the report separate from Q&A', async () => {
+  let followUpUrl = ''
+  globalThis.fetch = async url => {
+    if (url.startsWith('/analysis/analysis-scopes')) return json({ items: [storedScope], hasMore: false })
+    if (url.startsWith('/analysis/analysis-status')) {
+      return json({ state: 'COMPLETED', result: '原始报告', completionId: 'r1' })
+    }
+    if (url.startsWith('/analysis/follow-up')) {
+      followUpUrl = url
+      return json('追问回答')
+    }
+    return json(null)
+  }
+  const workspace = setup()
+  await workspace.openAgent(item)
+  assert.equal(workspace.sidebar.value.reportCompletionId, 'r1')
+
+  workspace.sidebar.value.followUp = '还有哪些风险？'
+  await workspace.submitFollowUp()
+
+  const params = new URL(followUpUrl, 'http://test').searchParams
+  assert.equal(params.get('completionId'), 'r1')
+  // 追问不得改写正式报告正文，导出仍只依赖 sidebar.content。
+  assert.equal(workspace.sidebar.value.content, '原始报告')
+  assert.deepEqual(workspace.sidebar.value.followUpMessages, [
+    { question: '还有哪些风险？', answer: '追问回答' }
+  ])
+  assert.equal(workspace.sidebar.value.followUp, '')
+})
+
+test('a follow-up whose history could not be saved still appends the answer and shows a notice', async () => {
+  globalThis.fetch = async url => {
+    if (url.startsWith('/analysis/analysis-scopes')) return json({ items: [storedScope], hasMore: false })
+    if (url.startsWith('/analysis/analysis-status')) {
+      return json({ state: 'COMPLETED', result: '报告', completionId: 'r1' })
+    }
+    if (url.startsWith('/analysis/follow-up')) {
+      return Response.json({
+        code: 0, message: 'success', reason: 'FOLLOW_UP_HISTORY_UNSAVED', data: '离线回答'
+      })
+    }
+    return json(null)
+  }
+  const workspace = setup()
+  await workspace.openAgent(item)
+  workspace.sidebar.value.followUp = '记录会保存吗？'
+  await workspace.submitFollowUp()
+  assert.deepEqual(workspace.sidebar.value.followUpMessages, [
+    { question: '记录会保存吗？', answer: '离线回答' }
+  ])
+  assert.equal(workspace.sidebar.value.followUpNotice, '回答已生成，但对话记录未保存')
+})
+
+test('a report-changed follow-up failure keeps the answer out and asks the user to refresh', async () => {
+  globalThis.fetch = async url => {
+    if (url.startsWith('/analysis/analysis-scopes')) return json({ items: [storedScope], hasMore: false })
+    if (url.startsWith('/analysis/analysis-status')) {
+      return json({ state: 'COMPLETED', result: '原报告', completionId: 'r1' })
+    }
+    if (url.startsWith('/analysis/follow-up')) {
+      return Response.json({
+        code: 40900, message: '报告已更新，请刷新后重试', reason: 'REPORT_CHANGED'
+      }, { status: 409 })
+    }
+    return json(null)
+  }
+  const workspace = setup()
+  await workspace.openAgent(item)
+  workspace.sidebar.value.followUp = '新问题'
+  await workspace.submitFollowUp()
+  assert.deepEqual(workspace.sidebar.value.followUpMessages, [])
+  assert.equal(workspace.sidebar.value.content, '原报告')
+  assert.equal(workspace.sidebar.value.followUpNotice, '报告已更新，请刷新后重试')
+  assert.equal(workspace.sidebar.value.followUpLoading, false)
+})
+
+test('a revision sends the completion identity and a report-changed conflict preserves the report', async () => {
+  let reviseUrl = ''
+  globalThis.fetch = async url => {
+    if (url.startsWith('/analysis/analysis-scopes')) return json({ items: [storedScope], hasMore: false })
+    if (url.startsWith('/analysis/analysis-status')) {
+      return json({ state: 'COMPLETED', result: '待修订报告', completionId: 'r1' })
+    }
+    if (url.startsWith('/analysis/agent-revise')) {
+      reviseUrl = url
+      return Response.json({
+        code: 40900, message: '报告已更新，请刷新后重试', reason: 'REPORT_CHANGED'
+      }, { status: 409 })
+    }
+    return json(null)
+  }
+  const workspace = setup()
+  await workspace.openAgent(item)
+  workspace.sidebar.value.plan = { tasks: ['旧任务'] }
+  workspace.sidebar.value.planDraft = ['新任务']
+  await workspace.rerunWithPlan()
+  assert.equal(new URL(reviseUrl, 'http://test').searchParams.get('completionId'), 'r1')
+  assert.deepEqual(workspace.sidebar.value.plan, { tasks: ['旧任务'] })
+  assert.equal(workspace.sidebar.value.content, '待修订报告')
+  assert.equal(workspace.sidebar.value.rerunLoading, false)
+})
+
+test('a revision follows the effective scope returned by the server', async () => {
+  globalThis.fetch = async url => {
+    if (url.startsWith('/analysis/analysis-scopes')) return json({ items: [storedScope], hasMore: false })
+    if (url.startsWith('/analysis/analysis-status')) {
+      return json({ state: 'COMPLETED', result: '待修订报告', completionId: 'r1' })
+    }
+    if (url.startsWith('/analysis/agent-revise')) {
+      return Response.json({
+        code: 0,
+        message: 'success',
+        data: { mediaId: 7, goal: '修订后的目标', mode: 'LEARNING' }
+      }, { status: 202 })
+    }
+    return json(null)
+  }
+  const workspace = setup()
+  await workspace.openAgent(item)
+  workspace.sidebar.value.plan = { tasks: ['旧任务'] }
+  workspace.sidebar.value.planDraft = ['新任务']
+  await workspace.rerunWithPlan()
+
+  assert.equal(workspace.sidebar.value.goal, '修订后的目标')
+  assert.equal(workspace.sidebar.value.analysisMode, 'LEARNING')
+  assert.equal(workspace.starts.at(-1)[2], 'LEARNING:修订后的目标')
+})
+
+test('a new completion on the same scope clears the previous conversation', async () => {
+  globalThis.fetch = async url => {
+    if (url.startsWith('/analysis/analysis-scopes')) return json({ items: [storedScope], hasMore: false })
+    if (url.startsWith('/analysis/analysis-status')) {
+      return json({ state: 'COMPLETED', result: '第一版报告', completionId: 'r1' })
+    }
+    if (url.startsWith('/analysis/follow-up')) return json('第一版回答')
+    if (url.startsWith('/analysis/agent-revise')) return json(null)
+    return json(null)
+  }
+  const workspace = setup()
+  await workspace.openAgent(item)
+  workspace.sidebar.value.followUp = '第一版问题'
+  await workspace.submitFollowUp()
+  assert.equal(workspace.sidebar.value.followUpMessages.length, 1)
+
+  workspace.sidebar.value.plan = { tasks: ['旧任务'] }
+  workspace.sidebar.value.planDraft = ['新任务']
+  await workspace.rerunWithPlan()
+  const onEvent = workspace.starts[0][4]
+  await onEvent({ state: 'PROCESSING', stage: 'EXECUTOR', message: '分析中', version: 1 })
+  assert.equal(workspace.sidebar.value.reportCompletionId, null)
+  await onEvent({ state: 'COMPLETED', result: '第二版报告', completionId: 'r2', version: 2 })
+  assert.equal(workspace.sidebar.value.reportCompletionId, 'r2')
+  assert.deepEqual(workspace.sidebar.value.followUpMessages, [])
+  assert.equal(workspace.sidebar.value.content, '第二版报告')
+})

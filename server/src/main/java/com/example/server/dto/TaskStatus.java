@@ -3,15 +3,27 @@ package com.example.server.dto;
 import java.time.Instant;
 
 public record TaskStatus(State state, String result, String message, TaskStage stage,
-                         String dispatchDeadline, String reason, long version) {
+                         String dispatchDeadline, String reason, long version, String completionId) {
+
+    public TaskStatus(State state, String result, String message, TaskStage stage,
+                      String dispatchDeadline, String reason, long version) {
+        this(state, result, message, stage, dispatchDeadline, reason, version, null);
+    }
 
     public TaskStatus(State state, String result, String message) {
-        this(state, result, message, null, null, null, 0);
+        this(state, result, message, null, null, null, 0, null);
     }
 
     public TaskStatus project(TaskStage stage, Long deadline, String reason, long version) {
         return new TaskStatus(state, result, message, stage,
-                deadline == null ? null : Instant.ofEpochMilli(deadline).toString(), reason, version);
+                deadline == null ? null : Instant.ofEpochMilli(deadline).toString(), reason, version,
+                completionId);
+    }
+
+    /** 附加已提交报告的身份，只有完成状态携带。 */
+    public TaskStatus withCompletionId(String reportCompletionId) {
+        return new TaskStatus(state, result, message, stage, dispatchDeadline, reason, version,
+                reportCompletionId);
     }
 
     public enum State {

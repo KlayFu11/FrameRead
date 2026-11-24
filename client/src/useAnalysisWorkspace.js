@@ -70,6 +70,9 @@ function createSidebarState() {
     playbackError: '',
     followUp: '',
     followUpLoading: false,
+    followUpMessages: [],
+    followUpNotice: '',
+    reportCompletionId: null,
     evidenceQuery: '',
     evidenceLoading: false,
     evidenceResults: [],
@@ -112,6 +115,11 @@ export function useAnalysisWorkspace({
   const traceStages = computed(() => Object.entries(sidebar.value.trace?.stageDurationMs || {})
     .map(([stage, duration]) => [STAGE_LABELS[stage] || stage, formatDuration(duration)]))
   const renderedMarkdown = computed(() => renderMarkdown(sidebar.value.content))
+  // 问答与正式报告分离：只把追加的答案转成 HTML，报告正文仍由 renderedMarkdown 渲染。
+  const renderedFollowUps = computed(() => sidebar.value.followUpMessages.map(message => ({
+    question: message.question,
+    html: renderMarkdown(message.answer)
+  })))
   const isCurrentWorkspace = (id, type, goal = null, analysisMode = null) => sidebar.value.mediaId === id
     && sidebar.value.type === type
     && (goal === null || sidebar.value.goal === goal)
@@ -144,6 +152,9 @@ export function useAnalysisWorkspace({
     sidebar.value.dispatchDeadline = null
     sidebar.value.streamOffline = false
     sidebar.value.streamRetry = 0
+    sidebar.value.followUpMessages = []
+    sidebar.value.followUpNotice = ''
+    sidebar.value.reportCompletionId = null
   }
 
   const closeSidebar = () => {
@@ -337,6 +348,17 @@ export function useAnalysisWorkspace({
         }
         sidebar.value.dispatchPending = pending
         sidebar.value.dispatchDeadline = queuedDeadline
+        if (status.state === 'COMPLETED') {
+          const completionId = status.completionId || null
+          // 报告完成身份变化（或本轮刚完成）时，上一份报告的追问不再属于这份结果。
+          if (transitioned || completionId !== sidebar.value.reportCompletionId) {
+            sidebar.value.followUpMessages = []
+            sidebar.value.followUpNotice = ''
+          }
+          sidebar.value.reportCompletionId = completionId
+        } else {
+          sidebar.value.reportCompletionId = null
+        }
         if (isActiveStatus(status)) {
           const runningMessage = type === 'ai' ? '分析进行中' : '文字提取进行中'
           sidebar.value.statusMessage = status.message || (pending ? DISPATCH_PENDING_MESSAGE : runningMessage)
@@ -548,6 +570,9 @@ export function useAnalysisWorkspace({
       feedbackLoading: false,
       followUp: '',
       followUpLoading: false,
+      followUpMessages: [],
+      followUpNotice: '',
+      reportCompletionId: null,
       evidenceQuery: '',
       evidenceLoading: false,
       evidenceResults: [],
@@ -568,6 +593,7 @@ export function useAnalysisWorkspace({
 
       if (status.state === 'COMPLETED') {
         panel.content = status.result || ''
+        panel.reportCompletionId = status.completionId || null
         panel.statusMessage = status.reason === 'ANALYSIS_DISPATCH_EXPIRED' ? RESTORED_REPORT_MESSAGE : ''
         panel.loading = false
         await refreshAgentMeta(id, goal, true, analysisMode)
@@ -684,6 +710,7 @@ export function useAnalysisWorkspace({
     Object.assign(sidebar.value, {
       plan: null, trace: null, evaluation: null, feedback: null,
       followUp: '', followUpLoading: false, feedbackLoading: false,
+      followUpMessages: [], followUpNotice: '', reportCompletionId: null,
       editingPlan: false, planDraft: [], rerunLoading: false
     })
     if (demoMode) {
@@ -732,6 +759,9 @@ export function useAnalysisWorkspace({
     sidebar.value.error = ''
     sidebar.value.dispatchPending = false
     sidebar.value.dispatchDeadline = null
+    sidebar.value.reportCompletionId = null
+    sidebar.value.followUpMessages = []
+    sidebar.value.followUpNotice = ''
   }
 
   const startPlanEdit = () => {
@@ -778,9 +808,14 @@ export function useAnalysisWorkspace({
     const mediaId = sidebar.value.mediaId
     const goal = sidebar.value.goal
     const analysisMode = sidebar.value.analysisMode || 'GENERAL'
+    let reportChanged = false
     sidebar.value.rerunLoading = true
     try {
       const reviseParams = new URLSearchParams({ mode: analysisMode })
+      // 报告完成身份用于识别修订期间报告是否已被新一轮分析替换。
+      if (mediaId && sidebar.value.reportCompletionId) {
+        reviseParams.set('completionId', sidebar.value.reportCompletionId)
+      }
       const response = await mediaRequest(mediaId, `/analysis/agent-revise?${reviseParams}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -794,13 +829,30 @@ export function useAnalysisWorkspace({
       const message = await response.text()
       const pending = response.status === 500 && response.reason === 'ANALYSIS_DISPATCH_UNKNOWN'
       const existing = response.status === 409 && response.reason === 'ANALYSIS_ACTIVE'
+      reportChanged = response.status === 409 && response.reason === 'REPORT_CHANGED'
+      if (reportChanged) throw new Error(message || '报告已更新，请刷新后重试')
       if (!response.ok && !pending && !existing) throw new Error(message || '重新提交失败')
       const admission = pending ? await response.json() : null
+      // 服务端返回有效修订作用域；目标未改变时与本地一致。
+      const effective = response.ok || existing ? await response.json().catch(() => null) : null
+      const effectiveGoal = effective?.goal || goal
+      const effectiveMode = effective?.mode || analysisMode
       if (!isCurrentSession()) return
-      if (isCurrent() && isCurrentWorkspace(mediaId, 'ai', goal, analysisMode)) {
+      const sameWorkspace = isCurrent() && isCurrentWorkspace(mediaId, 'ai', goal, analysisMode)
+      if (sameWorkspace) {
+        if (effectiveGoal !== goal) {
+          sidebar.value.goal = effectiveGoal
+          saveGoalDraft(mediaId, effectiveGoal)
+        }
+        if (effectiveMode !== analysisMode) {
+          sidebar.value.analysisMode = effectiveMode
+          saveModeDraft(mediaId, effectiveMode)
+        }
         sidebar.value.plan = response.ok ? { ...sidebar.value.plan, tasks } : null
         cancelPlanEdit()
         sidebar.value.content = ''
+        sidebar.value.reportCompletionId = null
+        sidebar.value.followUpNotice = ''
         metadataRequestVersion += 1
         sidebar.value.trace = null
         sidebar.value.evaluation = null
@@ -811,12 +863,18 @@ export function useAnalysisWorkspace({
         sidebar.value.streamOffline = false
         sidebar.value.streamRetry = 0
       }
-      startTaskStream(mediaId, 'ai', goal, analysisMode, pending ? {
+      startTaskStream(mediaId, 'ai', effectiveGoal, effectiveMode, pending ? {
         state: 'QUEUED', stage: DISPATCH_PENDING, message: message || DISPATCH_PENDING_MESSAGE,
         dispatchDeadline: admission?.dispatchDeadline
       } : null)
     } catch (error) {
       if (isCurrent() && isCurrentWorkspace(mediaId, 'ai', goal, analysisMode)) {
+        if (reportChanged) {
+          // 报告已被新一轮完成替换，本地计划与正文都不能当作仍属于当前修订。
+          sidebar.value.loading = false
+          sidebar.value.statusMessage = ''
+          sidebar.value.rerunLoading = false
+        }
         showMessage(error.message || '重新提交失败', true)
       }
     } finally {
@@ -829,8 +887,12 @@ export function useAnalysisWorkspace({
     const question = sidebar.value.followUp.trim()
     if (!question || sidebar.value.followUpLoading || sidebar.value.loading || sidebar.value.rerunLoading) return
     if (demoMode) {
-      sidebar.value.content += `\n\n## 追问\n${question}\n\n根据 08:42 的讲解，迭代写法使用显式栈保存待访问节点，时间复杂度仍为 O(n)，额外空间复杂度为 O(h)。`
+      sidebar.value.followUpMessages.push({
+        question,
+        answer: '根据 08:42 的讲解，迭代写法使用显式栈保存待访问节点，时间复杂度仍为 O(n)，额外空间复杂度为 O(h)。'
+      })
       sidebar.value.followUp = ''
+      sidebar.value.followUpNotice = ''
       onAnswerAppended()
       return
     }
@@ -838,6 +900,7 @@ export function useAnalysisWorkspace({
     const mediaId = sidebar.value.mediaId
     const goal = sidebar.value.goal
     const analysisMode = sidebar.value.analysisMode || 'GENERAL'
+    let response = null
     sidebar.value.followUpLoading = true
     try {
       const params = new URLSearchParams({
@@ -846,17 +909,26 @@ export function useAnalysisWorkspace({
         goal,
         mode: analysisMode
       })
-      const response = await mediaRequest(mediaId, `/analysis/follow-up?${params}`, { method: 'POST' })
+      // 追问绑定当前那份已完成报告；没有媒体或完成身份时不携带，交给后端按当前状态处理。
+      if (mediaId && sidebar.value.reportCompletionId) {
+        params.set('completionId', sidebar.value.reportCompletionId)
+      }
+      response = await mediaRequest(mediaId, `/analysis/follow-up?${params}`, { method: 'POST' })
       const answer = await response.text()
       if (!response.ok) throw new Error(answer || '追问失败')
       if (isCurrent() && isCurrentWorkspace(mediaId, 'ai', goal, analysisMode)) {
-        sidebar.value.content += `\n\n## 追问\n${question}\n\n${answer}`
+        sidebar.value.followUpMessages.push({ question, answer })
         sidebar.value.followUp = ''
-        // 答案追加在长文末尾，主动带用户滚过去，否则会以为“点了没反应”。
+        const historyUnsaved = response.reason === 'FOLLOW_UP_HISTORY_UNSAVED'
+        sidebar.value.followUpNotice = historyUnsaved ? '回答已生成，但对话记录未保存' : ''
+        if (historyUnsaved) showMessage('回答已生成，但对话记录未保存')
+        // 新答案在问答区末尾，主动带用户滚过去，否则会以为“点了没反应”。
         onAnswerAppended()
       }
     } catch (error) {
       if (isCurrent() && isCurrentWorkspace(mediaId, 'ai', goal, analysisMode)) {
+        const reportChanged = response?.status === 409 && response?.reason === 'REPORT_CHANGED'
+        sidebar.value.followUpNotice = reportChanged ? '报告已更新，请刷新后重试' : ''
         showMessage(`❌ ${error.message}`, true)
       }
     } finally {
@@ -1001,6 +1073,7 @@ export function useAnalysisWorkspace({
     analysisModes: ANALYSIS_MODES,
     traceStages,
     renderedMarkdown,
+    renderedFollowUps,
     transcribe,
     closeSidebar,
     openAgent,

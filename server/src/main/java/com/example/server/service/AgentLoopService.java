@@ -3,9 +3,11 @@ package com.example.server.service;
 import com.example.server.dto.AgentState;
 import com.example.server.dto.AnalysisMode;
 import com.example.server.dto.AnalysisResult;
+import com.example.server.dto.ConversationTurn;
 import com.example.server.dto.TaskStatus;
 import com.example.server.dto.TaskStage;
 import com.example.server.dto.VideoContext;
+import com.example.server.dto.VideoEvidenceHit;
 import com.example.server.service.mode.ModeProfile;
 import com.example.server.utils.DeepSeekUtils;
 import org.slf4j.Logger;
@@ -23,6 +25,14 @@ public class AgentLoopService {
 
     private static final Logger log = LoggerFactory.getLogger(AgentLoopService.class);
     private static final int MAX_PLAN_TASKS = 5;
+    private static final String FOLLOW_UP_SYSTEM = """
+            你是长视频分析助手，回答用户对同一视频分析报告的追问。
+            - 能用“视频证据”支持的说法直接陈述，并用 [分:秒] 标注时间；不得编造时间或出处。
+            - 只能由已有上下文推得、但不能直接定位到视频内容的结论标为“推断”。
+            - 视频之外的常识或背景只能标为“片外补充”，并说明它不是视频内容。
+            - 证据不足时直接说明缺少什么，不用片外知识冒充视频事实。
+            - 用 Markdown 输出，内容精炼。
+            """;
 
     private final DeepSeekUtils deepSeekUtils;
     private final LongVideoContextService longVideoContextService;
@@ -550,6 +560,57 @@ public class AgentLoopService {
         if (reason == null) return;
         telemetry.incrementCurrent("budgetTerminations", 1);
         throw new BudgetExceededException(completedStage + " 后终止：" + reason);
+    }
+
+    /**
+     * 追问的独立 Agent 入口：使用已核实的上下文与同源检索证据回答，不产出正式报告结构。
+     * 调用方负责材料预检、对话归属与预算范围。
+     */
+    public String answerFollowUp(VideoContext context,
+                                 String reportMarkdown,
+                                 List<ConversationTurn> history,
+                                 List<VideoEvidenceHit> evidence,
+                                 String question) {
+        StringBuilder prompt = new StringBuilder("视频原始目标：").append(context.userGoal()).append("\n\n");
+        if (reportMarkdown != null && !reportMarkdown.isBlank()) {
+            prompt.append("已有正式报告（只读参考，不代表新证据）：\n")
+                    .append(reportMarkdown.length() > 6_000
+                            ? reportMarkdown.substring(0, 6_000) + "\n（后文已截断）" : reportMarkdown)
+                    .append("\n\n");
+        }
+        if (history != null && !history.isEmpty()) {
+            prompt.append("最近对话：\n");
+            for (ConversationTurn turn : history) {
+                prompt.append("问：").append(turn.question()).append("\n答：").append(turn.answer()).append("\n");
+            }
+            prompt.append('\n');
+        }
+        prompt.append("同源检索证据：\n").append(followUpEvidence(evidence)).append('\n');
+        prompt.append("当前追问：").append(question);
+        return deepSeekUtils.answer("FOLLOW_UP", FOLLOW_UP_SYSTEM, prompt.toString());
+    }
+
+    private String followUpEvidence(List<VideoEvidenceHit> evidence) {
+        if (evidence == null || evidence.isEmpty()) return "未检索到与问题直接相关的视频证据。";
+        StringBuilder result = new StringBuilder();
+        for (int index = 0; index < Math.min(evidence.size(), 5); index++) {
+            VideoEvidenceHit hit = evidence.get(index);
+            result.append(index + 1).append(". [").append(followUpTime(hit.startMs()))
+                    .append('-').append(followUpTime(hit.endMs())).append("] ")
+                    .append(hit.snippet() == null ? "" : hit.snippet()).append('\n');
+            if (hit.transcript() != null && !hit.transcript().isBlank()) {
+                result.append("   语音：").append(hit.transcript()).append('\n');
+            }
+            if (hit.ocrTexts() != null && !hit.ocrTexts().isEmpty()) {
+                result.append("   画面：").append(String.join(" ", hit.ocrTexts())).append('\n');
+            }
+        }
+        return result.toString();
+    }
+
+    private static String followUpTime(long timestampMs) {
+        long seconds = Math.max(0, timestampMs) / 1000;
+        return String.format("%02d:%02d", seconds / 60, seconds % 60);
     }
 
     public static class BudgetExceededException extends IllegalStateException {

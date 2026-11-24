@@ -562,6 +562,17 @@ public class DeepSeekUtils {
         throw new IllegalStateException("Function calling exceeded max rounds: " + stage);
     }
 
+    /** 单轮文本回答（追问入口）：不解析结构化产物，仍受当前 Agent 预算、重试与计量约束。 */
+    public String answer(String stage, String systemPrompt, String userPrompt) {
+        ChatRequest request = ChatRequest.builder()
+                .messages(List.of(
+                        SystemMessage.from(SYSTEM_POLICY + "\n" + systemPrompt),
+                        UserMessage.from(userPrompt)))
+                .build();
+        ChatResponse response = invokeToolModel(stage, request, systemPrompt + "\n" + userPrompt);
+        return response.aiMessage().text();
+    }
+
     private ChatResponse invokeToolModel(String stage, ChatRequest request, String prompt) {
         RuntimeException lastError = null;
         for (int attempt = 0; attempt < MAX_MODEL_ATTEMPTS; attempt++) {
