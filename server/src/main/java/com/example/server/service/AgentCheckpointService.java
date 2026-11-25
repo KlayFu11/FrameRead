@@ -341,11 +341,10 @@ public class AgentCheckpointService {
 
     private void writeProcess(FixedMaterialStore.Execution execution, String goal, AnalysisMode mode,
                               String phase, TaskStage stage, Object value) {
-        analysisWork.withInput(execution, goal, mode, work -> {
+        analysisWork.writeProcessStage(execution, goal, mode, phase, work -> {
             var snapshot = new ProcessSnapshot(execution.admissionId(), execution.executionId(),
                     work.inputFingerprint, objectMapper.valueToTree(value));
             checkpointRepository.writeUncached(execution.mediaId(), processKey(goal, mode, phase), stage, snapshot);
-            return null;
         });
     }
 
@@ -353,9 +352,18 @@ public class AgentCheckpointService {
                               String phase, Class<T> type) {
         var snapshot = checkpointRepository.readUncached(mediaId, processKey(goal, mode, phase),
                 ProcessSnapshot.class);
-        if (snapshot == null || work.inputFingerprint == null || !work.inputFingerprint.equals(snapshot.inputFingerprint())
-                || (!work.admissionId.equals(snapshot.admissionId())
-                    && !java.util.Objects.equals(work.processOriginAdmissionId, snapshot.admissionId()))) return null;
+        if (snapshot == null || work.inputFingerprint == null || !work.inputFingerprint.equals(snapshot.inputFingerprint())) {
+            return null;
+        }
+        // 重放受理按阶段保存可继承的写入者引用；旧记录没有引用时沿用受理/原受理核对。
+        if (work.stageRefs != null && work.stageRefs.containsKey(phase)) {
+            var ref = work.stageRefs.get(phase);
+            return ref.admissionId().equals(snapshot.admissionId())
+                    && ref.executionId().equals(snapshot.executionId())
+                    ? objectMapper.convertValue(snapshot.value(), type) : null;
+        }
+        if (!work.admissionId.equals(snapshot.admissionId())
+                && !java.util.Objects.equals(work.processOriginAdmissionId, snapshot.admissionId())) return null;
         return objectMapper.convertValue(snapshot.value(), type);
     }
 

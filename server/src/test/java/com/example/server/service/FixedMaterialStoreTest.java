@@ -44,6 +44,8 @@ class FixedMaterialStoreTest {
         when(checkpoints.findPayload(eq(42L), anyString())).thenAnswer(c -> records.get(c.getArgument(1)));
         doAnswer(c -> { records.put(c.getArgument(1), c.getArgument(3)); return null; })
                 .when(checkpoints).upsert(eq(42L), anyString(), anyString(), anyString());
+        doAnswer(c -> { records.put(c.getArgument(1), c.getArgument(3)); return null; })
+                .when(checkpoints).upsertDue(eq(42L), anyString(), anyString(), anyString(), any());
         when(media.adoptMaterials(eq(42L), anyString(), anyString(), anyString())).thenAnswer(c -> {
             row.setFixedMaterialsAttemptId(c.getArgument(1));
             row.setFixedMaterialsFingerprint(c.getArgument(2));

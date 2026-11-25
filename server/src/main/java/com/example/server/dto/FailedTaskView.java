@@ -20,6 +20,11 @@ public record FailedTaskView(
         String errorType,
         String errorMessage,
         String status,
+        String replayAdmissionId,
+        String brokerMessageId,
+        String notifyStatus,
+        Integer notifyAttempts,
+        String notifyLastError,
         LocalDateTime createdAt,
         LocalDateTime updatedAt
 ) {
@@ -34,6 +39,11 @@ public record FailedTaskView(
                 task.getErrorType(),
                 task.getErrorMessage(),
                 task.getStatus(),
+                task.getReplayAdmissionId(),
+                task.getBrokerMessageId(),
+                task.getNotifyStatus(),
+                task.getNotifyAttempts(),
+                task.getNotifyLastError(),
                 task.getCreatedAt(),
                 task.getUpdatedAt());
     }

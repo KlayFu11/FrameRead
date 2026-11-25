@@ -12,6 +12,14 @@ const MAX_RECONNECT = 3
 const STAGES = ANALYSIS_STAGES
 const DISPATCH_PENDING = 'DISPATCH_PENDING'
 
+function restoredReportNotice(reason) {
+  if (reason === 'ANALYSIS_DISPATCH_EXPIRED') return '派发确认期限已过，已显示此前的报告'
+  if (reason === 'ANALYSIS_RECOVERY_EXPIRED' || reason === 'ANALYSIS_ATTEMPTS_EXHAUSTED') {
+    return '恢复期限已过，已显示此前的报告'
+  }
+  return ''
+}
+
 const $ = id => document.getElementById(id)
 const els = {
   topStatus: $('top-status'),
@@ -288,7 +296,7 @@ function handleTaskEvent(event) {
     stopStream()
     finishRunning({
       failed: false,
-      notice: event.reason === 'ANALYSIS_DISPATCH_EXPIRED' ? '派发确认期限已过，已显示此前的报告' : '',
+      notice: restoredReportNotice(event.reason),
       text: typeof result === 'string' ? result : JSON.stringify(result, null, 2)
     })
   } else if (state === 'FAILED' || state === 'NOT_STARTED') {
@@ -304,7 +312,10 @@ function handleTaskEvent(event) {
       deadline ? `${deadline} 到期回查` : ''].filter(Boolean).join(' · ')
     setTopStatus('派发待确认')
   } else {
-    const expires = state === 'QUEUED' ? Date.parse(event.dispatchDeadline) : NaN
+    const recheck = state === 'QUEUED'
+      ? (event.dispatchDeadline || event.recoveryDeadline)
+      : event.recoveryDeadline
+    const expires = Date.parse(recheck)
     const deadline = Number.isFinite(expires) ? new Date(expires).toLocaleTimeString() : ''
     const progress = message || (state === 'QUEUED' ? '任务已受理，排队中…' : '分析进行中…')
     els.statusMessage.textContent = deadline ? `${progress} · ${deadline} 到期回查` : progress
@@ -350,7 +361,10 @@ function startStream(mediaId, goal, mode, initialStatus = null, onStatus = () =>
     if (!isActive() || (Number.isFinite(event.version) && event.version < latestVersion)) return false
     latestVersion = event.version ?? latestVersion
     lastStatus = event
-    const expires = event.state === 'QUEUED' ? Date.parse(event.dispatchDeadline) : NaN
+    const recheck = event.state === 'QUEUED'
+      ? (event.dispatchDeadline || event.recoveryDeadline)
+      : event.recoveryDeadline
+    const expires = Date.parse(recheck)
     if (expires !== pendingDeadline) {
       cancelPendingCheck()
       if (Number.isFinite(expires) && expires !== checkedDeadline) {
@@ -360,8 +374,9 @@ function startStream(mediaId, goal, mode, initialStatus = null, onStatus = () =>
           try {
             const status = await requestJson(`/analysis/analysis-status?${params}`, { signal: controller.signal })
             if (!isActive() || pendingDeadline !== expires) return
+            const stillPending = status.state === 'QUEUED' && status.stage === DISPATCH_PENDING
             if (reconnectExhausted && ['QUEUED', 'PROCESSING'].includes(status.state)
-              && (status.state === 'PROCESSING' || Date.parse(status.dispatchDeadline) > expires)) {
+              && !stillPending) {
               startStream(mediaId, goal, mode, status, onStatus)
             } else {
               applyStatus(status)

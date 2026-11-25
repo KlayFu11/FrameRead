@@ -41,6 +41,7 @@ public class RetrievalSnapshotService {
     private final EmbeddingUtils embeddings;
     private final ObjectMapper json;
     private final TransactionTemplate transactions;
+    private final AnalysisCallLedger callLedger;
     @Value("${frameread.retrieval.preparation-ms:600000}") private long preparationMs = 600_000;
     @Value("${frameread.retrieval.version:s5-v1}") private String rulesVersion = "s5-v1";
     @Value("${ai.deepseek.model:unknown}") private String summaryModel = "unknown";
@@ -53,8 +54,20 @@ public class RetrievalSnapshotService {
                                     VideoChunkingService chunking, QdrantVectorStore vectors,
                                     EmbeddingUtils embeddings, ObjectMapper json,
                                     PlatformTransactionManager transactions) {
+        this(media, checkpoints, lifecycle, materials, chunking, vectors, embeddings, json,
+                transactions, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public RetrievalSnapshotService(MediaFileMapper media, AgentCheckpointMapper checkpoints,
+                                    MediaLifecycleService lifecycle, FixedMaterialStore materials,
+                                    VideoChunkingService chunking, QdrantVectorStore vectors,
+                                    EmbeddingUtils embeddings, ObjectMapper json,
+                                    PlatformTransactionManager transactions,
+                                    AnalysisCallLedger callLedger) {
         this.media = media; this.checkpoints = checkpoints; this.lifecycle = lifecycle; this.materials = materials;
         this.chunking = chunking; this.vectors = vectors; this.embeddings = embeddings; this.json = json;
+        this.callLedger = callLedger;
         this.transactions = new TransactionTemplate(transactions);
         this.transactions.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
@@ -330,20 +343,31 @@ public class RetrievalSnapshotService {
                                                            FixedMaterialStore.Execution execution, Work work,
                                                            long callLimit, long tokenLimit, double costLimit) {
         String key = "media:retrieval:usage:" + digest(operation);
+        String admissionId = execution == null ? null : execution.admissionId();
         return new AgentExecutionBudget.BudgetListener() {
-            @Override public void onCall(String category) {
+            @Override public String onCallRegistered(String category) {
+                String callId = UUID.randomUUID().toString();
                 accountingTransaction(() -> {
                     MediaFile row = lifecycle.lockActive(id);
                     if (execution != null) materials.requireExecutionLocked(execution);
                     if (work != null) requireWork(id, row, work);
                     Usage prior = read(id, key, Usage.class);
                     if (prior == null) prior = new Usage(0, 0, 0, 0, 0);
+                    int lost = callLedger == null ? 0 : callLedger.markLost(id, operation);
+                    if (lost > 0) {
+                        prior = new Usage(prior.calls, prior.tokens, prior.cost,
+                                prior.unknown + lost, Math.max(0, prior.pending - lost));
+                    }
                     if (prior.calls >= callLimit || prior.tokens >= tokenLimit
                             || (costLimit > 0 && (prior.cost >= costLimit || prior.unknown > 0 || prior.pending > 0)))
                         throw new AgentExecutionBudget.BudgetExceededException("已耗尽同受理累计预算");
                     save(id, key, new Usage(prior.calls + 1, prior.tokens, prior.cost, prior.unknown, prior.pending + 1));
+                    if (callLedger != null) {
+                        callLedger.register(id, admissionId, operation, category, callId);
+                    }
                     return null;
                 });
+                return callId;
             }
 
             @Override public void onUsage(String category, long tokens, double cost, boolean known) {
@@ -359,6 +383,16 @@ public class RetrievalSnapshotService {
                 // 超限用量也先保存，避免异常回滚后被下一次消费当作未发生。
                 if (total.tokens > tokenLimit || (costLimit > 0 && (total.cost > costLimit || !known)))
                     throw new AgentExecutionBudget.BudgetExceededException("已超出同受理累计用量或费用预算");
+            }
+
+            @Override public void onCallSettled(String callId, String outcome, long tokens,
+                                                double cost, String diagnostic) {
+                if (callLedger == null || callId == null) return;
+                accountingTransaction(() -> {
+                    lifecycle.lockActive(id);
+                    callLedger.settle(callId, outcome, tokens, cost, diagnostic);
+                    return null;
+                });
             }
         };
     }

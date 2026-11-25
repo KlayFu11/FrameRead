@@ -33,6 +33,8 @@ class AnalysisWorkServiceTest {
                 persisted.get(call.getArgument(0) + ":" + call.getArgument(1)));
         doAnswer(call -> persisted.put(call.getArgument(0) + ":" + call.getArgument(1), call.getArgument(3)))
                 .when(rows).upsert(anyLong(), anyString(), anyString(), anyString());
+        doAnswer(call -> persisted.put(call.getArgument(0) + ":" + call.getArgument(1), call.getArgument(3)))
+                .when(rows).upsertDue(anyLong(), anyString(), anyString(), anyString(), any());
         PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
         when(transactions.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
         work = new AnalysisWorkService(mapper, rows, new ObjectMapper(), transactions);

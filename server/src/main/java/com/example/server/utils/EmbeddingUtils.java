@@ -141,9 +141,13 @@ public class EmbeddingUtils {
         } catch (AgentExecutionBudget.DeadlineExceededException e) {
             throw e;
         } catch (Exception e) {
-            if (requestStarted && !usageAccountingStarted) {
-                recordTelemetryUsage(0, 0, false);
-                AgentExecutionBudget.recordUnknown("embedding");
+            if (!usageAccountingStarted) {
+                if (requestStarted) {
+                    recordTelemetryUsage(0, 0, false);
+                    AgentExecutionBudget.recordUnknown("embedding");
+                } else {
+                    AgentExecutionBudget.recordNotSent("embedding");
+                }
             }
             incrementTelemetry("embeddingFailures", 1);
             throw new IllegalStateException("Embedding 生成失败", e);

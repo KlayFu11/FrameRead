@@ -42,6 +42,15 @@ const STAGE_LABELS = {
 const DISPATCH_PENDING = 'DISPATCH_PENDING'
 const DISPATCH_PENDING_MESSAGE = '派发结果待确认，正在核对同一任务'
 const RESTORED_REPORT_MESSAGE = '派发确认期限已过，已显示此前的报告'
+const RECOVERY_REPORT_MESSAGE = '恢复期限已过，已显示此前的报告'
+
+function restoredReportNotice(reason) {
+  if (reason === 'ANALYSIS_DISPATCH_EXPIRED') return RESTORED_REPORT_MESSAGE
+  if (reason === 'ANALYSIS_RECOVERY_EXPIRED' || reason === 'ANALYSIS_ATTEMPTS_EXHAUSTED') {
+    return RECOVERY_REPORT_MESSAGE
+  }
+  return ''
+}
 
 function createSidebarState() {
   return {
@@ -301,8 +310,8 @@ export function useAnalysisWorkspace({
         try {
           const status = await readDispatchStatus(signal)
           if (dispatchChecks.get(checkKey) !== check || signal?.aborted) return
-          if (streamUnavailable && isActiveStatus(status)
-            && (status.state === 'PROCESSING' || Date.parse(status.dispatchDeadline) > expires)) {
+          const stillPending = status.state === 'QUEUED' && status.stage === DISPATCH_PENDING
+          if (streamUnavailable && isActiveStatus(status) && !stillPending) {
             startTaskStream(id, type, goal, resolvedMode, status)
           } else {
             await applyStatus(status, undefined, true)
@@ -330,8 +339,13 @@ export function useAnalysisWorkspace({
       const pending = type === 'ai' && status.stage === DISPATCH_PENDING && status.state === 'QUEUED'
       const transitioned = lastStatus?.state !== status.state || lastStatus?.stage !== status.stage
       lastStatus = status
-      const queuedDeadline = type === 'ai' && status.state === 'QUEUED' ? status.dispatchDeadline : null
-      if (Number.isFinite(Date.parse(queuedDeadline))) scheduleDispatchCheck(queuedDeadline, signal)
+      // 等待恢复的工作没有新的推送时，也要能按恢复期限回查同一作用域。
+      const recheckDeadline = type === 'ai'
+        ? (status.state === 'QUEUED'
+          ? (status.dispatchDeadline || status.recoveryDeadline)
+          : status.recoveryDeadline)
+        : null
+      if (Number.isFinite(Date.parse(recheckDeadline))) scheduleDispatchCheck(recheckDeadline, signal)
       else cancelDispatchCheck()
       if (type === 'ai' && sidebar.value.mediaId === id) {
         const entry = sidebar.value.analysisScopes.find(item => item.goal === goal && item.mode === resolvedMode)
@@ -347,7 +361,7 @@ export function useAnalysisWorkspace({
           sidebar.value.streamRetry = 0
         }
         sidebar.value.dispatchPending = pending
-        sidebar.value.dispatchDeadline = queuedDeadline
+        sidebar.value.dispatchDeadline = recheckDeadline
         if (status.state === 'COMPLETED') {
           const completionId = status.completionId || null
           // 报告完成身份变化（或本轮刚完成）时，上一份报告的追问不再属于这份结果。
@@ -376,7 +390,7 @@ export function useAnalysisWorkspace({
       }
       if (status.state === 'COMPLETED') {
         await refreshMediaList()
-        const notice = status.reason === 'ANALYSIS_DISPATCH_EXPIRED' ? RESTORED_REPORT_MESSAGE : ''
+        const notice = restoredReportNotice(status.reason)
         await finish(status.result || (type === 'ai' ? '分析完成' : ''), false, signal, notice)
       } else if (status.state === 'FAILED') {
         await finish(status.message || '任务执行失败', true, signal)
@@ -594,7 +608,7 @@ export function useAnalysisWorkspace({
       if (status.state === 'COMPLETED') {
         panel.content = status.result || ''
         panel.reportCompletionId = status.completionId || null
-        panel.statusMessage = status.reason === 'ANALYSIS_DISPATCH_EXPIRED' ? RESTORED_REPORT_MESSAGE : ''
+        panel.statusMessage = restoredReportNotice(status.reason)
         panel.loading = false
         await refreshAgentMeta(id, goal, true, analysisMode)
       } else if (isActiveStatus(status)) {

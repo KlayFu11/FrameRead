@@ -128,6 +128,7 @@ class AnalysisScopeDirectoryMysqlIntegrationTest {
         work.action = AnalysisTaskMsg.REVISE_ANALYSIS;
         work.firstClaimUntil = clock.millis() + (beforeDeadline ? 1 : -1);
         work.recoverUntil = clock.millis() + (beforeDeadline ? 1 : -1);
+        work.leaseUntil = claimed && beforeDeadline ? clock.millis() + 1 : 0;
         work.updatedAt = clock.millis() - ageMs;
         checkpoints.upsert(id, AnalysisWorkService.key(goal, mode), stage.name(), json.writeValueAsString(work));
     }

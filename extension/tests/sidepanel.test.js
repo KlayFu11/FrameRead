@@ -308,6 +308,62 @@ test('an unconfirmed dispatch reaches its deadline through a single status reque
   assert.equal(element('result').textContent, '派发待确认已过期')
 })
 
+test('a waiting recovery scope is rechecked at its recovery deadline', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 })
+  const elements = new Map()
+  const element = id => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id) }
+  globalThis.document = { getElementById: element, createElement: () => new Element() }
+  const stored = { authToken: 'session', sourceImportUser: { id: 7 } }
+  globalThis.chrome = {
+    storage: { local: {
+      get: async key => ({ [key]: stored[key] }), set: async values => Object.assign(stored, values)
+    } },
+    tabs: { query: async () => [] }
+  }
+  let postCount = 0
+  let lookupCount = 0
+  let statusUrl = ''
+  const waiting = {
+    state: 'QUEUED', stage: 'RETRYING', message: '等待恢复，将自动接管',
+    recoveryDeadline: '1970-01-01T00:00:01.500Z', version: 1
+  }
+  globalThis.fetch = async url => {
+    if (url.includes('/media/upload-url')) return Response.json({ code: 0, message: 'ok', data: { id: 73 } })
+    if (url.includes('/analysis/ai?')) {
+      postCount++
+      return Response.json({ code: 0, message: 'ok', data: null }, { status: 202 })
+    }
+    if (url.includes('/analysis/analysis-events')) return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(waiting)}\n\n`))
+      }
+    }))
+    if (url.includes('/analysis/analysis-status')) {
+      lookupCount++
+      statusUrl = url
+      return Response.json({
+        code: 0, message: 'ok',
+        data: { state: 'COMPLETED', result: '旧报告', reason: 'ANALYSIS_RECOVERY_EXPIRED', version: 2 }
+      })
+    }
+    throw new Error('unexpected ' + url)
+  }
+  await import('../sidepanel.js?recovery-deadline')
+  await flush()
+  element('video-url').value = 'https://example.com/video'
+  element('goal').value = 'summarize'
+  element('mode').value = 'GENERAL'
+  await element('submit-btn').handlers.get('click')()
+  await flush()
+  assert.equal(lookupCount, 0)
+  t.mock.timers.tick(500)
+  await flush()
+  assert.equal(lookupCount, 1)
+  assert.equal(postCount, 1)
+  assert.equal(new URL(statusUrl).searchParams.get('goal'), 'summarize')
+  assert.equal(new URL(statusUrl).searchParams.get('mode'), 'GENERAL')
+})
+
 test('a saved submission can be reopened in its original scope without importing, routing, or submitting again', async () => {
   const elements = new Map()
   const element = id => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id) }

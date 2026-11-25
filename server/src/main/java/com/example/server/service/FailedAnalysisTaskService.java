@@ -1,100 +1,64 @@
 package com.example.server.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.example.server.common.ErrorCode;
 import com.example.server.dto.AnalysisMode;
 import com.example.server.dto.AnalysisTaskMsg;
+import com.example.server.dto.TaskStage;
 import com.example.server.entity.FailedAnalysisTask;
 import com.example.server.exception.BusinessException;
-import com.example.server.mapper.FailedAnalysisTaskMapper;
 import org.springframework.stereotype.Service;
 
-import java.time.LocalDateTime;
+import java.time.Duration;
 import java.util.List;
-import java.util.NoSuchElementException;
-import java.util.UUID;
-import java.util.regex.Pattern;
 
 @Service
 public class FailedAnalysisTaskService {
 
-    private static final String STATUS_FAILED = "FAILED";
-    /** 毒消息可能连 mediaId 都没有，用哨兵值占位，保证台账可写、管理台可见。 */
-    private static final long UNKNOWN_MEDIA_ID = -1L;
-    private static final Pattern BEARER_SECRET = Pattern.compile(
-            "(?i)(bearer\\s+)[A-Za-z0-9._~+/=-]{8,}");
-    private static final Pattern NAMED_SECRET = Pattern.compile(
-            "(?i)((?:api[-_ ]?key|token|secret)\\s*[=:]\\s*)[^\\s,;]{8,}");
-    private static final Pattern PREFIXED_SECRET = Pattern.compile(
-            "(?i)sk-[A-Za-z0-9_-]{16,}");
+    private static final long REPLAY_CONFIRM_WINDOW_MS =
+            Duration.ofMinutes(5).toMillis();
 
-    private final FailedAnalysisTaskMapper taskMapper;
+    private final FailedAnalysisTaskLedger ledger;
     private final AnalysisDispatchService dispatch;
     private final MediaLifecycleService lifecycle;
+    private final AnalysisWorkService work;
 
-    public FailedAnalysisTaskService(FailedAnalysisTaskMapper taskMapper,
+    public FailedAnalysisTaskService(FailedAnalysisTaskLedger ledger,
                                      AnalysisDispatchService dispatch,
-                                     MediaLifecycleService lifecycle) {
-        this.taskMapper = taskMapper;
+                                     MediaLifecycleService lifecycle,
+                                     AnalysisWorkService work) {
+        this.ledger = ledger;
         this.dispatch = dispatch;
         this.lifecycle = lifecycle;
+        this.work = work;
     }
 
-    public void record(AnalysisTaskMsg message, long attempts, Throwable error) {
-        Throwable root = rootCause(error);
-        FailedAnalysisTask task = new FailedAnalysisTask();
-        // 台账各列都是 NOT NULL，而毒消息恰恰可能缺字段、或 goal 超过列宽。
-        // 这里补占位值并按列宽截断：写台账本身失败的话，失败任务就彻底没有排查抓手了。
-        task.setMediaId(message.getMediaId() == null ? UNKNOWN_MEDIA_ID : message.getMediaId());
-        task.setAction(column(message.getAction(), "UNKNOWN", 32));
-        String mode = message.getMode();
-        task.setMode(column(mode, "UNKNOWN", 32));
-        task.setAdmissionId(recordableAdmission(message));
-        task.setContentHash(column(message.getContentHash(), "unknown", 128));
-        task.setUserGoal(column(message.getUserGoal(), "(消息缺少分析目标)", 500));
-        task.setAttemptCount((int) attempts);
-        task.setErrorType(column(root.getClass().getSimpleName(), "UnknownError", 128));
-        task.setErrorMessage(sanitizeError(root.getMessage()));
-        task.setStatus(STATUS_FAILED);
-        task.setCreatedAt(LocalDateTime.now());
-        task.setUpdatedAt(LocalDateTime.now());
-        taskMapper.insert(task);
+    public Long record(AnalysisTaskMsg message, long attempts, Throwable error, String brokerMessageId) {
+        return ledger.record(message, (int) attempts, error, brokerMessageId);
     }
 
-    private String recordableAdmission(AnalysisTaskMsg message) {
-        String id = message.getAdmissionId();
-        String goal = message.getUserGoal();
-        if (message.getProtocolVersion() != AnalysisWorkService.PROTOCOL || id == null || id.length() != 36
-                || message.getMediaId() == null || !message.hasSupportedAction()
-                || message.getMode() == null || goal == null || goal.isBlank() || goal.length() > 500) return null;
-        try {
-            UUID.fromString(id);
-            AnalysisMode.valueOf(message.getMode());
-            return id;
-        } catch (IllegalArgumentException invalid) {
-            return null;
-        }
-    }
-
-    /** 补齐 NOT NULL 列并截断到列宽，避免台账写入因缺字段或超长而失败。 */
-    private String column(String value, String fallback, int maxLength) {
-        String text = value == null || value.isBlank() ? fallback : value;
-        return text.length() <= maxLength ? text : text.substring(0, maxLength);
+    public Long recordDiagnostic(AnalysisTaskMsg message, String brokerMessageId,
+                                 String errorType, String errorMessage) {
+        return ledger.recordDiagnostic(message, brokerMessageId, errorType, errorMessage);
     }
 
     public List<FailedAnalysisTask> latest() {
-        return taskMapper.selectList(new QueryWrapper<FailedAnalysisTask>()
-                .orderByDesc("id")
-                .last("LIMIT 100"));
+        return ledger.latest();
     }
 
+    /**
+     * 管理员重放只表示受理。已确认重放复用原回执；待确认沿现有派发未知合同；
+     * 只有从未领取且确认窗口届满的旧绑定才可在媒体仍有效时换代。
+     */
     public void replay(Long id) {
-        FailedAnalysisTask task = taskMapper.selectById(id);
-        if (task == null) throw new NoSuchElementException("失败任务不存在");
-        if (!STATUS_FAILED.equals(task.getStatus())) {
+        FailedAnalysisTask task = ledger.require(id);
+        if (FailedAnalysisTaskLedger.STATUS_REQUEUED.equals(task.getStatus())) {
+            lifecycle.requireActive(task.getMediaId());
+            return;
+        }
+        if (!FailedAnalysisTaskLedger.STATUS_FAILED.equals(task.getStatus())) {
             throw new IllegalArgumentException("该失败任务已经重放");
         }
-        if (task.getMediaId() == null || task.getMediaId() == UNKNOWN_MEDIA_ID
+        if (task.getMediaId() == null || task.getMediaId() == FailedAnalysisTaskLedger.UNKNOWN_MEDIA_ID
                 || !AnalysisTaskMsg.isSupportedAction(task.getAction())) {
             throw new IllegalArgumentException("该记录来自非法任务消息，缺少可重放的原始参数");
         }
@@ -103,9 +67,13 @@ public class FailedAnalysisTaskService {
             throw new BusinessException(ErrorCode.CONFLICT, "无法核实原任务受理记录，该失败记录仅供诊断");
         }
         AnalysisMode mode = AnalysisMode.valueOf(task.getMode());
-        var result = dispatch.dispatchReplay(media, task.getUserGoal(), mode, task.getAction(), id, task.getAdmissionId());
+        if (task.getReplayAdmissionId() != null && !keepOrReplaceOldReplay(task, mode)) {
+            return;
+        }
+        var result = dispatch.dispatchReplay(media, task.getUserGoal(), mode, task.getAction(), id,
+                task.getAdmissionId());
         switch (result) {
-            case ACCEPTED -> taskMapper.markRequeued(id);
+            case ACCEPTED, RESULT -> { }
             case DUPLICATE -> throw new BusinessException(ErrorCode.CONFLICT, "相同任务正在处理中");
             case RATE_LIMITED -> throw new BusinessException(ErrorCode.RATE_LIMITED, "任务发起频率过高，请稍后重试");
             case UNKNOWN -> throw new BusinessException(ErrorCode.INTERNAL_ERROR,
@@ -114,24 +82,41 @@ public class FailedAnalysisTaskService {
         }
     }
 
-    private Throwable rootCause(Throwable error) {
-        Throwable current = error;
-        while (current.getCause() != null && current.getCause() != current) {
-            current = current.getCause();
-        }
-        return current;
+    /** @return true 表示已清理旧绑定并需要重新派发；false 表示复用原受理回执。 */
+    private boolean keepOrReplaceOldReplay(FailedAnalysisTask task, AnalysisMode mode) {
+        // 与消费者领取共用媒体行锁，避免确认窗口边界上的重置/领取竞争。
+        return work.underMediaLock(task.getMediaId(), () -> {
+            AnalysisWorkService.Work current = work.current(task.getMediaId(), task.getUserGoal(), mode);
+            long now = work.now();
+            if (current != null && task.getReplayAdmissionId().equals(current.admissionId)) {
+                if (current.stage == TaskStage.COMPLETED) return false;
+                // 重放自身失败后由新的失败行记录；原台账只保留已确认回执。
+                if (current.stage != TaskStage.DEAD_LETTERED) {
+                    if (current.claimed) {
+                        // 已持久领取即已确认；旧台账只复用回执，不替换其执行代次。
+                        return false;
+                    } else if (current.pending()) {
+                        if (now < current.firstClaimUntil) throw dispatchUnknown();
+                    } else {
+                        // 已确认但尚未领取：复用原受理回执，等待消费者接管。
+                        return false;
+                    }
+                }
+            } else {
+                // 工作已被后续受理替换：只有越过原确认窗口且台账仍未确认时才允许清理旧绑定。
+                if (task.getReplayRequestedAt() != null
+                        && now < task.getReplayRequestedAt().atZone(java.time.ZoneId.systemDefault())
+                        .toInstant().toEpochMilli() + REPLAY_CONFIRM_WINDOW_MS) {
+                    throw dispatchUnknown();
+                }
+            }
+            // 条件重置失败说明另一个请求已推进该台账，复用其回执而不是启动第二次执行。
+            return ledger.resetReplayBinding(task.getId(), task.getReplayAdmissionId());
+        });
     }
 
-    private String truncate(String value, int maxLength) {
-        if (value == null || value.length() <= maxLength) return value;
-        return value.substring(0, maxLength);
-    }
-
-    private String sanitizeError(String value) {
-        if (value == null) return null;
-        String sanitized = BEARER_SECRET.matcher(value).replaceAll("$1****");
-        sanitized = NAMED_SECRET.matcher(sanitized).replaceAll("$1****");
-        sanitized = PREFIXED_SECRET.matcher(sanitized).replaceAll("****");
-        return truncate(sanitized, 1_000);
+    private static BusinessException dispatchUnknown() {
+        return new BusinessException(ErrorCode.INTERNAL_ERROR,
+                "派发待确认，请回查任务状态", "ANALYSIS_DISPATCH_UNKNOWN");
     }
 }

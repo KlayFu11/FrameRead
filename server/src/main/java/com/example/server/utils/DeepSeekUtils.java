@@ -452,7 +452,7 @@ public class DeepSeekUtils {
                 }
                 telemetry.modelCall(stage, SYSTEM_POLICY + "\n" + prompt, response,
                         inputPricePerMillion, outputPricePerMillion, started);
-                AgentExecutionBudget.recordUsage(stage,
+                AgentExecutionBudget.recordUsage("model",
                         estimateTokens(SYSTEM_POLICY + "\n" + prompt) + estimateTokens(response),
                         estimatedCost(SYSTEM_POLICY + "\n" + prompt, response),
                         inputPricePerMillion > 0 && outputPricePerMillion > 0);
@@ -497,12 +497,20 @@ public class DeepSeekUtils {
             future = modelCallExecutor.submit(() -> chatModel.chat(request));
         } catch (RejectedExecutionException e) {
             // 供应商未被调用，属于已知零用量，不能记成成本未知。
-            AgentExecutionBudget.recordUsage("model", 0, 0, true);
+            AgentExecutionBudget.recordNotSent("model");
             throw new RetriableException("模型调用线程池繁忙", e);
         }
         try {
             return future.get(timeoutMs, TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
+            // 回执在超时判定后立即到达时按原调用身份结算，而不是伪造未知。
+            if (future.isDone()) {
+                try {
+                    return future.get(0, TimeUnit.MILLISECONDS);
+                } catch (Exception ignored) {
+                    // 继续按失联处理。
+                }
+            }
             future.cancel(true);
             AgentExecutionBudget.recordUnknown("model");
             if (remainingBudgetMs <= modelTimeoutMs) {
@@ -595,7 +603,7 @@ public class DeepSeekUtils {
                 }
                 telemetry.modelCall(stage, prompt, responseText,
                         inputPricePerMillion, outputPricePerMillion, started);
-                AgentExecutionBudget.recordUsage(stage,
+                AgentExecutionBudget.recordUsage("model",
                         estimateTokens(prompt) + estimateTokens(responseText),
                         estimatedCost(prompt, responseText),
                         inputPricePerMillion > 0 && outputPricePerMillion > 0);

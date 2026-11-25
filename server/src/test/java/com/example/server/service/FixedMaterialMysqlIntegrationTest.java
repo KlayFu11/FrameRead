@@ -7,7 +7,9 @@ import com.example.server.dto.FixedMediaMaterials;
 import com.example.server.dto.MediaCleanupResource;
 import com.example.server.entity.MediaFile;
 import com.example.server.exception.BusinessException;
+import com.example.server.entity.FailedAnalysisTask;
 import com.example.server.mapper.AgentCheckpointMapper;
+import com.example.server.mapper.FailedAnalysisTaskMapper;
 import com.example.server.mapper.MediaFileMapper;
 import com.example.server.repository.AgentCheckpointRepository;
 import com.example.server.utils.MinioUtils;
@@ -42,6 +44,7 @@ import static org.mockito.Mockito.mock;
 class FixedMaterialMysqlIntegrationTest {
     @Autowired MediaFileMapper media;
     @Autowired AgentCheckpointMapper checkpoints;
+    @Autowired FailedAnalysisTaskMapper failedMapper;
     @Autowired MediaLifecycleService lifecycle;
     @Autowired PlatformTransactionManager transactions;
     @Autowired ObjectMapper json;
@@ -102,6 +105,7 @@ class FixedMaterialMysqlIntegrationTest {
                 if (row != null) for (var item : lifecycle.manifest(row).items)
                     if ("OBJECT".equals(item.resource.kind())) objects().removeFile(item.resource.reference());
                 jdbc.update("DELETE FROM agent_checkpoints WHERE media_id=?", id);
+                jdbc.update("DELETE FROM failed_analysis_tasks WHERE media_id=?", id);
                 jdbc.update("DELETE FROM media_files WHERE id=?", id);
             }
             for (String key : objectKeys) objects().removeObject(key);
@@ -165,25 +169,32 @@ class FixedMaterialMysqlIntegrationTest {
     }
 
     @Test
-    void terminalFailureKeepsPublicationPendingAcrossServiceRestart() {
+    void terminalFailureKeepsItsNotificationLedgerPendingAcrossServiceRestart() {
         Long id = fixture();
-        var first = new AnalysisWorkService(media, checkpoints, json, transactions);
+        var ledger = new FailedAnalysisTaskLedger(failedMapper);
+        var first = new AnalysisWorkService(media, checkpoints, json, transactions,
+                Clock.systemUTC(), null, ledger);
         var message = new AnalysisTaskMsg(id, AnalysisTaskMsg.START_ANALYSIS, "media", "terminal", "GENERAL");
         first.admit(message, () -> false, () -> {});
         var execution = first.claim(message, () -> {});
-        first.fail(execution, true, false, attempts -> assertEquals(1, attempts));
+        first.fail(execution, true, false, attempts -> {
+            assertEquals(1, attempts);
+            ledger.record(message, attempts, new IllegalStateException("terminal"), "broker-terminal");
+        });
 
-        var restarted = new AnalysisWorkService(media, checkpoints, json, transactions);
+        var restarted = new AnalysisWorkService(media, checkpoints, json, transactions,
+                Clock.systemUTC(), null, ledger);
         assertNull(restarted.claim(message, () -> fail("failed work must not be executed again")));
-        assertTrue(restarted.isDeadLetterPending(message));
-        restarted.markDeadLetterPublished(message);
-        assertFalse(first.isDeadLetterPending(message));
+        FailedAnalysisTask failure = failedMapper.findLatestForAdmission(id, message.getAdmissionId());
+        assertNotNull(failure);
+        assertEquals(FailedAnalysisTaskLedger.NOTIFY_PENDING, failure.getNotifyStatus());
+        assertEquals("broker-terminal", failure.getBrokerMessageId());
 
         var replacement = new AnalysisTaskMsg(id, AnalysisTaskMsg.START_ANALYSIS, "media", "terminal", "GENERAL");
         first.admit(replacement, () -> false, () -> {});
-        restarted.markDeadLetterPublished(message);
-        assertFalse(first.current(id, "terminal", AnalysisMode.GENERAL).deadLetterPublished);
-        assertFalse(first.isDeadLetterPending(message));
+        assertThrows(FixedMaterialStore.AuthorizationRejectedException.class,
+                () -> new AnalysisWorkService(media, checkpoints, json, transactions,
+                        Clock.systemUTC(), null, ledger).claim(message, () -> fail()));
     }
 
     @Test

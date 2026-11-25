@@ -17,12 +17,20 @@ public class FailedAnalysisTask {
     private String action;
     private String mode;
     private String admissionId;
+    private String replayAdmissionId;
+    private LocalDateTime replayRequestedAt;
+    private String brokerMessageId;
     private String contentHash;
     private String userGoal;
     private Integer attemptCount;
     private String errorType;
     private String errorMessage;
     private String status;
+    private String notifyStatus;
+    private Integer notifyAttempts;
+    private LocalDateTime notifyNextAt;
+    private String notifyLastError;
+    private LocalDateTime notifiedAt;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

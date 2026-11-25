@@ -27,12 +27,22 @@ public class AnalysisStatusService {
     @Transactional(readOnly = true)
     public TaskStatus current(Long mediaId, String goal, AnalysisMode mode) {
         var work = workService.current(mediaId, goal, mode);
-        if (work != null && work.active(workService.now())) {
+        long now = workService.now();
+        if (work != null && work.active(now)) {
             if (work.pending()) return TaskStatus.of(TaskStatus.State.QUEUED, "派发待确认")
-                    .project(TaskStage.DISPATCH_PENDING, work.firstClaimUntil, "ANALYSIS_DISPATCH_UNKNOWN", work.version * 2);
-            return TaskStatus.of(work.claimed ? TaskStatus.State.PROCESSING : TaskStatus.State.QUEUED,
-                    statusMessage(work.stage)).project(work.stage,
-                    work.claimed ? null : work.firstClaimUntil, null, work.version * 2);
+                    .project(TaskStage.DISPATCH_PENDING, work.firstClaimUntil, "ANALYSIS_DISPATCH_UNKNOWN",
+                            work.version * 2);
+            if (!work.claimed) {
+                return TaskStatus.of(TaskStatus.State.QUEUED, statusMessage(work.stage))
+                        .project(work.stage, work.firstClaimUntil, null, work.version * 2);
+            }
+            if (work.leaseUntil <= now) {
+                // 仍可接管但当前无有效租约：等待下一次投递或到期收敛。
+                return TaskStatus.of(TaskStatus.State.QUEUED, "等待恢复，将自动接管")
+                        .project(TaskStage.RETRYING, null, work.recoverUntil, null, work.version * 2 + 1);
+            }
+            return TaskStatus.of(TaskStatus.State.PROCESSING, statusMessage(work.stage))
+                    .project(work.stage, null, work.recoverUntil, null, work.version * 2);
         }
         AgentState result = checkpointService.loadResult(mediaId, goal, mode);
         long version = work == null ? 0 : work.version * 2;
@@ -46,9 +56,19 @@ public class AnalysisStatusService {
             return TaskStatus.of(TaskStatus.State.FAILED, "派发期限已过，未开始执行")
                     .project(TaskStage.DISPATCH_EXPIRED, null, "ANALYSIS_DISPATCH_EXPIRED", version + 1);
         }
+        String terminalReason = work == null ? null : work.terminalReason;
         if (result != null && result.result() != null) {
-            return TaskStatus.completed(result).project(TaskStage.COMPLETED, null, null, version)
+            String reason = terminalReason;
+            if (reason == null && work != null && work.claimed
+                    && work.stage != null && !work.stage.terminal()) {
+                reason = "ANALYSIS_RECOVERY_EXPIRED";
+            }
+            // 时间触发的等待恢复使用 +1，终态/过期原因使用 +2，二者不与普通进度版本混同。
+            TaskStatus completed = TaskStatus.completed(result)
+                    .project(TaskStage.COMPLETED, null, reason,
+                            reason == null ? version : version + 2)
                     .withCompletionId(completionId);
+            return completed;
         }
 
         TaskStage stage = work == null ? checkpointService.loadStage(mediaId, goal, mode) : work.stage;
@@ -57,10 +77,13 @@ public class AnalysisStatusService {
                     .project(stage, null, "ANALYSIS_BUDGET_EXHAUSTED", version);
         }
         if (stage == TaskStage.FAILED || stage == TaskStage.DEAD_LETTERED) {
-            return TaskStatus.of(TaskStatus.State.FAILED, "分析失败，请稍后重试").project(stage, null, null, version);
+            return TaskStatus.of(TaskStatus.State.FAILED, "分析失败，请稍后重试")
+                    .project(stage, null, terminalReason, version);
         }
-        if (work != null) return TaskStatus.of(TaskStatus.State.FAILED, "分析恢复期限已过")
-                .project(TaskStage.FAILED, null, "ANALYSIS_RECOVERY_EXPIRED", version + 1);
+        if (work != null) {
+            return TaskStatus.of(TaskStatus.State.FAILED, "分析恢复期限已过")
+                    .project(TaskStage.FAILED, null, "ANALYSIS_RECOVERY_EXPIRED", version + 2);
+        }
         return TaskStatus.of(TaskStatus.State.NOT_STARTED, "尚未提交分析任务");
     }
 

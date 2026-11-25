@@ -18,8 +18,12 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.time.LocalDateTime;
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -31,9 +35,11 @@ import java.util.function.Supplier;
 public class AnalysisWorkService {
     static final String PREFIX = "work:";
     public static final int PROTOCOL = 2;
+    public static final int MAX_ATTEMPTS = 3;
     private static final long FIRST_CLAIM_MS = Duration.ofMinutes(5).toMillis();
     private static final long RECOVERY_MS = Duration.ofHours(6).toMillis();
     private static final long LEASE_MS = Duration.ofSeconds(120).toMillis();
+    private static final String[] INHERITABLE_PHASES = {"plan", "criticState"};
 
     private final MediaFileMapper media;
     private final AgentCheckpointMapper checkpoints;
@@ -41,31 +47,48 @@ public class AnalysisWorkService {
     private final TransactionTemplate transactions;
     private final Clock clock;
     private final AnalysisBudgetSettings budget;
+    private final FailedAnalysisTaskLedger failures;
+    private final AnalysisCallLedger calls;
 
     @Autowired
     public AnalysisWorkService(MediaFileMapper media, AgentCheckpointMapper checkpoints, ObjectMapper json,
-                               PlatformTransactionManager manager, AnalysisBudgetSettings budget) {
-        this(media, checkpoints, json, manager, Clock.systemUTC(), budget);
+                               PlatformTransactionManager manager, AnalysisBudgetSettings budget,
+                               FailedAnalysisTaskLedger failures, AnalysisCallLedger calls) {
+        this(media, checkpoints, json, manager, Clock.systemUTC(), budget, failures, calls);
     }
 
     AnalysisWorkService(MediaFileMapper media, AgentCheckpointMapper checkpoints, ObjectMapper json,
                         PlatformTransactionManager manager) {
-        this(media, checkpoints, json, manager, Clock.systemUTC(), null);
+        this(media, checkpoints, json, manager, Clock.systemUTC(), null, null, null);
     }
 
     AnalysisWorkService(MediaFileMapper media, AgentCheckpointMapper checkpoints, ObjectMapper json,
                         PlatformTransactionManager manager, Clock clock) {
-        this(media, checkpoints, json, manager, clock, null);
+        this(media, checkpoints, json, manager, clock, null, null, null);
     }
 
     AnalysisWorkService(MediaFileMapper media, AgentCheckpointMapper checkpoints, ObjectMapper json,
                         PlatformTransactionManager manager, Clock clock, AnalysisBudgetSettings budget) {
+        this(media, checkpoints, json, manager, clock, budget, null, null);
+    }
+
+    AnalysisWorkService(MediaFileMapper media, AgentCheckpointMapper checkpoints, ObjectMapper json,
+                        PlatformTransactionManager manager, Clock clock, AnalysisBudgetSettings budget,
+                        FailedAnalysisTaskLedger failures) {
+        this(media, checkpoints, json, manager, clock, budget, failures, null);
+    }
+
+    AnalysisWorkService(MediaFileMapper media, AgentCheckpointMapper checkpoints, ObjectMapper json,
+                        PlatformTransactionManager manager, Clock clock, AnalysisBudgetSettings budget,
+                        FailedAnalysisTaskLedger failures, AnalysisCallLedger calls) {
         this.media = media;
         this.checkpoints = checkpoints;
         this.json = json;
         this.transactions = new TransactionTemplate(manager);
         this.clock = clock;
         this.budget = budget;
+        this.failures = failures;
+        this.calls = calls;
     }
 
     public Work current(Long mediaId, String goal, AnalysisMode mode) {
@@ -80,6 +103,11 @@ public class AnalysisWorkService {
 
     public long now() {
         return clock.millis();
+    }
+
+    /** 到期扫描与写入共用数据库会话所在的本地时间口径。 */
+    public LocalDateTime localNow() {
+        return LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(now()), java.time.ZoneId.systemDefault());
     }
 
     public Admission admit(AnalysisTaskMsg message, Supplier<Boolean> resultApplicable, Runnable onAdmission) {
@@ -97,8 +125,10 @@ public class AnalysisWorkService {
             Work previous = load(message.getMediaId(), key);
             Admission decision = assess(message, previous, resultApplicable);
             if (decision != Admission.CREATED) return decision;
-            requireExpectedReport(message.getMediaId(), expectedReport);
             long now = now();
+            // 新受理替换满足终结条件但尚未收敛的旧工作前，先在同一事务内留下失败事实。
+            terminalizeIfDue(message.getMediaId(), previous, now);
+            requireExpectedReport(message.getMediaId(), expectedReport);
             Work work = new Work();
             work.goal = message.getUserGoal();
             work.mode = mode;
@@ -118,10 +148,17 @@ public class AnalysisWorkService {
                 work.completionSequence = previous.completionSequence;
                 work.completionId = previous.completionId;
             }
+            if (message.isRevision()) {
+                work.revisionOriginAdmissionId = work.admissionId;
+            }
             if (previous != null && message.getFailedTaskId() != null) {
                 work.processOriginAdmissionId = previous.admissionId.equals(message.getPriorAdmissionId())
                         ? previous.admissionId : previous.processOriginAdmissionId;
                 work.revisionApplied = previous.revisionApplied;
+                if (message.isRevision()) {
+                    work.revisionOriginAdmissionId = revisionOrigin(message, previous);
+                }
+                inheritStageRefs(message, work, previous);
             }
             // 受理 ID 必须在同事务的受理钩子（修订暂存）之前可读，Worker 才能按受理核对修订输入。
             message.setProtocolVersion(PROTOCOL);
@@ -153,10 +190,13 @@ public class AnalysisWorkService {
                     && Objects.equals(message.getPriorAdmissionId(), previous.priorAdmissionId)
                     && message.getAction().equals(previous.action);
             if (sameReplay) {
-                if (previous.claimed || (previous.active(now()) && previous.stage == TaskStage.QUEUED)) {
-                    return Admission.CONFIRMED;
+                if (previous.stage == TaskStage.COMPLETED) return Admission.CONFIRMED;
+                if (previous.stage == TaskStage.DEAD_LETTERED) return Admission.CREATED;
+                if (previous.active(now())) {
+                    if (previous.claimed || previous.stage == TaskStage.QUEUED) return Admission.CONFIRMED;
+                    return Admission.UNKNOWN;
                 }
-                return previous.active(now()) ? Admission.UNKNOWN : Admission.CREATED;
+                return Admission.CREATED;
             }
             if (previous == null || !Objects.equals(message.getPriorAdmissionId(), previous.admissionId)
                     || !message.getAction().equals(previous.action) || previous.stage != TaskStage.DEAD_LETTERED) {
@@ -173,13 +213,17 @@ public class AnalysisWorkService {
         return locked(message.getMediaId(), () -> {
             String key = key(message.getUserGoal(), AnalysisMode.fromRequest(message.getMode()));
             Work work = load(message.getMediaId(), key);
-            if (!matches(work, message)) return false;
-            if (work.claimed) return true;
+            if (!matches(work, message) || !replayBindingValid(message)) return false;
+            if (work.claimed) {
+                markReplayRequeued(message);
+                return true;
+            }
             if (now() >= work.firstClaimUntil) return false;
             if (brokerConfirmed && work.pending()) {
                 work.stage = TaskStage.QUEUED;
                 save(message.getMediaId(), key, work);
             }
+            if (brokerConfirmed) markReplayRequeued(message);
             return work.stage == TaskStage.QUEUED;
         });
     }
@@ -193,12 +237,16 @@ public class AnalysisWorkService {
             long now = now();
             if (!work.active(now)) throw rejected("EXECUTION_EXPIRED");
             if (work.leaseUntil > now) throw unavailable("EXECUTION_BUSY");
+            if (work.attempts >= MAX_ATTEMPTS) throw new AttemptsExhaustedException();
+            if (!replayBindingValid(message)) throw rejected("EXECUTION_NOT_ADMITTED");
             if (!work.claimed) onFirstClaim.run();
             work.claimed = true;
             work.executionId = UUID.randomUUID().toString();
+            work.attempts++;
             work.leaseUntil = Math.min(work.recoverUntil, now + LEASE_MS);
             work.stage = TaskStage.CONSUMING;
             save(message.getMediaId(), key, work);
+            markReplayRequeued(message);
             return new FixedMaterialStore.Execution(message.getMediaId(), key, work.admissionId,
                     work.executionId, work.recoverUntil, work.budgetPolicy);
         });
@@ -325,35 +373,179 @@ public class AnalysisWorkService {
                         IntConsumer recordTerminal) {
         return locked(execution.mediaId(), () -> {
             Work work = requireLocked(execution);
-            work.failures++;
-            if (budget) work.stage = TaskStage.BUDGET_EXHAUSTED;
-            else if (permanent || work.failures >= 3) {
-                recordTerminal.accept(work.failures);
+            if (budget) {
+                work.stage = TaskStage.BUDGET_EXHAUSTED;
+                work.terminalReason = "ANALYSIS_BUDGET_EXHAUSTED";
+            } else if (permanent || work.attempts >= MAX_ATTEMPTS) {
+                recordTerminal.accept(work.attempts);
                 work.stage = TaskStage.DEAD_LETTERED;
+                work.terminalReason = work.attempts >= MAX_ATTEMPTS
+                        ? "ANALYSIS_ATTEMPTS_EXHAUSTED" : null;
+            } else {
+                work.stage = TaskStage.RETRYING;
             }
-            else work.stage = TaskStage.RETRYING;
+            if (work.stage == TaskStage.DEAD_LETTERED || work.stage == TaskStage.BUDGET_EXHAUSTED) {
+                markLostCalls(execution.mediaId(), work);
+            }
             work.leaseUntil = 0;
             save(execution.mediaId(), execution.scope(), work);
-            return new Failure(work.failures, work.stage == TaskStage.RETRYING);
+            return new Failure(work.attempts, work.stage == TaskStage.RETRYING);
         });
     }
 
-    public boolean isDeadLetterPending(AnalysisTaskMsg message) {
-        Work work = current(message.getMediaId(), message.getUserGoal(), AnalysisMode.fromRequest(message.getMode()));
-        return matches(work, message) && work.stage == TaskStage.DEAD_LETTERED && !work.deadLetterPublished;
+    /**
+     * 第三次尝试结束或恢复期限届满且没有后续投递时，按业务失败路径收敛。
+     * 调用方在失败台账写入后再通知；返回空表示当前不满足收敛条件。
+     */
+    public TerminalConvergence convergeDue(Long mediaId, String key, Consumer<Work> recordTerminal) {
+        return locked(mediaId, () -> {
+            Work work = load(mediaId, key);
+            long now = now();
+            String reason = terminalReason(work, now);
+            if (reason == null) {
+                if (work == null || terminal(work.stage)) checkpoints.clearDue(mediaId, key);
+                return null;
+            }
+            work.stage = TaskStage.DEAD_LETTERED;
+            work.leaseUntil = 0;
+            work.terminalReason = reason;
+            recordTerminal.accept(work);
+            markLostCalls(mediaId, work);
+            save(mediaId, key, work);
+            return new TerminalConvergence(work, reason);
+        });
     }
 
-    public void markDeadLetterPublished(AnalysisTaskMsg message) {
-        Long mediaId = message.getMediaId();
-        String key = key(message.getUserGoal(), AnalysisMode.fromRequest(message.getMode()));
-        locked(mediaId, () -> {
-            Work work = load(mediaId, key);
-            if (matches(work, message) && work.stage == TaskStage.DEAD_LETTERED && !work.deadLetterPublished) {
-                work.deadLetterPublished = true;
-                persist(mediaId, key, work);
+    /** 后续投递只收敛第三/恢复期限已过的受理，不进入业务处理。 */
+    public TerminalConvergence convergeExhausted(AnalysisTaskMsg message, Consumer<Work> recordTerminal) {
+        return locked(message.getMediaId(), () -> {
+            String workKey = key(message.getUserGoal(), AnalysisMode.fromRequest(message.getMode()));
+            Work work = load(message.getMediaId(), workKey);
+            if (!matches(work, message) || work.stage == TaskStage.COMPLETED
+                    || work.stage == TaskStage.DEAD_LETTERED) return null;
+            long now = now();
+            String reason = terminalReason(work, now);
+            if (reason == null) return null;
+            work.stage = TaskStage.DEAD_LETTERED;
+            work.leaseUntil = 0;
+            work.terminalReason = reason;
+            recordTerminal.accept(work);
+            markLostCalls(message.getMediaId(), work);
+            save(message.getMediaId(), workKey, work);
+            return new TerminalConvergence(work, reason);
+        });
+    }
+
+    private void terminalizeIfDue(Long mediaId, Work previous, long now) {
+        if (previous == null || failures == null) return;
+        String reason = terminalReason(previous, now);
+        if (reason == null) return;
+        String key = key(previous.goal, previous.mode);
+        previous.stage = TaskStage.DEAD_LETTERED;
+        previous.leaseUntil = 0;
+        previous.terminalReason = reason;
+        failures.recordRecoveryFailure(mediaId, previous, reason);
+        markLostCalls(mediaId, previous);
+        save(mediaId, key, previous);
+    }
+
+    private void markLostCalls(Long mediaId, Work work) {
+        if (calls != null && work != null) calls.markLostForAdmission(mediaId, work.admissionId);
+    }
+
+    private static boolean terminal(TaskStage stage) {
+        return stage != null && stage.terminal();
+    }
+
+    private String terminalReason(Work work, long now) {
+        if (work == null || work.stage == null || terminal(work.stage)) return null;
+        if (!work.claimed) return null;
+        if (work.attempts >= MAX_ATTEMPTS && work.leaseUntil <= now) {
+            return "ANALYSIS_ATTEMPTS_EXHAUSTED";
+        }
+        if (now >= work.recoverUntil) return "ANALYSIS_RECOVERY_EXPIRED";
+        return null;
+    }
+
+    private String revisionOrigin(AnalysisTaskMsg message, Work previous) {
+        if (previous.revisionOriginAdmissionId != null) return previous.revisionOriginAdmissionId;
+        if (previous.processOriginAdmissionId != null) return previous.processOriginAdmissionId;
+        return message.getPriorAdmissionId() == null ? previous.admissionId : message.getPriorAdmissionId();
+    }
+
+    /**
+     * 重放受理事务分别核验 plan 与 criticState 的写入者身份和输入指纹，
+     * 保存可继承的阶段引用；旧工作没有引用时保留空集合按旧规则核对。
+     */
+    private void inheritStageRefs(AnalysisTaskMsg message, Work work, Work previous) {
+        String fingerprint = sourceFingerprint(message.getMediaId());
+        if (fingerprint == null) return;
+        Set<String> writers = new HashSet<>();
+        if (message.getPriorAdmissionId() != null) writers.add(message.getPriorAdmissionId());
+        if (previous.admissionId != null) writers.add(previous.admissionId);
+        if (previous.processOriginAdmissionId != null) writers.add(previous.processOriginAdmissionId);
+        if (previous.revisionOriginAdmissionId != null) writers.add(previous.revisionOriginAdmissionId);
+        if (previous.stageRefs != null) {
+            previous.stageRefs.values().forEach(ref -> writers.add(ref.admissionId()));
+        }
+        String digest = AnalysisTaskKeys.goalDigest(work.goal, work.mode);
+        for (String phase : INHERITABLE_PHASES) {
+            String payload = checkpoints.findPayload(message.getMediaId(), "process:" + digest + ":" + phase);
+            if (payload == null) continue;
+            StoredStage stored;
+            try {
+                stored = json.readValue(payload, StoredStage.class);
+            } catch (JsonProcessingException invalid) {
+                continue;
             }
+            if (stored == null || stored.admissionId == null || stored.executionId == null
+                    || !fingerprint.equals(stored.inputFingerprint)
+                    || !writers.contains(stored.admissionId)) continue;
+            if (work.stageRefs == null) work.stageRefs = new java.util.HashMap<>();
+            work.stageRefs.put(phase, new StageRef(stored.admissionId, stored.executionId));
+        }
+    }
+
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
+    private record StoredStage(String admissionId, String executionId, String inputFingerprint) { }
+
+    /** Worker 写入可继承阶段时，在同一事务更新写入者引用，避免快照与引用一新一旧。 */
+    public void writeProcessStage(FixedMaterialStore.Execution execution, String goal, AnalysisMode mode,
+                                  String phase, Consumer<Work> write) {
+        locked(execution.mediaId(), () -> {
+            Work work = requireLocked(execution);
+            if (!work.goal.equals(goal) || work.mode != mode || work.inputFingerprint == null
+                    || !work.inputFingerprint.equals(sourceFingerprint(execution.mediaId()))) {
+                throw unavailable("EXECUTION_INPUT_MISMATCH");
+            }
+            write.accept(work);
+            if (work.stageRefs == null) work.stageRefs = new java.util.HashMap<>();
+            work.stageRefs.put(phase, new StageRef(execution.admissionId(), execution.executionId()));
+            persist(execution.mediaId(), execution.scope(), work);
             return null;
         });
+    }
+
+    private void markReplayRequeued(AnalysisTaskMsg message) {
+        if (failures != null && message.getFailedTaskId() != null) {
+            failures.markRequeued(message.getFailedTaskId(), message.getAdmissionId());
+        }
+    }
+
+    private boolean replayBindingValid(AnalysisTaskMsg message) {
+        return failures == null || message.getFailedTaskId() == null
+                || failures.replayBoundTo(message.getFailedTaskId(), message.getAdmissionId());
+    }
+
+    /** 供管理员重放在媒体行锁内复核工作与清理旧重放绑定。 */
+    public <T> T underMediaLock(Long mediaId, Supplier<T> action) {
+        return locked(mediaId, action);
+    }
+
+    /** 消息是否仍对应持久工作记录；仅供毒消息/过时消息诊断，不改变任何工作状态。 */
+    public boolean belongsToCurrentAdmission(AnalysisTaskMsg message) {
+        return matches(current(message.getMediaId(), message.getUserGoal(),
+                AnalysisMode.fromRequest(message.getMode())), message);
     }
 
     public void release(FixedMaterialStore.Execution execution) {
@@ -433,10 +625,24 @@ public class AnalysisWorkService {
 
     private void persist(Long mediaId, String key, Work work) {
         try {
-            checkpoints.upsert(mediaId, key, work.stage.name(), json.writeValueAsString(work));
+            checkpoints.upsertDue(mediaId, key, work.stage.name(), json.writeValueAsString(work),
+                    dueAt(work));
         } catch (JsonProcessingException error) {
             throw new FixedMaterialStore.MaterialCoordinationException("ANALYSIS_WORK_WRITE_FAILED", error);
         }
+    }
+
+    /** 只让需要收敛的工作进入到期扫描，终态与首次未领取过期不占用索引。 */
+    private LocalDateTime dueAt(Work work) {
+        if (work == null || work.stage == null || terminal(work.stage)) return null;
+        long due;
+        if (!work.claimed) return null;
+        if (work.attempts >= MAX_ATTEMPTS) {
+            due = work.leaseUntil > 0 ? Math.min(work.leaseUntil, work.recoverUntil) : now();
+        } else {
+            due = work.recoverUntil;
+        }
+        return LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(due), java.time.ZoneId.systemDefault());
     }
 
     private static FixedMaterialStore.MaterialCoordinationException unavailable(String reason) {
@@ -454,6 +660,18 @@ public class AnalysisWorkService {
 
     public record Failure(int attempts, boolean retry) { }
 
+    /** 一个阶段快照的可继承写入者身份。 */
+    public record StageRef(String admissionId, String executionId) { }
+
+    public record TerminalConvergence(Work work, String reason) { }
+
+    /** 第三次尝试已结束但仍有后续投递时触发，不再进入业务处理。 */
+    public static class AttemptsExhaustedException extends RuntimeException {
+        public AttemptsExhaustedException() {
+            super("三次有效尝试已结束");
+        }
+    }
+
     public static final class Work {
         public String goal;
         public AnalysisMode mode;
@@ -461,6 +679,7 @@ public class AnalysisWorkService {
         public Long failedTaskId;
         public String priorAdmissionId;
         public String processOriginAdmissionId;
+        public String revisionOriginAdmissionId;
         public String admissionId;
         public int configVersion;
         public AnalysisBudgetPolicy budgetPolicy;
@@ -469,14 +688,15 @@ public class AnalysisWorkService {
         public long recoverUntil;
         public boolean claimed;
         public boolean revisionApplied;
-        public boolean deadLetterPublished;
         public String executionId;
         public long leaseUntil;
         public String inputFingerprint;
         public long completionSequence;
         public String completionId;
         public TaskStage stage;
-        public int failures;
+        public String terminalReason;
+        public int attempts;
+        public Map<String, StageRef> stageRefs;
         public long version;
         public long updatedAt;
 
@@ -485,8 +705,7 @@ public class AnalysisWorkService {
         }
 
         boolean active(long now) {
-            if (stage == TaskStage.COMPLETED || stage == TaskStage.BUDGET_EXHAUSTED
-                    || stage == TaskStage.DEAD_LETTERED || stage == TaskStage.FAILED) return false;
+            if (stage != null && stage.terminal()) return false;
             return now < (claimed ? recoverUntil : firstClaimUntil);
         }
     }

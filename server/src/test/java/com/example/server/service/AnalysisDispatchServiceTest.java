@@ -30,6 +30,7 @@ class AnalysisDispatchServiceTest {
     private final MediaService media = mock(MediaService.class);
     private final AgentCheckpointService checkpoints = mock(AgentCheckpointService.class);
     private final AiService ai = mock(AiService.class);
+    private final FailedAnalysisTaskLedger ledger = mock(FailedAnalysisTaskLedger.class);
     private AnalysisWorkService work;
     private AnalysisDispatchService dispatch;
 
@@ -44,6 +45,8 @@ class AnalysisDispatchServiceTest {
                 persisted.get(call.getArgument(0) + ":" + call.getArgument(1)));
         doAnswer(call -> persisted.put(call.getArgument(0) + ":" + call.getArgument(1), call.getArgument(3)))
                 .when(rows).upsert(anyLong(), anyString(), anyString(), anyString());
+        doAnswer(call -> persisted.put(call.getArgument(0) + ":" + call.getArgument(1), call.getArgument(3)))
+                .when(rows).upsertDue(anyLong(), anyString(), anyString(), anyString(), any());
         var transactions = mock(PlatformTransactionManager.class);
         when(transactions.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
         work = new AnalysisWorkService(mapper, rows, new ObjectMapper(), transactions);
@@ -52,7 +55,7 @@ class AnalysisDispatchServiceTest {
         when(redisson.getRateLimiter(anyString())).thenReturn(limiter);
         when(limiter.tryAcquire()).thenReturn(true);
         dispatch = new AnalysisDispatchService(ai, media, mq, redisson,
-                mock(TaskEventService.class), work, checkpoints, "analysis");
+                mock(TaskEventService.class), work, checkpoints, ledger, "analysis");
     }
 
     @Test
@@ -104,6 +107,47 @@ class AnalysisDispatchServiceTest {
         row.setUserId(1L);
         row.setFixedMaterialsFingerprint("fingerprint");
         return row;
+    }
+
+    @Test
+    void replayAdmissionBindsTheLedgerAndPreservesTheOriginalAction() {
+        var first = new AnalysisTaskMsg(7L, AnalysisTaskMsg.START_ANALYSIS, "media-7", "goal",
+                AnalysisMode.GENERAL.name());
+        work.admit(first, () -> false, () -> {});
+        var execution = work.claim(first, () -> {});
+        work.fail(execution, true, false, attempts -> {});
+        when(ledger.bindReplay(eq(4L), anyString())).thenReturn(true);
+        var sent = new SendResult();
+        sent.setSendStatus(SendStatus.SEND_OK);
+        when(mq.syncSend(eq("analysis"), any(Message.class), eq(3_000L))).thenReturn(sent);
+
+        assertEquals(AnalysisDispatchService.SubmissionResult.ACCEPTED,
+                dispatch.dispatchReplay(mediaRow(7L), "goal", AnalysisMode.GENERAL,
+                        AnalysisTaskMsg.START_ANALYSIS, 4L, first.getAdmissionId()));
+
+        verify(ledger).bindReplay(eq(4L), anyString());
+        var replay = work.current(7L, "goal", AnalysisMode.GENERAL);
+        assertEquals(4L, replay.failedTaskId);
+        assertEquals(first.getAdmissionId(), replay.priorAdmissionId);
+        assertEquals(AnalysisTaskMsg.START_ANALYSIS, replay.action);
+    }
+
+    @Test
+    void concurrentReplayBindingLossAbortsAdmissionWithoutDispatch() {
+        var first = new AnalysisTaskMsg(7L, AnalysisTaskMsg.START_ANALYSIS, "media-7", "goal",
+                AnalysisMode.GENERAL.name());
+        work.admit(first, () -> false, () -> {});
+        var execution = work.claim(first, () -> {});
+        work.fail(execution, true, false, attempts -> {});
+        when(ledger.bindReplay(eq(4L), anyString())).thenReturn(false);
+
+        assertThrows(com.example.server.exception.BusinessException.class,
+                () -> dispatch.dispatchReplay(mediaRow(7L), "goal", AnalysisMode.GENERAL,
+                        AnalysisTaskMsg.START_ANALYSIS, 4L, first.getAdmissionId()));
+
+        verify(mq, never()).syncSend(anyString(), any(Message.class), anyLong());
+        assertEquals(com.example.server.dto.TaskStage.DEAD_LETTERED,
+                work.current(7L, "goal", AnalysisMode.GENERAL).stage);
     }
 
     @Test

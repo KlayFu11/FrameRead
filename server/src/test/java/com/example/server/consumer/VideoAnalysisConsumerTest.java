@@ -17,9 +17,11 @@ class VideoAnalysisConsumerTest {
     private final AnalysisWorkService work = mock(AnalysisWorkService.class);
     private final AgentCheckpointService checkpoints = mock(AgentCheckpointService.class);
     private final FailedAnalysisTaskService failed = mock(FailedAnalysisTaskService.class);
+    private final FailureNotificationService notifications = mock(FailureNotificationService.class);
     private final RocketMQTemplate mq = mock(RocketMQTemplate.class);
     private final TaskEventService events = mock(TaskEventService.class);
-    private final VideoAnalysisConsumer consumer = new VideoAnalysisConsumer(ai, work, checkpoints, mq, failed, events, "dead");
+    private final VideoAnalysisConsumer consumer = new VideoAnalysisConsumer(ai, work, checkpoints, mq,
+            failed, notifications, events, new com.fasterxml.jackson.databind.ObjectMapper(), "dead");
     private final AnalysisTaskMsg message = new AnalysisTaskMsg(7L, AnalysisTaskMsg.START_ANALYSIS, "hash", "goal", "GENERAL");
     private final FixedMaterialStore.Execution execution =
             new FixedMaterialStore.Execution(7L, "scope", "admission", "execution", Long.MAX_VALUE);
@@ -52,25 +54,21 @@ class VideoAnalysisConsumerTest {
     }
 
     @Test
-    void unconfirmedFailureTopicSendIsRetriedWithoutRunningAnalysisAgain() {
-        when(work.claim(eq(message), any())).thenReturn(execution, null, null);
-        when(work.fail(eq(execution), eq(true), eq(false), any()))
-                .thenReturn(new AnalysisWorkService.Failure(1, false));
-        when(work.isDeadLetterPending(message)).thenReturn(true, true, false);
+    void businessFailureWritesLedgerAndSchedulesBoundedNotification() {
+        when(work.claim(eq(message), any())).thenReturn(execution);
+        when(work.fail(eq(execution), eq(true), eq(false), any())).thenAnswer(call -> {
+            java.util.function.IntConsumer terminal = call.getArgument(3);
+            terminal.accept(1);
+            return new AnalysisWorkService.Failure(1, false);
+        });
+        when(failed.record(eq(message), eq(1L), any(), isNull())).thenReturn(11L);
         doThrow(new IllegalArgumentException("invalid model response"))
                 .when(ai).asyncAnalyze(7L, "goal", AnalysisMode.GENERAL, execution);
-        var confirmed = new SendResult();
-        confirmed.setSendStatus(SendStatus.SEND_OK);
-        when(mq.syncSend("dead", message)).thenThrow(new IllegalStateException("failure topic unavailable"))
-                .thenReturn(confirmed);
 
-        assertThrows(IllegalStateException.class, () -> consumer.onMessage(message));
-        verify(work, never()).markDeadLetterPublished(message);
-        consumer.onMessage(message);
         consumer.onMessage(message);
 
-        verify(mq, times(2)).syncSend("dead", message);
-        verify(work).markDeadLetterPublished(message);
+        verify(failed).record(eq(message), eq(1L), any(), isNull());
+        verify(notifications).publishById(11L);
         verify(work).fail(eq(execution), eq(true), eq(false), any());
         verify(work).release(execution);
         verify(ai).asyncAnalyze(7L, "goal", AnalysisMode.GENERAL, execution);
@@ -80,9 +78,58 @@ class VideoAnalysisConsumerTest {
     void unknownModeIsRecordedWithoutRunningGeneral() {
         message.setMode("GENERAL_MISSPELLED");
         consumer.onMessage(message);
-        verify(failed).record(eq(message), eq(0L), any());
+        verify(failed).recordDiagnostic(eq(message), isNull(), eq("IllegalArgumentException"), any());
         verify(mq).convertAndSend("dead", message);
         verifyNoInteractions(work, ai);
+    }
+
+    @Test
+    void undecodableMessageIsRetriedWithoutTouchingBusinessState() {
+        org.apache.rocketmq.common.message.MessageExt envelope =
+                new org.apache.rocketmq.common.message.MessageExt();
+        envelope.setBody("{not-json".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        envelope.setMsgId("broker-msg-1");
+
+        assertThrows(IllegalStateException.class, () -> consumer.onMessage(envelope));
+
+        verifyNoInteractions(work, ai, failed, notifications, mq, checkpoints);
+    }
+
+    @Test
+    void exhaustedDeliveryConvergesAndSignalsTheScopeWithoutRunningAnalysis() {
+        when(work.claim(eq(message), any()))
+                .thenThrow(new AnalysisWorkService.AttemptsExhaustedException());
+        when(work.convergeExhausted(eq(message), any())).thenAnswer(call -> {
+            java.util.function.Consumer<AnalysisWorkService.Work> terminal = call.getArgument(1);
+            var current = new AnalysisWorkService.Work();
+            current.goal = "goal";
+            current.mode = AnalysisMode.GENERAL;
+            current.attempts = 3;
+            current.terminalReason = "ANALYSIS_ATTEMPTS_EXHAUSTED";
+            terminal.accept(current);
+            return new AnalysisWorkService.TerminalConvergence(current, current.terminalReason);
+        });
+        when(failed.record(eq(message), eq(3L), any(), isNull())).thenReturn(5L);
+
+        consumer.onMessage(message);
+
+        verify(failed).record(eq(message), eq(3L), any(), isNull());
+        verify(notifications).publishById(5L);
+        verify(events).signalAnalysis(7L, "goal", AnalysisMode.GENERAL);
+        verifyNoInteractions(ai);
+    }
+
+    @Test
+    void unmatchedMessageLeavesOnlyASanitizedDiagnostic() {
+        when(work.claim(eq(message), any()))
+                .thenThrow(new FixedMaterialStore.AuthorizationRejectedException("EXECUTION_NOT_ADMITTED"));
+        when(work.belongsToCurrentAdmission(message)).thenReturn(false);
+
+        consumer.onMessage(message);
+
+        verify(failed).recordDiagnostic(eq(message), isNull(), eq("UnmatchedWork"),
+                eq("EXECUTION_NOT_ADMITTED"));
+        verifyNoInteractions(ai, mq, notifications, checkpoints);
     }
 
     @Test

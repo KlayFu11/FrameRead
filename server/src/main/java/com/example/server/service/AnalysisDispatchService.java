@@ -38,6 +38,7 @@ public class AnalysisDispatchService {
     private final String analysisTopic;
     private final AnalysisWorkService work;
     private final AgentCheckpointService checkpoints;
+    private final FailedAnalysisTaskLedger failedTasks;
 
     public AnalysisDispatchService(AiService aiService,
                                    MediaService mediaService,
@@ -46,6 +47,7 @@ public class AnalysisDispatchService {
                                    TaskEventService taskEventService,
                                    AnalysisWorkService work,
                                    AgentCheckpointService checkpoints,
+                                   FailedAnalysisTaskLedger failedTasks,
                                    @Value("${rocketmq.topic.video-analysis:video-analysis-topic}")
                                    String analysisTopic) {
         this.aiService = aiService;
@@ -55,6 +57,7 @@ public class AnalysisDispatchService {
         this.taskEventService = taskEventService;
         this.work = work;
         this.checkpoints = checkpoints;
+        this.failedTasks = failedTasks;
         this.analysisTopic = analysisTopic;
     }
 
@@ -107,6 +110,10 @@ public class AnalysisDispatchService {
                 () -> {
                     if (revision != null) aiService.stageRevision(revision, mode, message.getAdmissionId());
                     if (ordinary) checkpoints.suppressLegacyResult(mediaId, goal, mode);
+                    if (failedTaskId != null && !failedTasks.bindReplay(failedTaskId, message.getAdmissionId())) {
+                        throw new BusinessException(ErrorCode.CONFLICT,
+                                "失败任务重放绑定已变化，请刷新后重试");
+                    }
                 }, expectedReport);
         alreadySubmitted = existingResult(admission);
         if (alreadySubmitted != null) return alreadySubmitted;

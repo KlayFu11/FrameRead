@@ -143,6 +143,43 @@ test('the same scope is rechecked once at the deadline after confirmation and SS
   assert.match(workspace.sidebar.value.statusMessage, /此前的报告/)
 })
 
+test('waiting recovery rechecks the same scope at the recovery deadline', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 })
+  const requests = []
+  const completed = deferred()
+  globalThis.fetch = async (url, options) => {
+    requests.push({ url, method: options.method })
+    if (url.startsWith('/analysis/ai?')) {
+      return Response.json({ code: 0, message: 'success', data: null }, { status: 202 })
+    }
+    if (url.startsWith('/analysis/analysis-status?')) return completed.promise
+    return json(null)
+  }
+  const workspace = setup()
+  await workspace.openAgent(item)
+  workspace.sidebar.value.goal = '检查论据'
+  workspace.sidebar.value.analysisMode = 'REVIEW'
+  await workspace.submitAgent()
+  const handleEvent = workspace.starts[0][4]
+  await handleEvent({
+    state: 'QUEUED', stage: 'RETRYING', message: '等待恢复，将自动接管',
+    recoveryDeadline: '1970-01-01T00:00:05Z', version: 2
+  })
+  assert.equal(workspace.sidebar.value.statusMessage, '等待恢复，将自动接管')
+  assert.equal(workspace.sidebar.value.dispatchDeadline, '1970-01-01T00:00:05Z')
+  workspace.starts[0][5](new Error('事件流连接耗尽'), 3, true)
+  t.mock.timers.tick(5000)
+  completed.resolve(json({
+    state: 'COMPLETED', result: '旧报告', reason: 'ANALYSIS_RECOVERY_EXPIRED', version: 3
+  }))
+  await new Promise(resolve => setImmediate(resolve))
+  const rechecks = requests.filter(request => request.url.includes('/analysis-status'))
+  assert.equal(rechecks.length, 1)
+  assert.equal(workspace.sidebar.value.content, '旧报告')
+  assert.match(workspace.sidebar.value.statusMessage, /恢复期限已过/)
+  assert.equal(requests.filter(request => request.method === 'POST').length, 1)
+})
+
 test('an unknown response without timing data immediately checks the durable scope', async () => {
   const confirmed = deferred()
   const requests = []

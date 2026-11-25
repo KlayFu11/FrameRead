@@ -48,11 +48,13 @@ public interface AnalysisScopeDirectoryMapper {
                        JSON_UNQUOTE(JSON_EXTRACT(payload, '$.claimed')) = 'true' AS claimed,
                        CAST(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.firstClaimUntil')) AS UNSIGNED) AS first_claim_until,
                        CAST(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.recoverUntil')) AS UNSIGNED) AS recover_until,
+                       CAST(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.leaseUntil')) AS UNSIGNED) AS lease_until,
                        CAST(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.updatedAt')) AS UNSIGNED) AS observed_at
                 FROM agent_checkpoints
                 WHERE media_id = #{mediaId} AND checkpoint_key LIKE 'work:v2:%' AND JSON_VALID(payload)
             ), work_projections AS (
                 SELECT head.goal, head.actual_mode, head.observed_at, head.scope_namespace, head.claimed,
+                       head.lease_until,
                        (head.stage NOT IN ('COMPLETED', 'BUDGET_EXHAUSTED', 'DEAD_LETTERED', 'FAILED')
                         AND #{now} < IF(head.claimed, head.recover_until, head.first_claim_until)) AS active,
                        (saved.checkpoint_key IS NOT NULL OR legacy.scope_namespace IS NOT NULL) AS readable,
@@ -69,7 +71,7 @@ public interface AnalysisScopeDirectoryMapper {
             ), directory AS (
                 SELECT goal, actual_mode, IF(NOT active AND readable, result_observed_at, observed_at) AS observed_at,
                        scope_namespace, readable,
-                       CASE WHEN active THEN IF(claimed, 'PROCESSING', 'QUEUED')
+                       CASE WHEN active THEN IF(claimed AND lease_until > #{now}, 'PROCESSING', 'QUEUED')
                             WHEN readable THEN 'COMPLETED' ELSE 'FAILED' END AS projected_state,
                        CASE WHEN active THEN 0 WHEN readable THEN 1 ELSE 2 END AS priority
                 FROM work_projections

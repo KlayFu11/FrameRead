@@ -51,7 +51,7 @@ class AgentExecutionBudgetTest {
             assertEquals(3, AgentExecutionBudget.usage().calls(),
                     "被拒绝的尝试也要留下调用记账");
             assertEquals(3, calls.get(), "持久账本要记录被预算拒绝的调用尝试");
-            assertEquals(1, usages.get());
+            assertEquals(2, usages.get(), "预算拒绝发生在外发前，按已知零用量结算");
         }
         assertEquals(0, AgentExecutionBudget.usage().calls());
     }
@@ -64,6 +64,39 @@ class AgentExecutionBudgetTest {
             AgentExecutionBudget.Usage usage = AgentExecutionBudget.usage();
             assertEquals(1, usage.unknownUsages());
         }
+    }
+
+    @Test
+    void eachCallIdentitySettlesWithItsOwnOutcome() {
+        java.util.List<String> outcomes = new java.util.ArrayList<>();
+        java.util.List<Long> settledTokens = new java.util.ArrayList<>();
+        try (AgentExecutionBudget.Scope ignored = AgentExecutionBudget.open(10_000, 10, 100, 0,
+                new AgentExecutionBudget.BudgetListener() {
+                    @Override
+                    public String onCallRegistered(String category) {
+                        return "call-" + outcomes.size() + "-" + category;
+                    }
+
+                    @Override
+                    public void onCallSettled(String callId, String outcome, long tokens,
+                                              double cost, String diagnostic) {
+                        outcomes.add(callId + ":" + outcome + ":" + diagnostic);
+                        settledTokens.add(tokens);
+                    }
+                })) {
+            AgentExecutionBudget.recordCall("model");
+            AgentExecutionBudget.recordUsage("model", 7, 0, true);
+            AgentExecutionBudget.recordCall("model");
+            AgentExecutionBudget.recordUnknown("model");
+            AgentExecutionBudget.recordCall("model");
+            AgentExecutionBudget.recordNotSent("model");
+        }
+
+        assertEquals(java.util.List.of(
+                "call-0-model:SETTLED:null",
+                "call-1-model:UNKNOWN:UNKNOWN_USAGE",
+                "call-2-model:NOT_SENT:NOT_SENT"), outcomes);
+        assertEquals(java.util.List.of(7L, 0L, 0L), settledTokens);
     }
 
     @Test
