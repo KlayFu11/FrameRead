@@ -1,0 +1,134 @@
+{
+  "name" : "操作录屏-纯画面步骤",
+  "context" : {
+    "source" : "offline://frontend-build",
+    "userGoal" : "提取画面中的构建命令和输出目录",
+    "segments" : [ {
+      "startMs" : 30000,
+      "endMs" : 60000,
+      "transcript" : "",
+      "ocrTexts" : [ "npm run build", "Build completed: dist/" ],
+      "evidenceFrames" : [ "frame_000035.jpg" ]
+    } ],
+    "binding" : null
+  },
+  "state" : {
+    "goal" : "提取画面中的构建命令和输出目录",
+    "plan" : {
+      "understoodGoal" : "从视频画面中提取构建命令和构建输出目录，并记录其出现的时间与画面证据。",
+      "tasks" : [ "定位包含构建相关 OCR 文本的视频片段，并记录其开始与结束时间戳", "从 OCR 文本中提取实际构建命令", "从 OCR 文本中提取构建输出目录", "结合时间戳和证据帧核对命令与输出目录是否出现在同一片段", "汇总提取结果，并标注缺失或不确定的信息" ]
+    },
+    "result" : {
+      "title" : "构建命令与输出目录提取结果",
+      "conclusions" : [ "在 30,000–60,000 ms 片段中定位到构建相关文本“npm run build”和“Build completed: dist/”；该片段对应证据帧 frame_000035.jpg。", "从该片段文本中提取到的构建命令为 `npm run build`。", "从该片段文本中提取到的构建输出目录为 `dist/`。", "构建命令与输出目录的文本均出现在同一个 30,000–60,000 ms 片段中；但各文本的精确出现时间未单独给出，不能把片段起始时间 30,000 ms 视为单项文本的精确出现时间。", "VideoContext 的 binding 为 null，文本来源无法核验；仅能确认相关文本位于 30,000–60,000 ms 片段，且 VideoContext.source 为 offline://frontend-build。" ],
+      "evidence" : [ {
+        "timestampMs" : 30000,
+        "source" : "LEGACY_UNKNOWN",
+        "content" : "片段 30000–60000 ms；ocrTexts: \"npm run build\", \"Build completed: dist/\"；evidenceFrames: \"frame_000035.jpg\"",
+        "claim" : "在 30,000–60,000 ms 片段中定位到构建相关文本“npm run build”和“Build completed: dist/”；该片段对应证据帧 frame_000035.jpg。"
+      }, {
+        "timestampMs" : 30000,
+        "source" : "LEGACY_UNKNOWN",
+        "content" : "npm run build",
+        "claim" : "从该片段文本中提取到的构建命令为 `npm run build`。"
+      }, {
+        "timestampMs" : 30000,
+        "source" : "LEGACY_UNKNOWN",
+        "content" : "Build completed: dist/",
+        "claim" : "从该片段文本中提取到的构建输出目录为 `dist/`。"
+      }, {
+        "timestampMs" : 30000,
+        "source" : "LEGACY_UNKNOWN",
+        "content" : "片段 30000–60000 ms；ocrTexts: \"npm run build\", \"Build completed: dist/\"；evidenceFrames: \"frame_000035.jpg\"",
+        "claim" : "构建命令与输出目录的文本均出现在同一个 30,000–60,000 ms 片段中；但各文本的精确出现时间未单独给出，不能把片段起始时间 30,000 ms 视为单项文本的精确出现时间。"
+      }, {
+        "timestampMs" : 30000,
+        "source" : "LEGACY_UNKNOWN",
+        "content" : "binding:null；source: offline://frontend-build；startMs:30000；endMs:60000；ocrTexts: \"npm run build\", \"Build completed: dist/\"；evidenceFrames: \"frame_000035.jpg\"",
+        "claim" : "VideoContext 的 binding 为 null，文本来源无法核验；仅能确认相关文本位于 30,000–60,000 ms 片段，且 VideoContext.source 为 offline://frontend-build。"
+      } ],
+      "suggestions" : [ "若需精确定位各文本出现时刻，应逐帧核验 frame_000035.jpg 或补充更多带时间戳的证据帧。", "若需标注可靠文本来源，应补充 VideoContext.binding.textSourceKind。", "输出目录仅从“Build completed: dist/”文本中提取，未提供目录内容或构建成功与否的进一步证据。" ],
+      "sections" : [ ]
+    },
+    "critique" : {
+      "passed" : false,
+      "feedback" : [ "建议把 evidence 中的 source 值从占位的 \"LEGACY_UNKNOWN\" 改为 VideoContext 中实际存在的 \"offline://frontend-build\"，并注明 binding 为 null，这样每条证据的来源字段都能逐字核验。", "为每条结论重新检索并绑定可核验的时间戳证据" ],
+      "missingRequirements" : [ ],
+      "unsupportedClaims" : [ "在 30,000–60,000 ms 片段中定位到构建相关文本“npm run build”和“Build completed: dist/”；该片段对应证据帧 frame_000035.jpg。", "构建命令与输出目录的文本均出现在同一个 30,000–60,000 ms 片段中；但各文本的精确出现时间未单独给出，不能把片段起始时间 30,000 ms 视为单项文本的精确出现时间。", "VideoContext 的 binding 为 null，文本来源无法核验；仅能确认相关文本位于 30,000–60,000 ms 片段，且 VideoContext.source 为 offline://frontend-build。", "证据无法在原始 ASR/OCR 中核验: 30000", "证据无法在原始 ASR/OCR 中核验: 30000", "证据无法在原始 ASR/OCR 中核验: 30000" ],
+      "requiredTimestamps" : [ 30000 ]
+    },
+    "round" : 2
+  },
+  "metrics" : {
+    "structuredValid" : true,
+    "timestampCoverageRate" : 1.0,
+    "evidenceSupportRate" : 0.4,
+    "claimEvidenceSupportRate" : 0.4,
+    "criticPassed" : false
+  },
+  "keywordCoverage" : 1.0,
+  "success" : false,
+  "failureClass" : null,
+  "evidenceChecks" : [ {
+    "timestampCovered" : true,
+    "supported" : false,
+    "evidence" : {
+      "timestampMs" : 30000,
+      "source" : "LEGACY_UNKNOWN",
+      "content" : "片段 30000–60000 ms；ocrTexts: \"npm run build\", \"Build completed: dist/\"；evidenceFrames: \"frame_000035.jpg\"",
+      "claim" : "在 30,000–60,000 ms 片段中定位到构建相关文本“npm run build”和“Build completed: dist/”；该片段对应证据帧 frame_000035.jpg。"
+    }
+  }, {
+    "timestampCovered" : true,
+    "supported" : true,
+    "evidence" : {
+      "timestampMs" : 30000,
+      "source" : "LEGACY_UNKNOWN",
+      "content" : "npm run build",
+      "claim" : "从该片段文本中提取到的构建命令为 `npm run build`。"
+    }
+  }, {
+    "timestampCovered" : true,
+    "supported" : true,
+    "evidence" : {
+      "timestampMs" : 30000,
+      "source" : "LEGACY_UNKNOWN",
+      "content" : "Build completed: dist/",
+      "claim" : "从该片段文本中提取到的构建输出目录为 `dist/`。"
+    }
+  }, {
+    "timestampCovered" : true,
+    "supported" : false,
+    "evidence" : {
+      "timestampMs" : 30000,
+      "source" : "LEGACY_UNKNOWN",
+      "content" : "片段 30000–60000 ms；ocrTexts: \"npm run build\", \"Build completed: dist/\"；evidenceFrames: \"frame_000035.jpg\"",
+      "claim" : "构建命令与输出目录的文本均出现在同一个 30,000–60,000 ms 片段中；但各文本的精确出现时间未单独给出，不能把片段起始时间 30,000 ms 视为单项文本的精确出现时间。"
+    }
+  }, {
+    "timestampCovered" : true,
+    "supported" : false,
+    "evidence" : {
+      "timestampMs" : 30000,
+      "source" : "LEGACY_UNKNOWN",
+      "content" : "binding:null；source: offline://frontend-build；startMs:30000；endMs:60000；ocrTexts: \"npm run build\", \"Build completed: dist/\"；evidenceFrames: \"frame_000035.jpg\"",
+      "claim" : "VideoContext 的 binding 为 null，文本来源无法核验；仅能确认相关文本位于 30,000–60,000 ms 片段，且 VideoContext.source 为 offline://frontend-build。"
+    }
+  } ],
+  "claimChecks" : [ {
+    "supported" : false,
+    "claim" : "在 30,000–60,000 ms 片段中定位到构建相关文本“npm run build”和“Build completed: dist/”；该片段对应证据帧 frame_000035.jpg。"
+  }, {
+    "supported" : true,
+    "claim" : "从该片段文本中提取到的构建命令为 `npm run build`。"
+  }, {
+    "supported" : true,
+    "claim" : "从该片段文本中提取到的构建输出目录为 `dist/`。"
+  }, {
+    "supported" : false,
+    "claim" : "构建命令与输出目录的文本均出现在同一个 30,000–60,000 ms 片段中；但各文本的精确出现时间未单独给出，不能把片段起始时间 30,000 ms 视为单项文本的精确出现时间。"
+  }, {
+    "supported" : false,
+    "claim" : "VideoContext 的 binding 为 null，文本来源无法核验；仅能确认相关文本位于 30,000–60,000 ms 片段，且 VideoContext.source 为 offline://frontend-build。"
+  } ]
+}

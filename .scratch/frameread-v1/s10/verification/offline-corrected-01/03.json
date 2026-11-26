@@ -1,0 +1,83 @@
+{
+  "name" : "操作录屏-纯画面步骤",
+  "context" : {
+    "source" : "offline://frontend-build",
+    "userGoal" : "提取画面中的构建命令和输出目录",
+    "segments" : [ {
+      "startMs" : 30000,
+      "endMs" : 60000,
+      "transcript" : "",
+      "ocrTexts" : [ "npm run build", "Build completed: dist/" ],
+      "evidenceFrames" : [ "frame_000035.jpg" ]
+    } ],
+    "binding" : null
+  },
+  "state" : {
+    "goal" : "提取画面中的构建命令和输出目录",
+    "plan" : {
+      "understoodGoal" : "从画面 OCR 文本中提取构建命令，并提取构建完成信息中的输出目录。",
+      "tasks" : [ "在 30000-60000 毫秒片段中定位包含构建命令的 OCR 文本及其时间戳。", "从该片段 OCR 文本中逐字提取实际构建命令。", "在 30000-60000 毫秒片段中定位构建完成相关 OCR 文本并提取输出目录。", "核对构建命令和输出目录均来自同一片段，并汇总带时间戳的提取结果。" ]
+    },
+    "result" : {
+      "title" : "构建命令与输出目录提取结果",
+      "conclusions" : [ "在 30000-60000 毫秒片段中，构建命令为 npm run build。", "同一片段的构建完成信息显示输出目录为 dist/。" ],
+      "evidence" : [ {
+        "timestampMs" : 30000,
+        "source" : "OCR",
+        "content" : "npm run build",
+        "claim" : "在 30000-60000 毫秒片段中，构建命令为 npm run build。"
+      }, {
+        "timestampMs" : 30000,
+        "source" : "OCR",
+        "content" : "Build completed: dist/",
+        "claim" : "同一片段的构建完成信息显示输出目录为 dist/。"
+      } ],
+      "suggestions" : [ "当前片段未提供逐条 OCR 的精确时间戳，证据时间取片段起点 30000 毫秒；如需精确定位，建议结合证据帧复核。" ],
+      "sections" : [ ]
+    },
+    "critique" : {
+      "passed" : true,
+      "feedback" : [ ],
+      "missingRequirements" : [ ],
+      "unsupportedClaims" : [ ],
+      "requiredTimestamps" : [ ]
+    },
+    "round" : 1
+  },
+  "metrics" : {
+    "structuredValid" : true,
+    "timestampCoverageRate" : 1.0,
+    "evidenceSupportRate" : 1.0,
+    "claimEvidenceSupportRate" : 1.0,
+    "criticPassed" : true
+  },
+  "keywordCoverage" : 1.0,
+  "success" : true,
+  "failureClass" : null,
+  "evidenceChecks" : [ {
+    "timestampCovered" : true,
+    "supported" : true,
+    "evidence" : {
+      "timestampMs" : 30000,
+      "source" : "OCR",
+      "content" : "npm run build",
+      "claim" : "在 30000-60000 毫秒片段中，构建命令为 npm run build。"
+    }
+  }, {
+    "timestampCovered" : true,
+    "supported" : true,
+    "evidence" : {
+      "timestampMs" : 30000,
+      "source" : "OCR",
+      "content" : "Build completed: dist/",
+      "claim" : "同一片段的构建完成信息显示输出目录为 dist/。"
+    }
+  } ],
+  "claimChecks" : [ {
+    "supported" : true,
+    "claim" : "在 30000-60000 毫秒片段中，构建命令为 npm run build。"
+  }, {
+    "supported" : true,
+    "claim" : "同一片段的构建完成信息显示输出目录为 dist/。"
+  } ]
+}

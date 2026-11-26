@@ -1,0 +1,100 @@
+{
+  "name" : "会议视频-纯语音待办",
+  "context" : {
+    "source" : "offline://project-meeting",
+    "userGoal" : "整理会议结论、负责人和截止时间",
+    "segments" : [ {
+      "startMs" : 0,
+      "endMs" : 60000,
+      "transcript" : "会议决定在七月二十五日前完成灰度发布，负责人是张明。",
+      "ocrTexts" : [ ],
+      "evidenceFrames" : [ ]
+    } ],
+    "binding" : null
+  },
+  "state" : {
+    "goal" : "整理会议结论、负责人和截止时间",
+    "plan" : {
+      "understoodGoal" : "整理本次会议中明确表达的结论、每项结论对应的负责人和截止时间；仅依据现有 ASR、OCR 与时间戳证据，未提及的信息需标明不确定性，不作推断。",
+      "tasks" : [ "按时间戳定位 transcript 中明确表述“会议决定”的结论句，提取结论内容及所属片段起止时间。", "从结论句中提取负责人姓名，并绑定到对应会议结论。", "从结论句中提取截止时间，并绑定到对应会议结论。", "汇总会议结论、负责人和截止时间；对文本中未明确提供的字段标注“未提及”，不补充推断信息。" ]
+    },
+    "result" : {
+      "title" : "会议结论、负责人与截止时间整理",
+      "conclusions" : [ "会议决定在七月二十五日（7月25日）前完成灰度发布。", "该灰度发布结论的负责人是张明。", "该灰度发布结论的截止时间为七月二十五日（7月25日）。" ],
+      "evidence" : [ {
+        "timestampMs" : 0,
+        "source" : "LEGACY_UNKNOWN",
+        "content" : "会议决定在七月二十五日前完成灰度发布，负责人是张明。",
+        "claim" : "会议决定在七月二十五日（7月25日）前完成灰度发布。"
+      }, {
+        "timestampMs" : 0,
+        "source" : "LEGACY_UNKNOWN",
+        "content" : "会议决定在七月二十五日前完成灰度发布，负责人是张明。",
+        "claim" : "该灰度发布结论的负责人是张明。"
+      }, {
+        "timestampMs" : 0,
+        "source" : "LEGACY_UNKNOWN",
+        "content" : "会议决定在七月二十五日前完成灰度发布，负责人是张明。",
+        "claim" : "该灰度发布结论的截止时间为七月二十五日（7月25日）。"
+      } ],
+      "suggestions" : [ "现有材料仅包含一个片段且未提供年份；如需完整归档，应补充会议年份、发布日期等未提及信息。", "文本来源绑定缺失，相关文本证据按未知来源标记，未推断为 ASR 或平台字幕。" ],
+      "sections" : [ ]
+    },
+    "critique" : {
+      "passed" : true,
+      "feedback" : [ ],
+      "missingRequirements" : [ ],
+      "unsupportedClaims" : [ ],
+      "requiredTimestamps" : [ ]
+    },
+    "round" : 1
+  },
+  "metrics" : {
+    "structuredValid" : true,
+    "timestampCoverageRate" : 1.0,
+    "evidenceSupportRate" : 1.0,
+    "claimEvidenceSupportRate" : 1.0,
+    "criticPassed" : true
+  },
+  "keywordCoverage" : 1.0,
+  "success" : true,
+  "failureClass" : null,
+  "evidenceChecks" : [ {
+    "supported" : true,
+    "timestampCovered" : true,
+    "evidence" : {
+      "timestampMs" : 0,
+      "source" : "LEGACY_UNKNOWN",
+      "content" : "会议决定在七月二十五日前完成灰度发布，负责人是张明。",
+      "claim" : "会议决定在七月二十五日（7月25日）前完成灰度发布。"
+    }
+  }, {
+    "supported" : true,
+    "timestampCovered" : true,
+    "evidence" : {
+      "timestampMs" : 0,
+      "source" : "LEGACY_UNKNOWN",
+      "content" : "会议决定在七月二十五日前完成灰度发布，负责人是张明。",
+      "claim" : "该灰度发布结论的负责人是张明。"
+    }
+  }, {
+    "supported" : true,
+    "timestampCovered" : true,
+    "evidence" : {
+      "timestampMs" : 0,
+      "source" : "LEGACY_UNKNOWN",
+      "content" : "会议决定在七月二十五日前完成灰度发布，负责人是张明。",
+      "claim" : "该灰度发布结论的截止时间为七月二十五日（7月25日）。"
+    }
+  } ],
+  "claimChecks" : [ {
+    "supported" : true,
+    "claim" : "会议决定在七月二十五日（7月25日）前完成灰度发布。"
+  }, {
+    "supported" : true,
+    "claim" : "该灰度发布结论的负责人是张明。"
+  }, {
+    "supported" : true,
+    "claim" : "该灰度发布结论的截止时间为七月二十五日（7月25日）。"
+  } ]
+}

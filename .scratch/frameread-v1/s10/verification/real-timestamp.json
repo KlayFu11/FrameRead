@@ -1,0 +1,26 @@
+{
+  "passed": true,
+  "seconds": 0,
+  "beforeSeek": 7.552462,
+  "afterSeek": 0.279181,
+  "matchedUrl": "https://www.youtube.com/watch?v=jNQXAC9IVRw&t=0s",
+  "wrongUrl": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+  "calls": [
+    {
+      "method": "GET",
+      "path": "/media/source",
+      "id": "1796",
+      "goal": null,
+      "mode": null
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/analysis-status",
+      "id": "1796",
+      "goal": "S10 dual client timed evidence acceptance",
+      "mode": "GENERAL"
+    }
+  ],
+  "errors": [],
+  "boundary": "Real platform documents and decoded player position, real authorized source/report and Chrome tabs navigation."
+}
