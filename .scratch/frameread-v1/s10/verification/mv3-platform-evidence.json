@@ -1,0 +1,82 @@
+{
+  "passed": true,
+  "mediaId": 1796,
+  "mode": "GENERAL",
+  "goal": "S10 dual client timed evidence acceptance",
+  "boundary": "Real unpacked MV3 login/import/AUTO/analysis/SSE/report/storage/reopen against real source runtime and real middleware; LLM and embeddings use counted fixtures.",
+  "calls": [
+    {
+      "method": "POST",
+      "path": "/user/login",
+      "id": null,
+      "goal": null,
+      "mode": null
+    },
+    {
+      "method": "POST",
+      "path": "/media/upload-url",
+      "id": null,
+      "goal": null,
+      "mode": null
+    },
+    {
+      "method": "GET",
+      "path": "/media/source",
+      "id": "1796",
+      "goal": null,
+      "mode": null
+    },
+    {
+      "method": "POST",
+      "path": "/analysis/route",
+      "id": null,
+      "goal": null,
+      "mode": null
+    },
+    {
+      "method": "POST",
+      "path": "/analysis/ai",
+      "id": "1796",
+      "goal": "S10 dual client timed evidence acceptance",
+      "mode": "GENERAL"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/analysis-events",
+      "id": "1796",
+      "goal": "S10 dual client timed evidence acceptance",
+      "mode": "GENERAL"
+    },
+    {
+      "method": "GET",
+      "path": "/media/source",
+      "id": "1796",
+      "goal": null,
+      "mode": null
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/analysis-status",
+      "id": "1796",
+      "goal": "S10 dual client timed evidence acceptance",
+      "mode": "GENERAL"
+    }
+  ],
+  "reopen": [
+    {
+      "method": "GET",
+      "path": "/media/source",
+      "id": "1796",
+      "goal": null,
+      "mode": null
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/analysis-status",
+      "id": "1796",
+      "goal": "S10 dual client timed evidence acceptance",
+      "mode": "GENERAL"
+    }
+  ],
+  "errors": []
+}

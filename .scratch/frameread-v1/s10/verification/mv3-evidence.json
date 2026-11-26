@@ -1,0 +1,182 @@
+{
+  "passed": true,
+  "browser": "156.0.8078.4",
+  "extensionId": "dpoommhdfhokiaggakgkjdiehlabdlio",
+  "results": [
+    {
+      "scenario": "same real target as Web reopens exact actual scope with zero submissions",
+      "clueFixture": true,
+      "calls": [
+        {
+          "path": "/media/source",
+          "method": "GET",
+          "id": "1733",
+          "goal": null,
+          "mode": null
+        },
+        {
+          "path": "/analysis/analysis-status",
+          "method": "GET",
+          "id": "1733",
+          "goal": "S10 alternate selected scope acceptance",
+          "mode": "GENERAL"
+        }
+      ]
+    },
+    {
+      "scenario": "controlled metadata outage preserves real report with disabled timestamps"
+    },
+    {
+      "scenario": "controlled same video/P2 timestamp navigates; P1 is refused",
+      "metadataFixture": true,
+      "seconds": 0,
+      "matchedUrl": "https://www.bilibili.com/video/BV1xx411c7mD?p=2&t=0"
+    },
+    {
+      "scenario": "scope directory selection reads existing scope without resubmitting"
+    },
+    {
+      "scenario": "controlled SSE outage and recovery deadline only recheck original durable scope",
+      "recoveryFixture": true,
+      "calls": [
+        {
+          "path": "/media/source",
+          "method": "GET",
+          "id": "1733",
+          "goal": null,
+          "mode": null
+        },
+        {
+          "path": "/analysis/analysis-status",
+          "method": "GET",
+          "id": "1733",
+          "goal": "S10 alternate selected scope acceptance",
+          "mode": "GENERAL"
+        },
+        {
+          "path": "/analysis/analysis-events",
+          "method": "GET",
+          "id": "1733",
+          "goal": "S10 alternate selected scope acceptance",
+          "mode": "GENERAL"
+        },
+        {
+          "path": "/analysis/analysis-status",
+          "method": "GET",
+          "id": "1733",
+          "goal": "S10 alternate selected scope acceptance",
+          "mode": "GENERAL"
+        }
+      ]
+    }
+  ],
+  "calls": [
+    {
+      "path": "/user/login",
+      "method": "POST",
+      "id": null,
+      "goal": null,
+      "mode": null
+    },
+    {
+      "path": "/media/source",
+      "method": "GET",
+      "id": "1733",
+      "goal": null,
+      "mode": null
+    },
+    {
+      "path": "/analysis/analysis-status",
+      "method": "GET",
+      "id": "1733",
+      "goal": "S10 alternate selected scope acceptance",
+      "mode": "GENERAL"
+    },
+    {
+      "path": "/media/source",
+      "method": "GET",
+      "id": "1733",
+      "goal": null,
+      "mode": null
+    },
+    {
+      "path": "/analysis/analysis-status",
+      "method": "GET",
+      "id": "1733",
+      "goal": "S10 alternate selected scope acceptance",
+      "mode": "GENERAL"
+    },
+    {
+      "path": "/media/source",
+      "method": "GET",
+      "id": "1733",
+      "goal": null,
+      "mode": null
+    },
+    {
+      "path": "/analysis/analysis-status",
+      "method": "GET",
+      "id": "1733",
+      "goal": "S10 alternate selected scope acceptance",
+      "mode": "GENERAL"
+    },
+    {
+      "path": "/analysis/analysis-scopes",
+      "method": "GET",
+      "id": "1733",
+      "goal": null,
+      "mode": null
+    },
+    {
+      "path": "/media/source",
+      "method": "GET",
+      "id": "1733",
+      "goal": null,
+      "mode": null
+    },
+    {
+      "path": "/media/source",
+      "method": "GET",
+      "id": "1733",
+      "goal": null,
+      "mode": null
+    },
+    {
+      "path": "/analysis/analysis-status",
+      "method": "GET",
+      "id": "1733",
+      "goal": "S10 alternate selected scope acceptance",
+      "mode": "GENERAL"
+    },
+    {
+      "path": "/media/source",
+      "method": "GET",
+      "id": "1733",
+      "goal": null,
+      "mode": null
+    },
+    {
+      "path": "/analysis/analysis-status",
+      "method": "GET",
+      "id": "1733",
+      "goal": "S10 alternate selected scope acceptance",
+      "mode": "GENERAL"
+    },
+    {
+      "path": "/analysis/analysis-events",
+      "method": "GET",
+      "id": "1733",
+      "goal": "S10 alternate selected scope acceptance",
+      "mode": "GENERAL"
+    },
+    {
+      "path": "/analysis/analysis-status",
+      "method": "GET",
+      "id": "1733",
+      "goal": "S10 alternate selected scope acceptance",
+      "mode": "GENERAL"
+    }
+  ],
+  "errors": [],
+  "boundary": "Real unpacked MV3 service worker/storage/tabs and real HTTP backend. Sidepanel document runs in extension tab. Metadata and clue fixture scenarios are explicitly identified."
+}

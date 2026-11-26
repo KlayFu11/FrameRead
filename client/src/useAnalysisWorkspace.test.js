@@ -22,15 +22,143 @@ beforeEach(() => {
   setAuthToken('token')
 })
 
-function setup() {
+function setup(options = {}) {
   const starts = []
   const workspace = useAnalysisWorkspace({
     demoMode: false,
     taskStreams: { has: () => false, start: (...args) => { starts.push(args) }, stopMedia() {}, stop() {} },
-    showMessage() {}, refreshMediaList: async () => {}, findMediaItem: () => item
+    showMessage() {}, refreshMediaList: async () => {}, findMediaItem: () => item,
+    workspacePersistence: options.workspacePersistence
   })
   return { ...workspace, starts }
 }
+
+test('restoring a persisted scope reads that exact scope without routing or submitting', async () => {
+  const requests = []
+  globalThis.fetch = async (url, options = {}) => {
+    requests.push({ url, method: options.method || 'GET' })
+    if (url.startsWith('/analysis/analysis-scopes')) return json({ items: [
+      { goal: '其他目标', mode: 'GENERAL', state: 'PROCESSING', resultReadable: false }
+    ], hasMore: false })
+    if (url.startsWith('/analysis/analysis-status')) return json({
+      state: 'COMPLETED', result: '恢复后的审查报告', completionId: 'completion-7'
+    })
+    if (url.startsWith('/media/playback')) return json('https://example.com/video.mp4')
+    if (url.startsWith('/analysis/agent-')) return json(null)
+    return json(null)
+  }
+  const stored = []
+  const cleared = []
+  const workspace = setup({ workspacePersistence: {
+    userId: () => 9,
+    save: value => stored.push(value),
+    clear: () => cleared.push(true)
+  } })
+  await workspace.openAgent(item, { preferredScope: { goal: '检查论据', mode: 'REVIEW' } })
+  assert.equal(workspace.sidebar.value.goal, '检查论据')
+  assert.equal(workspace.sidebar.value.analysisMode, 'REVIEW')
+  assert.equal(workspace.sidebar.value.content, '恢复后的审查报告')
+  assert.equal(requests.some(request => request.method === 'POST'), false)
+  assert.equal(requests.some(request => request.url.startsWith('/analysis/route')), false)
+  assert.deepEqual(stored.at(-1), {
+    userId: 9, mediaId: 7, goal: '检查论据', analysisMode: 'REVIEW'
+  })
+  assert.equal(cleared.length, 0)
+})
+
+test('closing or resetting the workspace clears the tab-scoped recovery clue', async () => {
+  const cleared = []
+  globalThis.fetch = async url => {
+    if (url.startsWith('/analysis/analysis-scopes')) return json({ items: [], hasMore: false })
+    if (url.startsWith('/media/playback')) return json('https://example.com/video.mp4')
+    return json(null)
+  }
+  const workspace = setup({ workspacePersistence: { userId: () => 9, save() {}, clear: () => cleared.push(true) } })
+  await workspace.openAgent(item)
+  workspace.closeSidebar()
+  workspace.resetWorkspace()
+  assert.equal(cleared.length, 2)
+})
+
+test('a directory outage does not replace or prevent reading the tab selected scope', async () => {
+  const saved = []
+  const requests = []
+  globalThis.fetch = async url => {
+    requests.push(url)
+    if (url.startsWith('/analysis/analysis-scopes')) return new Response('directory unavailable', { status: 503 })
+    if (url.startsWith('/analysis/analysis-status')) return json({ state: 'COMPLETED', result: '原作用域报告' })
+    return json(null)
+  }
+  const workspace = setup({ workspacePersistence: { userId: () => 9, save: value => saved.push(value) } })
+  await workspace.openAgent(item, { preferredScope: { goal: '原审查目标', mode: 'REVIEW' } })
+  assert.equal(workspace.sidebar.value.content, '原作用域报告')
+  assert.ok(saved.every(value => value.goal === '原审查目标' && value.analysisMode === 'REVIEW'))
+  assert.equal(requests.some(url => url.includes('/analysis/route')), false)
+})
+
+test('a lost plain-text submission response rechecks the exact scope instead of requiring another submit', async () => {
+  const requests = []
+  globalThis.fetch = async (url, options = {}) => {
+    requests.push([url, options.method || 'GET'])
+    if (url.startsWith('/analysis/analysis-scopes')) return json({ items: [], hasMore: false })
+    if (url.startsWith('/analysis/ai?')) return new Response('upstream response lost', { status: 502 })
+    if (url.startsWith('/analysis/analysis-status')) return json({ state: 'COMPLETED', result: '实际已完成的报告' })
+    return json(null)
+  }
+  const workspace = setup()
+  await workspace.openAgent(item)
+  workspace.sidebar.value.goal = '原提交目标'
+  workspace.sidebar.value.analysisMode = 'REVIEW'
+  await workspace.submitAgent()
+  assert.equal(workspace.sidebar.value.content, '实际已完成的报告')
+  assert.equal(requests.filter(([, method]) => method === 'POST').length, 1)
+  const read = requests.find(([url]) => url.startsWith('/analysis/analysis-status'))
+  assert.equal(new URL(read[0], 'http://test').searchParams.get('goal'), '原提交目标')
+})
+
+test('a late uncertain submission cannot switch a different media workspace to the old scope', async () => {
+  const pending = deferred()
+  const reads = []
+  globalThis.fetch = async url => {
+    if (url.startsWith('/analysis/analysis-scopes')) return json({ items: [], hasMore: false })
+    if (url.startsWith('/analysis/ai?')) return pending.promise
+    if (url.startsWith('/analysis/analysis-status')) reads.push(url)
+    return json(null)
+  }
+  const workspace = setup()
+  await workspace.openAgent(item)
+  workspace.sidebar.value.goal = '媒体A目标'
+  workspace.sidebar.value.analysisMode = 'GENERAL'
+  const submission = workspace.submitAgent()
+  await new Promise(resolve => setImmediate(resolve))
+  await workspace.openAgent({ id: 8, filename: '另一视频' })
+  pending.resolve(new Response('response lost', { status: 502 }))
+  await submission
+  assert.equal(workspace.sidebar.value.mediaId, 8)
+  assert.notEqual(workspace.sidebar.value.goal, '媒体A目标')
+  assert.equal(reads.length, 0)
+})
+
+test('a missing context keeps the saved media readable and exposes a stable recovery message', async () => {
+  globalThis.fetch = async url => {
+    if (url.startsWith('/analysis/analysis-scopes')) return json({ items: [], hasMore: false })
+    if (url.startsWith('/media/playback')) return json('https://example.com/video.mp4')
+    if (url.startsWith('/analysis/analysis-status')) {
+      return Response.json({
+        code: 40900,
+        message: '视频上下文不可用，请重新导入',
+        data: { reason: 'SOURCE_CONTEXT_UNAVAILABLE' }
+      }, { status: 404 })
+    }
+    return json(null)
+  }
+  const workspace = setup()
+  await workspace.openAgent(item)
+  await workspace.openAnalysisScope({ goal: '检查论据', mode: 'REVIEW' })
+  assert.equal(workspace.sidebar.value.mediaId, 7)
+  assert.equal(workspace.sidebar.value.mode, 'compose')
+  assert.equal(workspace.sidebar.value.error, '视频上下文尚未准备好，请重新导入或稍后重试')
+})
 
 test('late history cannot replace a new submission and old metadata is cleared', async () => {
   const history = deferred()

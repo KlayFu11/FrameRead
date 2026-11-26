@@ -401,12 +401,8 @@ test('a saved submission can be reopened in its original scope without importing
   }
   await import('../sidepanel.js?open-saved-submission')
   await flush()
-  const inspectClue = element('import-clues').children[0].children[1]
-  await inspectClue.handlers.get('click')()
-  element('import-candidate').value = '73'
-  await element('inspect-source').handlers.get('click')()
-  assert.equal(element('confirm-import').textContent, '确认并核对分析')
-  await element('confirm-import').handlers.get('click')()
+  const resumeClue = element('import-clues').children[0].children.find(child => child.textContent === '恢复原分析')
+  await resumeClue.handlers.get('click')()
   assert.equal(element('top-status').textContent, '分析完成')
   assert.equal(requests.some(([method]) => method === 'POST'), false)
   assert.deepEqual(requests.at(-1).slice(1), ['/analysis/analysis-status', 'REVIEW', '检查论据'])
@@ -444,12 +440,10 @@ test('reopening after a lost AUTO submission response only reads the original sc
   await element('submit-btn').handlers.get('click')()
   await import('../sidepanel.js?auto-mode-reopen-second-view')
   await flush()
-  await element('import-clues').children[0].children[1].handlers.get('click')()
-  element('import-candidate').value = '73'
-  await element('inspect-source').handlers.get('click')()
-  await element('confirm-import').handlers.get('click')()
+  const resumeClue = element('import-clues').children[0].children.find(child => child.textContent === '恢复原分析')
+  await resumeClue.handlers.get('click')()
   assert.deepEqual(modes, ['LEARNING'])
-  assert.deepEqual(lookups, [['GET', '73', 'summarize', 'LEARNING']])
+  assert.deepEqual(lookups, [['GET', '73', 'summarize', 'LEARNING'], ['GET', '73', 'summarize', 'LEARNING']])
   assert.equal(element('result').textContent, '原分析执行失败')
   assert.equal(routes, 1)
 })
@@ -491,4 +485,154 @@ for (const failAt of ['inspect', 'confirm']) test(`candidate access lost at ${fa
   assert.equal(analyses, 0)
   const key = Object.keys(stored).find(key => key.startsWith('source-imports:'))
   assert.equal(stored[key][0].mediaId, null)
+})
+
+test('saved report remains readable with disabled timestamps when source cannot be verified', async () => {
+  const elements = new Map()
+  const element = id => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id) }
+  globalThis.document = { getElementById: element, createElement: () => new Element(),
+    createDocumentFragment: () => new Element(), createTextNode: text => ({ textContent: text }) }
+  const { API_BASE } = await import('../lib/config.js')
+  const stored = { authToken: 'session', sourceImportUser: { id: 7 },
+    [`source-imports:${encodeURIComponent(API_BASE)}:7`]: [{ id: 'saved-unavailable-source', at: Date.now(),
+      state: 'SAVED', mediaId: 73, goal: '检查论据', mode: 'AUTO', resolvedMode: 'REVIEW', analysisSubmitted: true }] }
+  let changeAccount
+  globalThis.chrome = { storage: { local: {
+    get: async key => ({ [key]: stored[key] }), set: async values => Object.assign(stored, values)
+  }, onChanged: { addListener: listener => { changeAccount = listener } } }, tabs: { query: async () => [] } }
+  const requests = []
+  globalThis.fetch = async (url, options = {}) => {
+    requests.push([options.method || 'GET', new URL(url).pathname])
+    if (url.includes('/media/source')) return Response.json({ code: 50300, message: '来源暂不可读取' }, { status: 503 })
+    if (url.includes('/analysis/analysis-status')) return Response.json({ code: 0, message: 'ok',
+      data: { state: 'COMPLETED', result: '证据 [00:10]' } })
+    throw new Error('unexpected request')
+  }
+  await import('../sidepanel.js?source-unverifiable-report-readable')
+  await flush()
+  const resume = element('import-clues').children[0].children.find(child => child.textContent === '恢复原分析')
+  await resume.handlers.get('click')()
+  assert.equal(element('top-status').textContent, '分析完成')
+  const descendants = node => [node, ...(node.children || []).flatMap(descendants)]
+  const timestamp = descendants(element('result')).find(node => node.className === 'timestamp')
+  assert.ok(timestamp)
+  assert.equal(timestamp.disabled, true)
+  assert.equal(requests.some(([method]) => method === 'POST'), false)
+  assert.doesNotThrow(() => changeAccount({ sourceImportUser: { oldValue: { id: 7 }, newValue: { id: 8 } } }, 'local'))
+  assert.equal(element('login-view').hidden, false)
+  assert.equal(element('result').children.length, 0)
+})
+
+test('a media-only clue can page through scopes and read a report even while source metadata is unavailable', async () => {
+  const elements = new Map()
+  const element = id => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id) }
+  globalThis.document = { getElementById: element, createElement: () => new Element(),
+    createDocumentFragment: () => new Element(), createTextNode: text => ({ textContent: text }) }
+  const { API_BASE } = await import('../lib/config.js')
+  const stored = { authToken: 'session', sourceImportUser: { id: 7 },
+    [`source-imports:${encodeURIComponent(API_BASE)}:7`]: [{ id: 'media-only', at: Date.now(), state: 'SAVED', mediaId: 73 }] }
+  globalThis.chrome = { storage: { local: {
+    get: async key => ({ [key]: stored[key] }), set: async values => Object.assign(stored, values)
+  } }, tabs: { query: async () => [] } }
+  const requests = []
+  globalThis.fetch = async (url, options = {}) => {
+    const parsed = new URL(url)
+    requests.push([options.method || 'GET', parsed.pathname, parsed.searchParams.get('goal')])
+    if (parsed.pathname === '/analysis/analysis-scopes') {
+      const second = parsed.searchParams.get('page') === '2'
+      return Response.json({ code: 0, message: 'ok', data: { items: [{
+        goal: second ? '第二页目标' : '第一页目标', mode: 'REVIEW', state: 'COMPLETED', resultReadable: true
+      }], hasMore: !second } })
+    }
+    if (parsed.pathname === '/media/source') return Response.json({ code: 50300, message: '来源暂不可读取' }, { status: 503 })
+    if (parsed.pathname === '/analysis/analysis-status') return Response.json({ code: 0, message: 'ok', data: { state: 'COMPLETED', result: '第二页报告 [00:10]' } })
+    throw new Error('unexpected request')
+  }
+  await import('../sidepanel.js?media-only-directory-paging')
+  await flush()
+  await element('import-clues').children[0].children[1].handlers.get('click')()
+  assert.equal(element('scope-more').hidden, false)
+  await element('scope-more').handlers.get('click')()
+  element('import-candidate').value = 'REVIEW:第二页目标'
+  await element('inspect-source').handlers.get('click')()
+  assert.equal(element('confirm-import').disabled, false)
+  await element('confirm-import').handlers.get('click')()
+  assert.equal(element('top-status').textContent, '分析完成')
+  assert.ok(requests.some(([method, resource, goal]) => resource === '/analysis/analysis-status' && goal === '第二页目标'))
+  assert.equal(requests.some(([method]) => method === 'POST'), false)
+})
+
+test('a saved media without scopes can be explicitly analyzed and only replaces its clue after AUTO resolves', async () => {
+  const elements = new Map()
+  const element = id => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id) }
+  globalThis.document = { getElementById: element, createElement: () => new Element(),
+    createDocumentFragment: () => new Element(), createTextNode: text => ({ textContent: text }) }
+  const { API_BASE } = await import('../lib/config.js')
+  const stored = { authToken: 'session', sourceImportUser: { id: 7 },
+    [`source-imports:${encodeURIComponent(API_BASE)}:7`]: [{ id: 'saved-unsubmitted', at: Date.now(), state: 'SAVED', mediaId: 73,
+      goal: '旧目标', mode: 'REVIEW', resolvedMode: 'REVIEW', analysisSubmitted: true }] }
+  globalThis.chrome = { storage: { local: {
+    get: async key => ({ [key]: stored[key] }), set: async values => Object.assign(stored, values)
+  } }, tabs: { query: async () => [] } }
+  const requests = []
+  let resolveRoute
+  const routing = new Promise(resolve => { resolveRoute = resolve })
+  globalThis.fetch = async (url, options = {}) => {
+    const parsed = new URL(url)
+    requests.push([options.method || 'GET', parsed.pathname, parsed.searchParams.get('id')])
+    if (parsed.pathname === '/analysis/analysis-scopes') return Response.json({ code: 0, message: 'ok', data: { items: [], hasMore: false } })
+    if (parsed.pathname === '/media/source') return Response.json({ code: 0, message: 'ok', data: { sourceType: 'LOCAL' } })
+    if (parsed.pathname === '/analysis/route') return routing
+    if (parsed.pathname === '/analysis/ai') return new Response('', { status: 202 })
+    if (parsed.pathname === '/analysis/analysis-events') return new Response('data: {"state":"FAILED","message":"fixture stop"}\n\n', { headers: { 'Content-Type': 'text/event-stream' } })
+    throw new Error('unexpected request')
+  }
+  await import('../sidepanel.js?explicit-saved-unsubmitted')
+  await flush()
+  await element('import-clues').children[0].children[1].handlers.get('click')()
+  assert.equal(element('start-saved').hidden, false)
+  assert.equal(requests.some(([method]) => method === 'POST'), false)
+  element('goal').value = '显式分析此已保存视频'
+  element('mode').value = 'AUTO'
+  const submission = element('start-saved').handlers.get('click')()
+  await flush()
+  const clueKey = `source-imports:${encodeURIComponent(API_BASE)}:7`
+  assert.equal(stored[clueKey][0].goal, '旧目标')
+  assert.equal(stored[clueKey][0].resolvedMode, 'REVIEW')
+  resolveRoute(Response.json({ code: 0, message: 'ok', data: { mode: 'GENERAL' } }))
+  await submission
+  await flush()
+  assert.deepEqual(requests.filter(([method]) => method === 'POST'), [['POST', '/analysis/route', null], ['POST', '/analysis/ai', '73']])
+  assert.equal(stored[clueKey][0].goal, '显式分析此已保存视频')
+  assert.equal(stored[clueKey][0].resolvedMode, 'GENERAL')
+  assert.equal(requests.some(([, resource]) => resource === '/media/upload-url'), false)
+})
+
+test('a deleted media cleanup cannot restore the ready view after the account changes', async () => {
+  const elements = new Map()
+  const element = id => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id) }
+  globalThis.document = { getElementById: element, createElement: () => new Element() }
+  const { API_BASE } = await import('../lib/config.js')
+  const stored = { authToken: 'session', sourceImportUser: { id: 7 },
+    [`source-imports:${encodeURIComponent(API_BASE)}:7`]: [{ id: 'deleted-media', at: Date.now(), state: 'SAVED', mediaId: 73,
+      goal: '检查论据', mode: 'REVIEW', resolvedMode: 'REVIEW', analysisSubmitted: true }] }
+  let changeAccount, releaseStorage, holdStorage = false
+  const storageWait = new Promise(resolve => { releaseStorage = resolve })
+  globalThis.chrome = { storage: { local: {
+    get: async key => ({ [key]: stored[key] }),
+    set: async values => { if (holdStorage) await storageWait; Object.assign(stored, values) },
+    remove: async key => { delete stored[key] }
+  }, onChanged: { addListener: listener => { changeAccount = listener } } }, tabs: { query: async () => [] } }
+  globalThis.fetch = async () => Response.json({ code: 40400, message: '媒体已删除' }, { status: 404 })
+  await import('../sidepanel.js?delete-cleanup-account-change')
+  await flush()
+  holdStorage = true
+  const resume = element('import-clues').children[0].children.find(child => child.textContent === '恢复原分析')
+  const restoring = resume.handlers.get('click')()
+  await flush()
+  changeAccount({ sourceImportUser: { oldValue: { id: 7 }, newValue: { id: 8 } } }, 'local')
+  releaseStorage()
+  await restoring
+  assert.equal(element('login-view').hidden, false)
+  assert.equal(element('ready-view').hidden, true)
 })

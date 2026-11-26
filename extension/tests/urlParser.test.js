@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { isSameVideo, isValidHttpUrl, normalizeHttpUrl, parseVideoUrl, videoKey, withTimestamp } from '../lib/urlParser.js'
+import { isSameVideo, isSourceVideo, isValidHttpUrl, normalizeHttpUrl, parseVideoUrl, videoKey, withTimestamp } from '../lib/urlParser.js'
+
+test('timestamp identity uses the target source platform, exact video ID and explicit part', () => {
+  const source = { sourceType: 'BILIBILI', videoId: 'BV1xx411c7mD', part: 2 }
+  assert.equal(isSourceVideo(source, 'https://www.bilibili.com/video/BV1xx411c7mD?p=2'), true)
+  assert.equal(isSourceVideo(source, 'https://www.bilibili.com/video/BV1xx411c7mD?p=1'), false)
+  assert.equal(isSourceVideo({ ...source, part: null }, 'https://www.bilibili.com/video/BV1xx411c7mD'), false)
+  assert.equal(isSourceVideo({ sourceType: 'YOUTUBE', videoId: 'dQw4w9WgXcQ' }, 'https://youtu.be/dQw4w9WgXcQ'), true)
+  assert.equal(isSourceVideo({ ...source, sourceType: 'GENERIC' }, 'https://www.bilibili.com/video/BV1xx411c7mD?p=2'), false)
+  assert.equal(isSourceVideo(source, 'https://b23.tv/ab12cd3'), false)
+})
 
 test('识别 B 站视频页并保留查询参数', () => {
   const parsed = parseVideoUrl('https://www.bilibili.com/video/BV1xx411c7mD?p=2&spm_id_from=333')

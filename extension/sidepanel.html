@@ -51,14 +51,16 @@
       <button id="logout-btn" type="button" class="ghost">退出登录</button>
       <section id="import-review" hidden aria-label="导入结果核对">
         <h3>已保存或待核对导入</h3>
-        <p>请核对具体视频后继续。重新核对只读取媒体，不会再次导入。</p>
+        <p>已保存视频可直接回查原分析；只有媒体编号时选择分析记录。未确认的导入结果需核对具体视频。所有核对只读取媒体，不会再次导入。</p>
         <p id="clue-warning" role="status"></p>
         <div id="import-clues"></div>
         <div id="candidate-review" hidden>
           <label class="field">候选视频<select id="import-candidate"></select></label>
+          <button id="scope-more" type="button" class="ghost" hidden>加载更多分析记录</button>
           <button id="inspect-source" type="button" class="ghost">查看此视频来源</button>
           <p id="candidate-source" class="hint"></p>
           <button id="confirm-import" type="button" class="primary" disabled>确认是此视频，提交分析</button>
+          <button id="start-saved" type="button" class="primary" hidden>为已保存视频提交分析</button>
           <button id="refresh-import" type="button" class="ghost">重新核对</button>
         </div>
       </section>

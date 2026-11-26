@@ -100,6 +100,19 @@ export function isSameVideo(left, right) {
   return leftKey !== null && leftKey === videoKey(right)
 }
 
+/** 来源身份由后端授权媒体提供；缺少明确分 P 时不猜测为 P1。 */
+export function isSourceVideo(source, rawUrl) {
+  let expected = null
+  if (source?.sourceType === 'BILIBILI' && /^(BV[\w]{10}|av\d+)$/.test(source.videoId || '')
+    && Number.isSafeInteger(source.part) && source.part > 0) {
+    const id = source.videoId.slice(0, 2).toLowerCase() + source.videoId.slice(2)
+    expected = `bilibili:${id}:p${source.part}`
+  } else if (source?.sourceType === 'YOUTUBE' && /^[\w-]{11}$/.test(source.videoId || '')) {
+    expected = `youtube:${source.videoId}`
+  }
+  return expected !== null && expected === videoKey(rawUrl)
+}
+
 /**
  * 给视频地址附加起播时间。B 站与 YouTube 都用 t 参数，但 YouTube 要求带单位后缀。
  * 无法解析时返回 null，调用方应放弃跳转。

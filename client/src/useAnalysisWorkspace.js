@@ -2,6 +2,7 @@ import { computed, ref } from 'vue'
 import { apiRequest, captureAuthSession } from './api.js'
 import { DEMO_EVALUATION, DEMO_ITEM, DEMO_PLAN, DEMO_RESULT, DEMO_TRACE } from './demoData.js'
 import { renderMarkdown } from './markdown.js'
+import { clientErrorAction } from '../../extension/lib/clientErrors.js'
 
 const DEFAULT_GOAL = '理解视频核心内容，提炼关键结论，并给出带时间戳的证据和可执行建议'
 
@@ -43,6 +44,25 @@ const DISPATCH_PENDING = 'DISPATCH_PENDING'
 const DISPATCH_PENDING_MESSAGE = '派发结果待确认，正在核对同一任务'
 const RESTORED_REPORT_MESSAGE = '派发确认期限已过，已显示此前的报告'
 const RECOVERY_REPORT_MESSAGE = '恢复期限已过，已显示此前的报告'
+
+const CLIENT_ERROR_MESSAGES = {
+  CONTEXT_MISSING: '视频上下文尚未准备好，请重新导入或稍后重试',
+  UNVERIFIABLE: '当前结果暂不可核验，请稍后重试',
+  REPORT_CHANGED: '报告已更新，请刷新后重试'
+}
+
+function responseError(response, fallback, operation = 'read', detail = '') {
+  const error = new Error(detail || fallback)
+  error.status = response?.status
+  error.reason = response?.reason
+  error.action = clientErrorAction(response, operation)
+  return error
+}
+
+function clientErrorMessage(error, fallback) {
+  return error?.reason ? (CLIENT_ERROR_MESSAGES[error.action] || error.message || fallback)
+    : (error?.message || fallback)
+}
 
 function restoredReportNotice(reason) {
   if (reason === 'ANALYSIS_DISPATCH_EXPIRED') return RESTORED_REPORT_MESSAGE
@@ -105,7 +125,8 @@ export function useAnalysisWorkspace({
   showMessage,
   refreshMediaList,
   findMediaItem,
-  onAnswerAppended = () => {}
+  onAnswerAppended = () => {},
+  workspacePersistence = null
 }) {
   const sidebar = ref(createSidebarState())
   const discardedMedia = new Set()
@@ -134,6 +155,28 @@ export function useAnalysisWorkspace({
     && (goal === null || sidebar.value.goal === goal)
     && (analysisMode === null || sidebar.value.analysisMode === analysisMode)
 
+  const saveWorkspaceSelection = () => {
+    const panel = sidebar.value
+    if (!workspacePersistence?.save || !panel.mediaId || panel.type !== 'ai'
+      || !panel.goal?.trim() || !isConcreteMode(panel.analysisMode)) return
+    try {
+      workspacePersistence.save({
+        userId: workspacePersistence.userId?.() ?? null,
+        mediaId: panel.mediaId,
+        goal: panel.goal.trim(),
+        analysisMode: panel.analysisMode
+      })
+    } catch (error) {
+      console.warn('Workspace selection could not be persisted', error)
+    }
+  }
+
+  const clearWorkspaceSelection = () => {
+    try { workspacePersistence?.clear?.() } catch (error) {
+      console.warn('Persisted workspace selection could not be cleared', error)
+    }
+  }
+
   const invalidateMedia = id => {
     discardMediaWorkspace(id)
     showMessage('媒体已删除或不可用', true)
@@ -143,7 +186,7 @@ export function useAnalysisWorkspace({
   const mediaRequest = async (id, path, options) => {
     const isCurrentSession = captureAuthSession()
     const response = await apiRequest(path, options)
-    if (response.status === 404 && isCurrentSession()) invalidateMedia(id)
+    if (isCurrentSession() && clientErrorAction(response, 'read') === 'MEDIA_GONE') invalidateMedia(id)
     return response
   }
 
@@ -177,6 +220,7 @@ export function useAnalysisWorkspace({
     sidebar.value.evidenceRetrievalMode = ''
     sidebar.value.evidenceWarnings = []
     sidebar.value.visible = false
+    clearWorkspaceSelection()
   }
 
   const loadPlayback = async id => {
@@ -188,7 +232,7 @@ export function useAnalysisWorkspace({
     try {
       const response = await mediaRequest(id, `/media/playback?id=${id}`)
       const url = await response.text()
-      if (!response.ok) throw new Error(url || '视频加载失败')
+      if (!response.ok) throw responseError(response, '视频加载失败', 'read', url)
       if (isCurrent() && sidebar.value.mediaId === id) {
         sidebar.value.playbackUrl = url
         sidebar.value.playbackError = ''
@@ -398,7 +442,7 @@ export function useAnalysisWorkspace({
     }
 
     const streamSignal = taskStreams.start(id, type, scope, path, applyStatus, (error, attempt, terminal = false) => {
-      if (terminal && error?.status === 404 && isCurrentSession()) {
+      if (terminal && clientErrorAction(error, 'read') === 'MEDIA_GONE' && isCurrentSession()) {
         invalidateMedia(id)
         return
       }
@@ -516,16 +560,26 @@ export function useAnalysisWorkspace({
       const response = await mediaRequest(id, `/analysis/ai?${params}`, { method: 'POST' })
       const message = await response.text()
       if (!isCurrentSession()) return
-      if (response.status === 500 && response.reason === 'ANALYSIS_DISPATCH_UNKNOWN') {
-        const admission = await response.json()
-        if (!isCurrentSession()) return
-        startTaskStream(id, 'ai', goal, resolvedMode, {
-          state: 'QUEUED', stage: DISPATCH_PENDING, message: message || DISPATCH_PENDING_MESSAGE,
-          dispatchDeadline: admission?.dispatchDeadline
-        })
+      const action = clientErrorAction(response, 'analysis')
+      if (action === 'RECHECK_ANALYSIS') {
+        if (response.reason === 'ANALYSIS_DISPATCH_UNKNOWN') {
+          const admission = await response.json().catch(() => null)
+          if (!isCurrentSession()) return
+          startTaskStream(id, 'ai', goal, resolvedMode, {
+            state: 'QUEUED', stage: DISPATCH_PENDING, message: message || DISPATCH_PENDING_MESSAGE,
+            dispatchDeadline: admission?.dispatchDeadline
+          })
+        } else {
+          if (!isCurrent() || !isCurrentWorkspace(id, 'ai', goal, resolvedMode)) return
+          await openAnalysisScope({ goal, mode: resolvedMode })
+          if (isCurrentSession() && isCurrentWorkspace(id, 'ai', goal, resolvedMode)
+            && sidebar.value.mode === 'compose' && !sidebar.value.error) {
+            sidebar.value.error = message || '派发结果待核对，请稍后重试'
+          }
+        }
         return
       }
-      if (response.status === 409 && (!response.reason || response.reason === 'ANALYSIS_ACTIVE')) {
+      if (action === 'RESUME_ANALYSIS') {
         startTaskStream(id, 'ai', goal, resolvedMode)
         refreshAgentMeta(id, goal, false, resolvedMode)
         return
@@ -536,7 +590,7 @@ export function useAnalysisWorkspace({
           sidebar.value.loading = false
           sidebar.value.statusMessage = ''
           sidebar.value.mode = 'compose'
-          sidebar.value.error = message
+          sidebar.value.error = CLIENT_ERROR_MESSAGES[action] || message
         }
         return
       }
@@ -544,6 +598,10 @@ export function useAnalysisWorkspace({
       refreshAgentMeta(id, goal, false, resolvedMode)
     } catch (error) {
       if (isCurrent() && isCurrentWorkspace(id, 'ai', goal, resolvedMode)) {
+        if (clientErrorAction(error, 'analysis') === 'RECHECK_ANALYSIS') {
+          await openAnalysisScope({ goal, mode: resolvedMode })
+          return
+        }
         sidebar.value.mode = 'compose'
         sidebar.value.error = error.message || String(error)
         sidebar.value.loading = false
@@ -594,13 +652,14 @@ export function useAnalysisWorkspace({
       evidenceRetrievalMode: '',
       evidenceWarnings: []
     })
+    saveWorkspaceSelection()
 
     try {
       const params = new URLSearchParams({ id: String(id), goal, mode: analysisMode })
       const response = await mediaRequest(id, `/analysis/analysis-status?${params}`)
       if (!response.ok) {
         const detail = await response.text()
-        throw new Error(detail || '历史分析状态加载失败')
+        throw responseError(response, '历史分析状态加载失败', 'read', detail)
       }
       const status = await response.json()
       if (!alive()) return
@@ -628,7 +687,7 @@ export function useAnalysisWorkspace({
         panel.mode = 'compose'
         panel.loading = false
         panel.statusMessage = ''
-        panel.error = error.message || '历史分析状态加载失败，可以重新提交'
+        panel.error = clientErrorMessage(error, '历史分析状态加载失败，可以重新提交')
       }
     }
   }
@@ -646,7 +705,10 @@ export function useAnalysisWorkspace({
     panel.scopesError = ''
     try {
       const response = await mediaRequest(id, `/analysis/analysis-scopes?${params}`)
-      if (!response.ok) throw new Error(await response.text() || '分析目录加载失败')
+      if (!response.ok) {
+        const detail = await response.text()
+        throw responseError(response, '分析目录加载失败', 'read', detail)
+      }
       const directory = await response.json()
       if (!isCurrentSession() || sidebar.value !== panel) return
       const items = directory?.items?.filter(item => isConcreteMode(item.mode) && item.goal) || []
@@ -663,29 +725,34 @@ export function useAnalysisWorkspace({
       }
     } catch (error) {
       if (isCurrentSession() && sidebar.value === panel) {
-        panel.scopesError = error.message || '分析目录加载失败'
+        panel.scopesError = clientErrorMessage(error, '分析目录加载失败')
       }
     } finally {
       if (isCurrentSession() && sidebar.value === panel) panel.scopesLoading = false
     }
   }
 
-  const openAgent = async item => {
+  const openAgent = async (item, { preferredScope = null } = {}) => {
     workspaceVersion += 1
     historyRequestVersion += 1
     evidenceRequestVersion += 1
+    const preferred = preferredScope && isConcreteMode(preferredScope.mode) && preferredScope.goal?.trim()
+      ? { goal: preferredScope.goal, mode: preferredScope.mode } : null
     sidebar.value = {
       ...createSidebarState(),
       visible: true,
       title: `Video Agent · ${item.filename}`,
       mediaId: item.id,
-      goal: loadGoalDraft(item.id),
-      analysisMode: loadModeDraft(item.id)
+      goal: preferred?.goal || loadGoalDraft(item.id),
+      analysisMode: preferred?.mode || loadModeDraft(item.id)
     }
+    saveWorkspaceSelection()
     if (demoMode) return
 
     loadPlayback(item.id)
-    await loadAnalysisScopes({ restart: true, autoSelect: true })
+    const isCurrent = captureWorkspace()
+    await loadAnalysisScopes({ restart: true, autoSelect: !preferred })
+    if (preferred && isCurrent()) await openAnalysisScope(preferred)
   }
 
   const showDemoResult = () => {
@@ -762,6 +829,7 @@ export function useAnalysisWorkspace({
     }
     // 具体模式可用作下次编辑的默认值，历史工作由服务端目录定位。
     saveModeDraft(mediaId, mode)
+    saveWorkspaceSelection()
     await analyze(mediaId, goal, mode)
   }
 
@@ -841,11 +909,12 @@ export function useAnalysisWorkspace({
         })
       })
       const message = await response.text()
-      const pending = response.status === 500 && response.reason === 'ANALYSIS_DISPATCH_UNKNOWN'
-      const existing = response.status === 409 && response.reason === 'ANALYSIS_ACTIVE'
-      reportChanged = response.status === 409 && response.reason === 'REPORT_CHANGED'
-      if (reportChanged) throw new Error(message || '报告已更新，请刷新后重试')
-      if (!response.ok && !pending && !existing) throw new Error(message || '重新提交失败')
+      const action = clientErrorAction(response, 'revision')
+      const pending = action === 'RECHECK_ANALYSIS' && response.reason === 'ANALYSIS_DISPATCH_UNKNOWN'
+      const existing = action === 'RESUME_ANALYSIS'
+      reportChanged = action === 'REPORT_CHANGED'
+      if (reportChanged) throw responseError(response, '报告已更新，请刷新后重试', 'revision', message)
+      if (!response.ok && !pending && !existing) throw responseError(response, '重新提交失败', 'revision', message)
       const admission = pending ? await response.json() : null
       // 服务端返回有效修订作用域；目标未改变时与本地一致。
       const effective = response.ok || existing ? await response.json().catch(() => null) : null
@@ -889,7 +958,7 @@ export function useAnalysisWorkspace({
           sidebar.value.statusMessage = ''
           sidebar.value.rerunLoading = false
         }
-        showMessage(error.message || '重新提交失败', true)
+        showMessage(clientErrorMessage(error, '重新提交失败'), true)
       }
     } finally {
       if (isCurrent() && isCurrentWorkspace(mediaId, 'ai', goal, analysisMode)) sidebar.value.rerunLoading = false
@@ -986,7 +1055,7 @@ export function useAnalysisWorkspace({
       const response = await mediaRequest(mediaId, `/analysis/evidence-search?${params}`)
       if (!response.ok) {
         const detail = await response.text()
-        throw new Error(detail || '视频证据检索失败')
+        throw responseError(response, '视频证据检索失败', 'read', detail)
       }
       const payload = await response.json()
       const details = Array.isArray(payload)
@@ -1004,7 +1073,7 @@ export function useAnalysisWorkspace({
     } catch (error) {
       if (requestVersion !== evidenceRequestVersion || sidebar.value.mediaId !== mediaId) return
       sidebar.value.evidenceResults = []
-      sidebar.value.evidenceError = error.message || '视频证据检索失败'
+      sidebar.value.evidenceError = clientErrorMessage(error, '视频证据检索失败')
     } finally {
       if (requestVersion === evidenceRequestVersion && sidebar.value.mediaId === mediaId) {
         sidebar.value.evidenceLoading = false
@@ -1064,6 +1133,7 @@ export function useAnalysisWorkspace({
     historyRequestVersion += 1
     evidenceRequestVersion += 1
     sidebar.value = createSidebarState()
+    clearWorkspaceSelection()
   }
 
   const discardMediaWorkspace = mediaId => {
@@ -1108,6 +1178,7 @@ export function useAnalysisWorkspace({
     handlePlaybackError,
     resetWorkspace,
     discardMediaWorkspace,
+    clearWorkspaceSelection,
     formatPercent: value => `${Math.round((Number(value) || 0) * 100)}%`
   }
 }

@@ -636,6 +636,26 @@ const authLoading = ref(false)
 const authMessage = ref('')
 const authError = ref(false)
 const authForm = ref({ username: '', password: '', nickname: '' })
+const SESSION_WORKSPACE_KEY = 'dovideo:workspace:v1'
+const workspaceStorage = {
+  userId: () => currentUser.value?.id ?? null,
+  load: () => {
+    try {
+      const value = JSON.parse(sessionStorage.getItem(SESSION_WORKSPACE_KEY) || 'null')
+      if (!value || typeof value !== 'object') return null
+      if (!value.mediaId || !value.goal || !value.analysisMode) return null
+      if (value.backend && value.backend !== API_BASE) {
+        sessionStorage.removeItem(SESSION_WORKSPACE_KEY)
+        return null
+      }
+      return value
+    } catch {
+      return null
+    }
+  },
+  save: value => sessionStorage.setItem(SESSION_WORKSPACE_KEY, JSON.stringify({ ...value, backend: API_BASE })),
+  clear: () => sessionStorage.removeItem(SESSION_WORKSPACE_KEY)
+}
 const taskStreams = createTaskStreams({
   onActiveChange: tasks => { activeTasks.value = tasks }
 })
@@ -1176,8 +1196,27 @@ const {
   showMessage: showMsg,
   refreshMediaList: fetchList,
   findMediaItem: id => list.value.find(item => item.id === id),
-  onAnswerAppended: () => scrollToLatestAnswer()
+  onAnswerAppended: () => scrollToLatestAnswer(),
+  workspacePersistence: workspaceStorage
 })
+
+const restoreWorkspaceSelection = async mediaItems => {
+  if (mediaItems === null) return
+  const saved = workspaceStorage.load()
+  const userId = currentUser.value?.id
+  if (!saved || String(saved.userId) !== String(userId)) {
+    if (saved) workspaceStorage.clear()
+    return
+  }
+  const item = (mediaItems || list.value).find(value => String(value.id) === String(saved.mediaId))
+  if (!item) {
+    workspaceStorage.clear()
+    return
+  }
+  await openAgent(item, {
+    preferredScope: { goal: saved.goal, mode: saved.analysisMode }
+  })
+}
 
 const scopeOptionValue = scope => `${scope.mode}:${scope.goal}`
 const scopeOptionLabel = scope => {
@@ -1497,7 +1536,8 @@ const handleAuth = async () => {
       await loadImportClues()
       closeAuthModal()
       showMsg(`欢迎回来，${data.userInfo.nickname}`)
-      fetchList({ notify: true })
+      const mediaItems = await fetchList({ notify: true })
+      await restoreWorkspaceSelection(mediaItems)
     } else {
       authMessage.value = '注册成功，账号密码已保留，直接点“立即登录”即可'
       authError.value = false
@@ -1636,7 +1676,7 @@ onMounted(() => {
       currentUser.value = JSON.parse(savedUser)
     } catch(e) {}
   }
-  fetchList({ notify: Boolean(currentUser.value) })
+  fetchList({ notify: Boolean(currentUser.value) }).then(restoreWorkspaceSelection)
   if (currentUser.value) loadImportClues()
 })
 onUnmounted(() => {

@@ -1,3 +1,5 @@
+import { clientErrorAction } from './clientErrors.js'
+
 const TTL = 86_400_000
 const MODES = new Set(['AUTO', 'GENERAL', 'LEARNING', 'REVIEW', 'CREATION'])
 const journalQueues = new Map()
@@ -92,6 +94,8 @@ export function createImportJournal(storage, backend, userId, now = Date.now) {
           row.mediaId = update.mediaId
         }
         if (['PENDING', 'SAVED'].includes(update.state)) row.state = update.state
+        if (typeof update.goal === 'string') row.goal = update.goal.slice(0, 500)
+        if (MODES.has(update.mode)) row.mode = update.mode
         if (update.resolvedMode !== 'AUTO' && MODES.has(update.resolvedMode)) row.resolvedMode = update.resolvedMode
         if (typeof update.analysisSubmitted === 'boolean') row.analysisSubmitted = update.analysisSubmitted
         return row
@@ -109,9 +113,7 @@ export function createImportJournal(storage, backend, userId, now = Date.now) {
 }
 
 export function needsImportReconciliation(error) {
-  if (error?.reason === 'SOURCE_PERSISTENCE_FAILED') return true
-  if (error?.reason) return false
-  return !error?.status || error.status === 408 || error.status >= 500
+  return clientErrorAction(error, 'source') === 'VERIFY_IMPORT'
 }
 
 export function sourceErrorText(error) {

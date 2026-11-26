@@ -1,9 +1,10 @@
 import { API_BASE } from './lib/config.js'
-import { normalizeHttpUrl, isSameVideo, parseVideoUrl, withTimestamp } from './lib/urlParser.js'
+import { normalizeHttpUrl, isSourceVideo, parseVideoUrl, withTimestamp } from './lib/urlParser.js'
 import { consumeTaskStream } from './lib/sseParser.js'
 import { renderResult } from './lib/markdownView.js'
 import { ANALYSIS_STAGES, analysisStageLabelOf, analysisStageOf } from './lib/stageProgress.js'
 import { createImportJournal, needsImportReconciliation, sourceErrorText, sourceSummaryText } from './lib/sourceImport.js'
+import { clientErrorAction } from './lib/clientErrors.js'
 
 const TOKEN_KEY = 'authToken'
 const USER_KEY = 'sourceImportUser'
@@ -41,6 +42,8 @@ const els = {
   importClues: $('import-clues'),
   candidateReview: $('candidate-review'),
   importCandidate: $('import-candidate'),
+  scopeMore: $('scope-more'),
+  startSaved: $('start-saved'),
   inspectSource: $('inspect-source'),
   candidateSource: $('candidate-source'),
   confirmImport: $('confirm-import'),
@@ -57,11 +60,12 @@ let streamController = null
 let noticeTimer = null
 let lastProgressStage = null
 let operationVersion = 0
-let sourceVideoUrl = ''
+let targetSource = null
 let importJournal = null
 let reviewingImport = null
 let candidateVerified = false
 let candidates = []
+let scopePage = 0
 let expectedToken = null
 let reviewVersion = 0
 const clueStorage = {
@@ -88,6 +92,8 @@ async function clearToken() {
   reviewingImport = null
   candidateVerified = false
   candidates = []
+  targetSource = null
+  resetRunningView()
   els.importReview.hidden = true
   await chrome.storage.local.remove(TOKEN_KEY)
   await chrome.storage.local.remove(USER_KEY)
@@ -155,8 +161,9 @@ async function requestJson(path, options) {
     const error = new Error((await response.text()) || `请求失败（HTTP ${response.status}）`)
     error.status = response.status
     error.code = response.code
+    error.reason = response.reason
     const detail = await response.json().catch(() => null)
-    if (detail && typeof detail === 'object') { error.reason = detail.reason; error.stage = detail.stage }
+    if (detail && typeof detail === 'object') { error.reason = detail.reason ?? error.reason; error.stage = detail.stage }
     throw error
   }
   return response.json()
@@ -228,11 +235,28 @@ function stopStream() {
 function invalidateMedia() {
   operationVersion += 1
   stopStream()
-  sourceVideoUrl = ''
+  targetSource = null
   resetRunningView()
   setBusy(false)
   showView('ready')
   showNotice('媒体已删除或不可用，请重新导入视频', true)
+}
+
+async function readMediaSource(mediaId) {
+  return requestJson(`/media/source?id=${encodeURIComponent(mediaId)}`)
+}
+
+async function loadReportSource(mediaId, version) {
+  targetSource = null
+  try {
+    const source = await readMediaSource(mediaId)
+    if (version === operationVersion) targetSource = source
+    return source
+  } catch (error) {
+    if (version !== operationVersion) return
+    if ([401, 403, 404].includes(error.status)) throw error
+    showNotice('来源暂不可核验，报告仍可阅读，时码定位不可用', true)
+  }
 }
 
 function setTopStatus(text) {
@@ -245,7 +269,10 @@ function finishRunning({ failed, text, notice = '' }) {
     // 失败信息是后端给的纯文本，直接作为文本节点放入，不做 Markdown 解析。
     els.result.textContent = text
   } else {
-    els.result.append(renderResult(text, { onSeek: seekTo }))
+    const sourceKnown = (targetSource?.sourceType === 'BILIBILI' && targetSource.videoId
+      && Number.isSafeInteger(targetSource.part) && targetSource.part > 0)
+      || (targetSource?.sourceType === 'YOUTUBE' && targetSource.videoId)
+    els.result.append(renderResult(text, { onSeek: sourceKnown ? seekTo : undefined }))
   }
   els.result.className = `result visible${failed ? ' failed' : ''}`
   els.statusMessage.textContent = notice
@@ -260,9 +287,12 @@ function finishRunning({ failed, text, notice = '' }) {
  * 在无关页面上做 t 参数跳转既无意义也可能覆盖用户正在看的内容。
  */
 async function seekTo(seconds) {
+  const version = operationVersion
+  const source = targetSource
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
-    if (!tab?.url || !isSameVideo(tab.url, sourceVideoUrl)) {
+    if (version !== operationVersion || source !== targetSource) return
+    if (!tab?.url || !isSourceVideo(source, tab.url)) {
       showNotice('当前标签页不是本次分析的视频，无法跳转', true)
       return
     }
@@ -515,9 +545,15 @@ async function renderImportClues(journal = importJournal) {
     const label = document.createElement('p')
     label.textContent = `${clue.hint} · ${clue.mediaId ? `已保存 #${clue.mediaId}` : '结果待核对'}`
     const inspect = document.createElement('button')
-    inspect.textContent = '核对已有视频'
+    inspect.textContent = clue.mediaId ? '选择分析记录' : '核对已有视频'
     inspect.className = 'ghost'
     inspect.addEventListener('click', () => reviewImport(clue))
+    const resume = clue.mediaId && clue.goal && clue.resolvedMode ? document.createElement('button') : null
+    if (resume) {
+      resume.textContent = '恢复原分析'
+      resume.className = 'ghost'
+      resume.addEventListener('click', () => resumeSavedAnalysis(clue))
+    }
     const dismiss = document.createElement('button')
     dismiss.textContent = '移除此线索'
     dismiss.className = 'ghost'
@@ -532,7 +568,7 @@ async function renderImportClues(journal = importJournal) {
       }
       await renderImportClues(journal)
     })
-    row.append(label, inspect, dismiss)
+    row.append(...[label, inspect, resume, dismiss].filter(Boolean))
     els.importClues.append(row)
   }
 }
@@ -542,12 +578,22 @@ async function reviewImport(clue) {
   const review = ++reviewVersion
   reviewingImport = clue
   candidates = []
+  scopePage = 0
+  els.scopeMore.hidden = true
+  els.scopeMore.disabled = false
+  els.startSaved.hidden = true
   els.importCandidate.replaceChildren()
   candidateVerified = false
   els.confirmImport.disabled = true
   els.candidateSource.textContent = ''
   els.candidateReview.hidden = false
   try {
+    // 结果已落到媒体但没有完整作用域时，只读取该媒体的分析目录。
+    // 未确认的导入线索仍走媒体列表，避免把猜测的 mediaId 当成事实。
+    if (clue.mediaId) {
+      await loadScopeCandidates(clue)
+      return
+    }
     const rows = await requestJson('/media/list')
     if (version !== operationVersion || review !== reviewVersion) return
     candidates = Array.isArray(rows) ? rows : []
@@ -566,19 +612,87 @@ async function reviewImport(clue) {
   } catch (error) { if (version === operationVersion) showNotice(error.message || '核对失败', true) }
 }
 
+async function loadScopeCandidates(clue) {
+  if (els.scopeMore.disabled) return
+  const version = operationVersion
+  const review = reviewVersion
+  const nextPage = scopePage + 1
+  els.scopeMore.disabled = true
+  try {
+    const params = new URLSearchParams({ id: String(clue.mediaId), page: String(nextPage), pageSize: '20' })
+    const directory = await requestJson(`/analysis/analysis-scopes?${params}`)
+    if (version !== operationVersion || review !== reviewVersion) return
+    const rows = (Array.isArray(directory?.items) ? directory.items : [])
+      .filter(row => row?.goal && ['GENERAL', 'LEARNING', 'REVIEW', 'CREATION'].includes(row.mode))
+    if (nextPage === 1) {
+      els.importCandidate.replaceChildren()
+      const empty = document.createElement('option')
+      empty.value = ''
+      empty.textContent = rows.length ? '请选择分析记录，不会自动提交' : '尚无可核对分析记录'
+      els.importCandidate.append(empty)
+      els.importCandidate.value = ''
+    }
+    for (const row of rows) {
+      if (candidates.some(value => value.goal === row.goal && value.mode === row.mode)) continue
+      candidates.push({ ...row, id: clue.mediaId, scope: true, resolvedMode: row.mode, analysisSubmitted: true })
+      const option = document.createElement('option')
+      option.value = `${row.mode}:${row.goal}`
+      option.textContent = `${row.mode} · ${row.goal}${row.state ? ` · ${row.state}` : ''}`
+      els.importCandidate.append(option)
+    }
+    scopePage = nextPage
+    els.scopeMore.hidden = !directory?.hasMore
+    els.startSaved.hidden = false
+  } catch (error) {
+    if (version === operationVersion && review === reviewVersion) showNotice(error.message || '分析目录读取失败', true)
+  } finally {
+    if (version === operationVersion && review === reviewVersion) els.scopeMore.disabled = false
+  }
+}
+
+async function submitSavedAnalysis() {
+  const clue = reviewingImport
+  const journal = importJournal
+  const goal = els.goal.value.trim()
+  const requestedMode = els.mode.value || 'AUTO'
+  if (!clue?.mediaId || !journal || els.startSaved.hidden || els.startSaved.disabled) return
+  if (!goal || goal.length > 500) { showNotice('请填写有效分析目标后再提交', true); return }
+  const version = ++operationVersion
+  els.startSaved.disabled = true
+  setBusy(true)
+  stopStream()
+  resetRunningView()
+  showView('running')
+  try {
+    await loadReportSource(clue.mediaId, version)
+    if (version !== operationVersion) return
+    await continueSavedAnalysis(clue.mediaId, goal, requestedMode, version, journal,
+      { ...clue, resolvedMode: null, analysisSubmitted: false })
+  } catch (error) {
+    if (version !== operationVersion) return
+    setBusy(false)
+    showView('ready')
+    showNotice(`视频已保存，分析未完成：${error.message || '请稍后回查'}`, true)
+  } finally { els.startSaved.disabled = false }
+}
+
 async function inspectCandidate() {
-  const id = els.importCandidate.value
+  const selected = els.importCandidate.value
+  const scope = candidates.find(value => value.scope && `${value.mode}:${value.goal}` === selected)
+  const id = scope ? String(scope.id) : selected
   if (!id || !reviewingImport) return
   const version = operationVersion
   const review = reviewVersion
   candidateVerified = false
   els.confirmImport.disabled = true
   try {
-    const source = await requestJson(`/media/source?id=${encodeURIComponent(id)}`)
-    if (version !== operationVersion || review !== reviewVersion || id !== els.importCandidate.value) return
-    els.candidateSource.textContent = sourceSummaryText(source)
+    const source = scope ? await loadReportSource(id, version) : await readMediaSource(id)
+    if (version !== operationVersion || review !== reviewVersion
+      || selected !== els.importCandidate.value) return
+    els.candidateSource.textContent = source ? sourceSummaryText(source) : '来源暂不可核验，仍可读取此分析记录；时码定位不可用'
     candidateVerified = true
-    const submitted = reviewingImport.analysisSubmitted && String(reviewingImport.mediaId) === id
+    const submitted = (scope?.analysisSubmitted || reviewingImport.analysisSubmitted)
+      && String(reviewingImport.mediaId || id) === id
     els.confirmImport.textContent = submitted ? '确认并核对分析' : '确认并继续分析'
     els.confirmImport.disabled = false
   } catch (error) {
@@ -591,27 +705,32 @@ async function inspectCandidate() {
 
 async function confirmImportCandidate() {
   if (!reviewingImport || !candidateVerified || els.confirmImport.disabled) return
-  const id = els.importCandidate.value
+  const selected = els.importCandidate.value
+  const scope = candidates.find(value => value.scope && `${value.mode}:${value.goal}` === selected)
+  const id = scope ? String(scope.id) : selected
   const clue = reviewingImport
   const journal = importJournal
   const review = reviewVersion
   const version = ++operationVersion
   els.confirmImport.disabled = true
   try {
-    const media = candidates.find(value => String(value.id) === id)
+    const media = scope || candidates.find(value => String(value.id) === id)
     if (!media) throw new Error('候选已不可用，请重新核对')
-    await requestJson(`/media/source?id=${encodeURIComponent(id)}`)
-    if (version !== operationVersion || review !== reviewVersion || id !== els.importCandidate.value) return
-    await journal.patch(clue.id, { state: 'SAVED', mediaId: media.id })
-    if (version !== operationVersion || review !== reviewVersion || id !== els.importCandidate.value) return
-    const goal = clue.goal || els.goal.value.trim()
-    const mode = clue.mode || els.mode.value || 'GENERAL'
+    const source = scope ? await loadReportSource(id, version) : await readMediaSource(id)
+    if (version !== operationVersion || review !== reviewVersion || selected !== els.importCandidate.value) return
+    targetSource = source
+    const savedClue = await journal.patch(clue.id, {
+      state: 'SAVED', mediaId: media.id,
+      ...(scope ? { goal: scope.goal, mode: scope.mode, resolvedMode: scope.resolvedMode, analysisSubmitted: true } : {})
+    })
+    if (version !== operationVersion || review !== reviewVersion || selected !== els.importCandidate.value) return
+    const goal = savedClue.goal || clue.goal || els.goal.value.trim()
+    const mode = savedClue.mode || clue.mode || els.mode.value || 'GENERAL'
     if (!goal || goal.length > 500) throw new Error('请填写有效分析目标后再确认')
-    sourceVideoUrl = ''
     setBusy(true)
     showView('running')
     resetRunningView()
-    await continueSavedAnalysis(media.id, goal, mode, version, journal, clue)
+    await continueSavedAnalysis(media.id, goal, mode, version, journal, savedClue)
   } catch (error) {
     if (version !== operationVersion || review !== reviewVersion) return
     candidateVerified = false
@@ -622,11 +741,41 @@ async function confirmImportCandidate() {
   }
 }
 
-async function continueSavedAnalysis(mediaId, goal, requestedMode, version, journal, clue) {
-  const onStatus = status => {
-    if (status.state !== 'FAILED' && status.state !== 'NOT_STARTED') return
-    journal.patch(clue.id, { analysisSubmitted: false }).then(() => renderImportClues(journal)).catch(() => {})
+async function resumeSavedAnalysis(clue) {
+  const version = ++operationVersion
+  const review = ++reviewVersion
+  const journal = importJournal
+  if (!journal || !clue.mediaId || !clue.goal || !clue.resolvedMode) {
+    await reviewImport(clue)
+    return
   }
+  setBusy(true)
+  stopStream()
+  showView('running')
+  resetRunningView()
+  setTopStatus('正在恢复…')
+  els.statusMessage.textContent = '正在读取已保存视频来源…'
+  try {
+    await loadReportSource(clue.mediaId, version)
+    if (version !== operationVersion || review !== reviewVersion) return
+    await continueSavedAnalysis(clue.mediaId, clue.goal, clue.resolvedMode, version, journal,
+      { ...clue, analysisSubmitted: true })
+  } catch (error) {
+    if (version !== operationVersion || review !== reviewVersion) return
+    if (error.status === 404 || error.status === 403) {
+      await journal.remove(clue.id).catch(() => {})
+      await renderImportClues(journal)
+      if (version !== operationVersion || review !== reviewVersion || journal !== importJournal) return
+      invalidateMedia()
+      return
+    }
+    setBusy(false)
+    showView('ready')
+    showNotice(`无法恢复已保存分析：${error.message || '请重新核对'}`, true)
+  }
+}
+
+async function continueSavedAnalysis(mediaId, goal, requestedMode, version, journal, clue) {
   if (clue.analysisSubmitted && String(clue.mediaId) === String(mediaId) && clue.resolvedMode) {
     els.statusMessage.textContent = '正在核对已提交的分析…'
     const mode = clue.resolvedMode
@@ -634,9 +783,8 @@ async function continueSavedAnalysis(mediaId, goal, requestedMode, version, jour
     const status = await requestJson(`/analysis/analysis-status?${params}`)
     if (version !== operationVersion) return
     if (status.state === 'QUEUED' || status.state === 'PROCESSING') {
-      startStream(mediaId, goal, mode, status, onStatus)
+      startStream(mediaId, goal, mode, status)
     } else {
-      onStatus(status)
       handleTaskEvent(status)
     }
     return
@@ -656,14 +804,26 @@ async function continueSavedAnalysis(mediaId, goal, requestedMode, version, jour
   }
   if (version !== operationVersion) return
   // POST 可能已受理但未返回响应，重开需要先核对原作用域。
-  await journal.patch(clue.id, { resolvedMode: mode, analysisSubmitted: true })
+  await journal.patch(clue.id, { goal, mode: requestedMode, resolvedMode: mode, analysisSubmitted: true })
   if (version !== operationVersion) return
   const params = new URLSearchParams({ id: String(mediaId), goal, mode })
-  const response = await apiRequest(`/analysis/ai?${params}`, { method: 'POST' })
+  const recheck = () => continueSavedAnalysis(mediaId, goal, mode, version, journal,
+    { ...clue, mediaId, resolvedMode: mode, analysisSubmitted: true })
+  let response
+  try {
+    response = await apiRequest(`/analysis/ai?${params}`, { method: 'POST' })
+  } catch (error) {
+    if (version !== operationVersion) return
+    if (clientErrorAction(error, 'analysis') === 'RECHECK_ANALYSIS') return recheck()
+    throw error
+  }
   const message = await response.text()
   if (version !== operationVersion) return
-  const activeConflict = response.status === 409 && (!response.reason || response.reason === 'ANALYSIS_ACTIVE')
-  const dispatchPending = response.status === 500 && response.reason === 'ANALYSIS_DISPATCH_UNKNOWN'
+  const action = clientErrorAction(response, 'analysis')
+  const activeConflict = action === 'RESUME_ANALYSIS'
+  const dispatchPending = action === 'RECHECK_ANALYSIS'
+    && response.reason === 'ANALYSIS_DISPATCH_UNKNOWN'
+  if (action === 'RECHECK_ANALYSIS' && !dispatchPending) return recheck()
   if (response.ok || activeConflict || dispatchPending) {
     const admission = dispatchPending ? await response.json() : null
     if (version !== operationVersion) return
@@ -672,13 +832,14 @@ async function continueSavedAnalysis(mediaId, goal, requestedMode, version, jour
     els.statusMessage.textContent = '任务已提交，正在等待 Agent 流水线…'
     startStream(mediaId, goal, mode, dispatchPending ? {
       state: 'QUEUED', stage: DISPATCH_PENDING, message, dispatchDeadline: admission?.dispatchDeadline
-    } : null, onStatus)
+    } : null)
   } else {
     if (response.status >= 400 && response.status < 500 && response.status !== 408) {
       await journal.patch(clue.id, { analysisSubmitted: false })
     }
     const error = new Error(message || '分析提交失败')
     error.status = response.status
+    error.reason = response.reason
     throw error
   }
 }
@@ -700,7 +861,8 @@ async function submitAnalysis() {
     return
   }
   const version = ++operationVersion
-  sourceVideoUrl = url
+  targetSource = null
+  stopStream()
   els.videoUrl.value = url
   setBusy(true)
   showView('running')
@@ -722,6 +884,8 @@ async function submitAnalysis() {
     await journal.patch(clue.id, { mediaId, state: 'SAVED' })
     if (version !== operationVersion) return
     await renderImportClues(journal)
+    await loadReportSource(mediaId, version)
+    if (version !== operationVersion) return
     await continueSavedAnalysis(mediaId, goal, els.mode.value || 'AUTO', version, journal, clue)
   } catch (error) {
     if (version !== operationVersion) return
@@ -770,6 +934,7 @@ async function init() {
   onAuthExpired = () => {
     operationVersion += 1
     stopStream()
+    resetRunningView()
     setBusy(false)
     showView('login')
     showNotice('登录已过期，请重新登录', true)
@@ -779,6 +944,8 @@ async function init() {
   els.grabBtn.addEventListener('click', () => enterReadyView())
   els.submitBtn.addEventListener('click', submitAnalysis)
   els.inspectSource.addEventListener('click', inspectCandidate)
+  els.scopeMore.addEventListener('click', () => reviewingImport?.mediaId && loadScopeCandidates(reviewingImport))
+  els.startSaved.addEventListener('click', submitSavedAnalysis)
   els.confirmImport.addEventListener('click', confirmImportCandidate)
   els.refreshImport.addEventListener('click', () => reviewingImport && reviewImport(reviewingImport))
   els.importCandidate.addEventListener('change', () => {
@@ -799,8 +966,14 @@ async function init() {
   })
 
   chrome.storage.onChanged?.addListener((changes, area) => {
-    if (area !== 'local' || !changes[TOKEN_KEY] || changes[TOKEN_KEY].newValue === expectedToken) return
-    expectedToken = changes[TOKEN_KEY].newValue || null
+    if (area !== 'local') return
+    const tokenChanged = changes[TOKEN_KEY] && changes[TOKEN_KEY].newValue !== expectedToken
+    const userChanged = changes[USER_KEY]
+      && String(changes[USER_KEY].newValue?.id) !== String(changes[USER_KEY].oldValue?.id)
+    if (!tokenChanged && !userChanged) return
+    // 同次登录写入自己的 token 和账号时无需把当前登录撤销。
+    if (changes[TOKEN_KEY]?.newValue === expectedToken) return
+    if (tokenChanged) expectedToken = changes[TOKEN_KEY].newValue || null
     operationVersion += 1
     stopStream()
     const journal = importJournal
@@ -809,6 +982,8 @@ async function init() {
     reviewingImport = null
     candidates = []
     candidateVerified = false
+    targetSource = null
+    resetRunningView()
     els.importReview.hidden = true
     setBusy(false)
     showView('login')
