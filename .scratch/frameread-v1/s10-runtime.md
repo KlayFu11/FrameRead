@@ -47,6 +47,19 @@ Web 随后通过实际页面导入同 URL，手动启动分析得到 `1798`；�
 
 既有离线评估入口已实际执行全部 4 个 golden task。计数替身输出在 4 例中均为结构有效，但关键词及证据质量不满足阈值，质量通过为 0/4。该结果不能写成真实模型质量通过。
 
-计划向项目已配置的 HTTPS host `api.deepseek.com`、模型 `deepseek-flash` 发送现有 golden task 及 Agent 提示补测真实质量，但自动审批拒绝了 `run-offline-real.ps1` 的宿主执行：具体外部 destination 和 payload 未获明确授权，被判定为潜在敏感数据外发。脚本未运行，没有绕过或发送真实请求。拟发送的 golden task 是已跟踪的 `server/src/main/resources/evaluation/golden-video-tasks.json`：二叉树课程、会议待办、npm 构建录屏和音画日期冲突。真实供应方离线质量仍未验证。
+用户随后明确授权向项目已配置的 HTTPS host `api.deepseek.com` 发送既有 4 个 golden task 与 Agent 提示，并接受现有供应方计费。授权后实际执行原 `run-offline-real.ps1`，模型仍为 `deepseek-flash`，没有更换模型、修改输入或降低阈值。评估基于 `c6f25cf` 与前述 Jar，独立实例端口 `9111`，原业务实例 `9110` 不受影响。
 
-本地 HTTP、SQL 查询、账本和重启证据位于忽略目录 `tmp/s10-verification/runtime/`，其中账号文件不提交。独立 Linux 部署和最终真实模型质量不由本记录宣称通过。
+| 场景 | 关键词覆盖 | 证据支持 | 结论证据支持 | Critic | 现有门槛 |
+| --- | --- | --- | --- | --- | --- |
+| 课程视频-ASR与OCR互补 | 1.0 | 0.0 | 0.0 | false | 未通过 |
+| 会议视频-纯语音待办 | 1.0 | 0.0 | 0.0 | false | 未通过 |
+| 操作录屏-纯画面步骤 | 1.0 | 0.4 | 0.4 | false | 未通过 |
+| 音画冲突-保留不确定性 | 1.0 | 0.0 | 0.0 | false | 未通过 |
+
+四例均 `structuredValid=true`、`timestampCoverageRate=1.0`，无场景运行异常；汇总 `passed=0 total=4`。成功条件沿用入口原有规则：结构有效、结论证据支持率至少 0.8、关键词覆盖率至少 0.8；Critic 单列展示。通过供应方调用不代表质量达标。
+
+本次仅执行一批原四场景。日志起止为 17:28:38～17:35:47（Asia/Shanghai）；PowerShell 输出存在缓冲，接管时通过本次 JVM 的线程证据确认 runner 已返回，再精确停止 PID `63244` 的独立 `9111` 实例并刷新日志，没有重复启动评估。完整日志留在本地 `tmp/s10-verification/runtime/offline-real.log`，脱敏[逐项证据](s10/verification/offline-real-result.json)包含输入与日志 SHA-256、版本和判据。
+
+证据核验要求来源标签、原片段文本和结论绑定满足协议；当前入口只记录聚合指标，未保留完整模型产物，无法据此确定哪项约束导致每条证据失败。不能把来源绑定缺失或模型改写原文猜测为已证实根因。真实质量现已实测但未通过，S10 保持未签收；原自动审批阻塞已由用户明确授权消除。
+
+本地 HTTP、SQL 查询、账本和重启证据位于忽略目录 `tmp/s10-verification/runtime/`，其中账号文件不提交。独立 Linux 部署与真实模型质量均不由本记录宣称通过；真实 Embedding/长视频及完整双平台材料前置仍按正式计划单独签收。
