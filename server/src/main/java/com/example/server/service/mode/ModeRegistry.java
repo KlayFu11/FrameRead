@@ -1,8 +1,10 @@
 package com.example.server.service.mode;
 
 import com.example.server.dto.AnalysisMode;
+import com.example.server.service.FixedMaterialFingerprint;
 import org.springframework.stereotype.Component;
 
+import java.nio.charset.StandardCharsets;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -19,7 +21,11 @@ import java.util.Map;
 @Component
 public class ModeRegistry {
 
+    /** 分析流程版本；改变 Planner/Executor/Critic 编排语义时必须递增。 */
+    private static final String AGENT_FLOW_VERSION = "agent-flow-v1";
+
     private final Map<AnalysisMode, ModeProfile> profiles = new EnumMap<>(AnalysisMode.class);
+    private final String rulesVersion;
 
     public ModeRegistry() {
         // 默认模式:空指令 = 完全等于现有行为,作为兜底
@@ -62,6 +68,26 @@ public class ModeRegistry {
                 throw new IllegalStateException("AnalysisMode 未注册 ModeProfile: " + value);
             }
         }
+        this.rulesVersion = AGENT_FLOW_VERSION + ":" + profileDigest();
+    }
+
+    /** 报告复用必须与产生结果的模式配置和流程版本一致。 */
+    public String rulesVersion() {
+        return rulesVersion;
+    }
+
+    private String profileDigest() {
+        StringBuilder canonical = new StringBuilder(AGENT_FLOW_VERSION);
+        for (AnalysisMode mode : AnalysisMode.values()) {
+            ModeProfile profile = profiles.get(mode);
+            canonical.append('|').append(profile.mode().name())
+                    .append('|').append(profile.displayName())
+                    .append('|').append(profile.planInstruction())
+                    .append('|').append(profile.executeInstruction())
+                    .append('|').append(profile.criticInstruction())
+                    .append('|').append(String.join(",", profile.requiredSectionKeys()));
+        }
+        return FixedMaterialFingerprint.sha256(canonical.toString().getBytes(StandardCharsets.UTF_8));
     }
 
     private void register(ModeProfile profile) {

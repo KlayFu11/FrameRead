@@ -12,6 +12,8 @@ import com.example.server.mapper.MediaFileMapper;
 import com.example.server.dto.AnalysisTaskMsg;
 import com.example.server.utils.MinioUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -25,11 +27,13 @@ import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
 import java.security.MessageDigest;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
 @Service
 public class FixedMaterialStore {
+    private static final Logger log = LoggerFactory.getLogger(FixedMaterialStore.class);
     private static final long LEASE_MS = 120_000;
     private static final long MAX_FRAME_BYTES = 32L * 1024 * 1024;
     private static final String BUILD = "media:material-build";
@@ -42,6 +46,13 @@ public class FixedMaterialStore {
     private final TransactionTemplate transactions;
     private final Clock clock;
     private final AnalysisWorkService work;
+    private ReuseCandidateService reuse;
+
+    /** 复用提示是可选投影；测试装配可以直接省略。 */
+    @Autowired(required = false)
+    void setReuseCandidateService(ReuseCandidateService reuse) {
+        this.reuse = reuse;
+    }
 
     public FixedMaterialStore(MediaFileMapper media, AgentCheckpointMapper checkpoints,
                               MediaLifecycleService lifecycle, MinioUtils objects, ObjectMapper json,
@@ -310,6 +321,7 @@ public class FixedMaterialStore {
                 if (media.adoptMaterials(claim.mediaId, claim.attemptId, candidate.fingerprint(), adoption) != 1)
                     throw unavailable("MATERIAL_ADOPTION_LOST");
             });
+            registerCandidate(claim.mediaId, candidate.inputIdentity());
             return candidate;
         } catch (RuntimeException commitUnknown) {
             // commit 抛异常不等于回滚；独立事务回查成功后才决定已采用事实。
@@ -321,6 +333,112 @@ public class FixedMaterialStore {
                 throw new MaterialCoordinationException("MATERIAL_COMMIT_UNKNOWN", commitUnknown);
             }
             throw new MaterialCoordinationException("MATERIAL_COMMIT_NOT_CONFIRMED", commitUnknown);
+        }
+    }
+
+    /**
+     * 把源材料中已核验的帧对象复制到目标媒体的独占前缀并核对摘要。
+     *
+     * <p>只准备目标对象并登记候选；材料快照和采用事实仍由 {@link #publish} 在目标媒体
+     * 短事务中提交。源在复制完成前消失时抛出 {@link ReuseSourceUnavailableException}，
+     * 调用方放弃候选并改为本地处理；已经复制成功但最终未被引用的对象由候选清单放弃。</p>
+     */
+    public List<FixedMediaMaterials.FrameMaterial> copyFrames(BuildClaim claim, FixedMediaMaterials source) {
+        Objects.requireNonNull(claim, "claim");
+        Objects.requireNonNull(source, "source");
+        if (!FixedMaterialReuseIdentity.completeFrames(source.frames()))
+            throw new MaterialCoordinationException("REUSE_MATERIAL_MISMATCH");
+        List<FixedMediaMaterials.FrameMaterial> copied = new java.util.ArrayList<>();
+        for (FixedMediaMaterials.FrameMaterial frame : source.frames()) {
+            requireBuildForCopy(claim);
+            String key = "media/" + claim.mediaId + "/evidence-frames/" + UUID.randomUUID() + ".jpg";
+            String url = objects.objectUrl(key);
+            String token = lifecycle.reserveCandidate(claim.mediaId, claim.attemptId,
+                    new MediaCleanupResource("OBJECT", url), Duration.ofMillis(LEASE_MS));
+            try {
+                requireBuildForCopy(claim);
+            } catch (RuntimeException authorizationFailure) {
+                // 复制 RPC 尚未开始，目标对象确定不存在，结算为已知空写入。
+                try { lifecycle.settleCandidate(claim.mediaId, token, true); }
+                catch (RuntimeException settleFailure) {
+                    authorizationFailure.addSuppressed(settleFailure);
+                    throw new ReuseTargetWriteUnknownException(authorizationFailure);
+                }
+                throw authorizationFailure;
+            }
+            try {
+                objects.copyObject(frame.objectUrl(), key);
+            } catch (RuntimeException failure) {
+                boolean sourceUnavailable = MinioUtils.isMissingObjectFailure(failure)
+                        || failure instanceof IllegalArgumentException;
+                try { lifecycle.settleCandidate(claim.mediaId, token, sourceUnavailable); }
+                catch (RuntimeException settleFailure) {
+                    failure.addSuppressed(settleFailure);
+                    throw new ReuseTargetWriteUnknownException(failure);
+                }
+                if (sourceUnavailable) throw new ReuseSourceUnavailableException(failure);
+                throw new ReuseTargetWriteUnknownException(failure);
+            }
+            String actualDigest;
+            try {
+                actualDigest = readDigest(url);
+            } catch (RuntimeException failure) {
+                // copyObject 已返回成功，目标写入事实已知；读取/核验失败按材料失配回退。
+                try { lifecycle.settleCandidate(claim.mediaId, token, true); }
+                catch (RuntimeException settleFailure) {
+                    failure.addSuppressed(settleFailure);
+                    throw new ReuseTargetWriteUnknownException(failure);
+                }
+                throw new ReuseMaterialMismatchException(failure);
+            }
+            if (!frame.sha256().equalsIgnoreCase(actualDigest)) {
+                RuntimeException mismatch = new IllegalStateException("REUSE_COPY_DIGEST_MISMATCH");
+                try { lifecycle.settleCandidate(claim.mediaId, token, true); }
+                catch (RuntimeException settleFailure) {
+                    mismatch.addSuppressed(settleFailure);
+                    throw new ReuseTargetWriteUnknownException(mismatch);
+                }
+                throw new ReuseMaterialMismatchException(mismatch);
+            }
+            try {
+                lifecycle.settleCandidate(claim.mediaId, token, true);
+            } catch (RuntimeException settlementFailure) {
+                throw new ReuseTargetWriteUnknownException(settlementFailure);
+            }
+            copied.add(new FixedMediaMaterials.FrameMaterial(frame.timestampMs(), frame.sha256(),
+                    frame.ocrText(), frame.ocrStatus(), url, "AVAILABLE", frame.precision()));
+        }
+        return List.copyOf(copied);
+    }
+
+    private void requireBuildForCopy(BuildClaim claim) {
+        transactions.executeWithoutResult(status -> {
+            requireActive(claim.mediaId);
+            requireBuild(claim);
+        });
+    }
+
+    private String readDigest(String fileUrl) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            HashingOutputStream sink = new HashingOutputStream(digest, MAX_FRAME_BYTES);
+            objects.copyManagedFileTo(fileUrl, sink);
+            if (sink.count == 0) throw new IllegalStateException("REUSE_COPY_EMPTY");
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    private void registerCandidate(Long mediaId, FixedMediaMaterials.InputIdentity identity) {
+        if (reuse == null || identity == null || identity.sourceSha256() == null
+                || identity.sourceSha256().isBlank()) return;
+        try {
+            MediaFile row = media.selectById(mediaId);
+            if (row != null) reuse.registerMaterial(row.getUserId(), identity.sourceSha256(), mediaId);
+        } catch (RuntimeException unavailable) {
+            // 提示登记失败只损失后续复用机会，不影响本次已提交的材料。
+            log.warn("reuse_candidate_register_skipped mediaId={}", mediaId, unavailable);
         }
     }
 
@@ -420,5 +538,26 @@ public class FixedMaterialStore {
     /** 当前消息携带的 admission 已不存在、已过期或已被新受理替换，重投不会改变结果。 */
     public static final class AuthorizationRejectedException extends MaterialCoordinationException {
         public AuthorizationRejectedException(String reason) { super(reason); }
+    }
+
+    /** 源媒体材料在复制完成前失效或不可读；复用候选必须放弃并改为本地处理。 */
+    public static final class ReuseSourceUnavailableException extends MaterialCoordinationException {
+        public ReuseSourceUnavailableException(Throwable cause) {
+            super("REUSE_SOURCE_GONE", cause);
+        }
+    }
+
+    /** 目标对象已写入但摘要不一致，候选无效且已知写入可由清理清除。 */
+    public static final class ReuseMaterialMismatchException extends MaterialCoordinationException {
+        public ReuseMaterialMismatchException(Throwable cause) {
+            super("REUSE_MATERIAL_MISMATCH", cause);
+        }
+    }
+
+    /** 目标对象写入或生命周期结算回执未知，不能回退为普通本地构建。 */
+    public static final class ReuseTargetWriteUnknownException extends MaterialCoordinationException {
+        public ReuseTargetWriteUnknownException(Throwable cause) {
+            super("REUSE_TARGET_WRITE_UNKNOWN", cause);
+        }
     }
 }

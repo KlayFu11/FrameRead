@@ -1,11 +1,14 @@
 package com.example.server.service;
 
+import com.example.server.dto.FixedMediaMaterials;
 import com.example.server.dto.TranscriptSegment;
 import com.example.server.utils.AliyunAsrUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -19,9 +22,13 @@ import javax.sound.sampled.AudioSystem;
 public class SegmentedTranscriptionService {
 
     private static final Logger log = LoggerFactory.getLogger(SegmentedTranscriptionService.class);
+    /** 分段与时间规则版本；改变分片长度或时间计算时必须递增，旧材料随之失去跨媒体资格。 */
+    static final String SEGMENT_RULE = "asr-segment-60s-v1";
 
     private final AliyunAsrUtils aliyunAsrUtils;
     private final AgentTelemetry telemetry;
+    @Value("${ai.asr.url:}") private String asrUrl = "";
+    @Value("${ai.asr.model:}") private String asrModel = "";
 
     public SegmentedTranscriptionService(AliyunAsrUtils aliyunAsrUtils, AgentTelemetry telemetry) {
         this.aliyunAsrUtils = aliyunAsrUtils;
@@ -30,6 +37,24 @@ public class SegmentedTranscriptionService {
 
     public List<TranscriptSegment> transcribe(String videoPath, Path audioDir, String traceId) throws Exception {
         return transcribe(videoPath, audioDir, traceId, () -> { });
+    }
+
+    /** 当前 ASR 供应方、模型、有效配置和分段规则；不含密钥，可用于跨媒体资格核对。 */
+    public FixedMediaMaterials.TextProcessing asrDescriptor() {
+        String url = asrUrl == null ? "" : asrUrl;
+        String model = asrModel == null ? "" : asrModel;
+        String digest = FixedMaterialFingerprint.sha256(
+                (url + "|" + model).getBytes(StandardCharsets.UTF_8));
+        return new FixedMediaMaterials.TextProcessing("ALIYUN", model, digest, SEGMENT_RULE, "COMPLETE");
+    }
+
+    /** 失败分片、无法测量或读取的分片、整体缺失（空列表）都不能作为完整的跨媒体转写依据。 */
+    public FixedMediaMaterials.TextProcessing asrProcessing(List<TranscriptSegment> segments) {
+        boolean complete = segments != null && !segments.isEmpty()
+                && segments.stream().noneMatch(segment -> "FAILED".equals(segment.status()));
+        FixedMediaMaterials.TextProcessing descriptor = asrDescriptor();
+        return new FixedMediaMaterials.TextProcessing(descriptor.provider(), descriptor.model(),
+                descriptor.configDigest(), descriptor.segmentRule(), complete ? "COMPLETE" : "INCOMPLETE");
     }
 
     public List<TranscriptSegment> transcribe(String videoPath, Path audioDir, String traceId, Runnable guard) throws Exception {

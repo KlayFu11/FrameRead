@@ -24,6 +24,8 @@ Label: wayfinder:map
 
 同源检索消费 [C-R 1.0 与 C-M 退役扩展](s5/spec.md)；实施见[执行计划](s5/task_plan.md)，本机运行证据与限制见[执行记录](s5-execution.md)，阶段状态见正式交付计划。
 
+跨媒体同源材料与报告复用消费 [C-V 1.1、C-R 1.1、C-A 1.2](s9/spec.md)；已确认决定见[S9 对齐](s9-alignment.md)，实现与运行证据见 [S9 执行记录](s9-execution.md)。
+
 <a id="module-map"></a>
 ### 模块责任矩阵
 
@@ -34,7 +36,7 @@ Label: wayfinder:map
 | 身份与授权 | 注册、登录、退出、校验 Bearer、判断管理员。调用者取得已确认的用户身份及权限。 | MySQL 用户与角色，Redis 会话。具体媒体归属从媒体模块取得，管理入口另校验角色。 | 持久化适配 | R3-01、R3-12 / A3-01、A3-19。[§4](../../docs/prototype/SPEC.md#spec-identity) · [§8](../../docs/prototype/SPEC.md#spec-api) | 已有入口。复核两账号隔离、过期会话及资源授权，沿用冻结权限。 |
 | 媒体接入与生命周期 | 普通/分片上传或导入得到已保存媒体。提供归属、列表、播放、删除及独立转写、音频导出入口。 | MySQL 媒体行拥有归属、导入来源、`uploadId` 绑定、文件清单及删除标记，MinIO 持有视频/分片。文件准备在事务外，发布与删除共用媒体行条件。采用材料交给上下文，独立文字提取只更新兼容投影。 | 身份、来源适配、持久化、媒体工具 | R3-01～R3-03、R3-11、R3-12 / A3-01～A3-06、A3-18、A3-19。[§6](../../docs/prototype/SPEC.md#spec-data) | 已有上传/管理。P0 扩展来源发布，修复完成回执与删除竞争。先 Grill 共用媒体契约。 |
 | 来源适配 | URL 到规范单视频和下载描述。已确认成员到可核对的字幕候选及原件。提供稳定错误和获取期限。 | 对成员判定负责，导入记录由媒体写入。字幕候选交给上下文确认与采用，分析由独立入口发起。 | 平台、专用 HTTP 客户端、受控 yt-dlp 及媒体工具出口 | R3-03、R3-04、R3-12 / A3-03～A3-08、A3-18、A3-19。[§5.1](../../docs/prototype/SPEC.md#spec-platform) · [§8](../../docs/prototype/SPEC.md#spec-api) | 直接消费 [C-S 1.0](s3/spec.md) 及[字幕增量](s4/spec.md)；成员核对、受控获取与字幕交接契约不重复 Grill，平台运行限制见阶段记录。 |
-| 固定材料与 VideoContext | 有效媒体与建立/恢复意图到固定材料、实际来源指纹和 VideoContext。统一选源、ASR 回退、OCR/帧、时间与材料匹配。 | 媒体行的采用信息、Checkpoint 的固定材料和 context、MinIO 原件/真实帧。媒体级协调后在同一短事务发布。跨媒体采用核对同用户及真实材料并本地化引用。结果适用性由分析协调判断。 | 有效媒体、来源适配、FFmpeg/ASR/OCR、持久化 | R3-04～R3-06、R3-09 / A3-07～A3-11、A3-14、A3-15。[§5](../../docs/prototype/SPEC.md#spec-source) | 直接消费 [C-V 与构建授权](s4/spec.md) 的准备、发布、恢复/缺失和回收接缝；完整跨媒体复制和复用仍在 S9 冻结与验收。 |
+| 固定材料与 VideoContext | 有效媒体与建立/恢复意图到固定材料、实际来源指纹和 VideoContext。统一选源、ASR 回退、OCR/帧、时间与材料匹配。 | 媒体行的采用信息、Checkpoint 的固定材料和 context、MinIO 原件/真实帧。媒体级协调后在同一短事务发布。跨媒体采用核对同用户及真实材料并本地化引用。结果适用性由分析协调判断。 | 有效媒体、来源适配、FFmpeg/ASR/OCR、持久化 | R3-04～R3-06、R3-09 / A3-07～A3-11、A3-14、A3-15。[§5](../../docs/prototype/SPEC.md#spec-source) | 直接消费 [C-V 与构建授权](s4/spec.md) 的准备、发布、恢复/缺失和回收接缝；跨媒体文本、整份材料与目标对象复制见 [S9 复用增量](s9/spec.md) 与[执行记录](s9-execution.md)。 |
 | 长视频与检索 | 已确认上下文与查询到兼容分块、摘要及可定位证据。支持混合检索和同源降级。 | 媒体级 chunks Checkpoint、Qdrant 派生向量和已发布版本，按媒体、指纹和派生版本隔离。通过固定材料 Interface 取得身份，供 Agent 和证据查询调用。 | VideoContext、模型/Embedding、持久化 | R3-06、R3-09 / A3-11、A3-13～A3-15。[§5.2–5.3](../../docs/prototype/SPEC.md#spec-source) | 已有检索。待补指纹/版本隔离和字幕时间证据。Grill 固定输入到索引的发布及降级。 |
 | 四模式 Agent | 已固定输入、规范目标、实际模式和执行条件到 `AnalysisResult` 或明确失败。负责 AUTO 路由、Planner/Executor/Critic、取证、预算和追问生成。 | 产生计划、过程和结构结果，经受控 Checkpoint 写入。作用域终态、保存和对外报告由分析协调负责。 | 检索、模型、受控的过程持久化 Interface | R3-06～R3-10 / A3-09、A3-12、A3-13、A3-15、A3-17。[§7](../../docs/prototype/SPEC.md#spec-execution) · [§9](../../docs/prototype/SPEC.md#spec-delivery) | 四模式及校验入口已定位。Grill 字幕证据、受控过程写入和追问隔离。 |
 | 分析应用与异步协调 | 已授权提交、修订、重放到受理/复用/拒绝，再提供回查、SSE、报告、追问及反馈。 | 目标级持久 Checkpoint 拥有当前工作条件、代次、过程、结果和完成。MySQL 持有失败台账及独立媒体摘要。Redis 活跃状态、通知、对话和反馈按协议使用。统一管理写回、恢复、重放并委托 Agent 和检索。 | 身份、媒体、VideoContext、Agent、检索、持久化、RocketMQ/Redisson | R3-07～R3-12 / A3-12～A3-17、A3-19、A3-20。[§4](../../docs/prototype/SPEC.md#spec-identity) · [§7](../../docs/prototype/SPEC.md#spec-execution) | 已有分析、消息和 SSE。兼容旧键与代次、安全回读和恢复待补。待确认的公共状态由本地图下的 Decision Ticket 处理。 |

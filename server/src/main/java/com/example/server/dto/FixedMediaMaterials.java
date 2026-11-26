@@ -20,9 +20,23 @@ public record FixedMediaMaterials(
     public record InputIdentity(String sourceSha256, String platform, String videoId,
                                 Integer part, String memberId) { }
 
+    /**
+     * S9 起的文本处理条件。平台字幕沿用既有字段；ASR 额外保存供应方、模型、有效配置摘要、
+     * 分段规则和分片完整性，跨媒体复用先核对这些事实再决定是否跳过转写。
+     */
+    public record TextProcessing(String provider, String model, String configDigest,
+                                 String segmentRule, String integrity) { }
+
     public record TextMaterial(String kind, String language, String subtitleType, String precision,
                                String originalFormat, byte[] original, List<TextObservation> observations,
-                               List<TrackAttempt> attempts) { }
+                               List<TrackAttempt> attempts, TextProcessing processing) {
+        /** 兼容 S4 材料载荷：缺少处理条件时不能作为跨媒体 ASR 复用依据。 */
+        public TextMaterial(String kind, String language, String subtitleType, String precision,
+                            String originalFormat, byte[] original, List<TextObservation> observations,
+                            List<TrackAttempt> attempts) {
+            this(kind, language, subtitleType, precision, originalFormat, original, observations, attempts, null);
+        }
+    }
     public record TextObservation(long startMs, long endMs, String rawText, String normalizedText,
                                    String precision, String status) { }
     public record TrackAttempt(String trackId, String outcome, String reason) {

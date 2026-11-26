@@ -42,6 +42,13 @@ public class RetrievalSnapshotService {
     private final ObjectMapper json;
     private final TransactionTemplate transactions;
     private final AnalysisCallLedger callLedger;
+    private ReuseCandidateService reuse;
+
+    /** 跨媒体派生复用是可选能力；测试装配可以省略。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setReuseCandidateService(ReuseCandidateService reuse) {
+        this.reuse = reuse;
+    }
     @Value("${frameread.retrieval.preparation-ms:600000}") private long preparationMs = 600_000;
     @Value("${frameread.retrieval.version:s5-v1}") private String rulesVersion = "s5-v1";
     @Value("${ai.deepseek.model:unknown}") private String summaryModel = "unknown";
@@ -142,6 +149,14 @@ public class RetrievalSnapshotService {
                      ? openBudget(Math.max(1, work.deadline - now()), id, work.operation, null, work)
                      : AgentExecutionBudget.open(Math.max(1, work.deadline - now()))) {
             List<VideoChunk> chunks = new ArrayList<>(work.chunks);
+            if (chunks.isEmpty()) {
+                List<VideoChunk> reused = reuseChunks(id, context);
+                if (!reused.isEmpty()) {
+                    chunks.addAll(reused);
+                    progress(id, work, chunks);
+                    log.info("retrieval_derivation_reused mediaId={}", id);
+                }
+            }
             if (chunks.isEmpty()) chunks.addAll(chunking.partition(context.segments()));
             if (chunks.isEmpty()) throw new IllegalArgumentException("固定材料没有可检索证据");
             for (int i = 0; i < chunks.size(); i++) {
@@ -194,6 +209,83 @@ public class RetrievalSnapshotService {
         } finally {
             release(id, work);
         }
+    }
+
+    /**
+     * 采用已发布快照中同指纹、同派生版本的块摘要与向量；目标原始证据从目标上下文重建。
+     * 旧快照缺少摘要来源的块按待补齐处理，任何结构不一致都退回本地分区。
+     */
+    List<VideoChunk> reuseChunks(Long targetId, VideoContext context) {
+        if (reuse == null) return List.of();
+        MediaFile target = media.selectById(targetId);
+        if (target == null || target.getUserId() == null
+                || target.getSourceSha256() == null || target.getSourceSha256().isBlank()) return List.of();
+        List<Long> candidates = reuse.materialCandidates(target.getUserId(), target.getSourceSha256(), targetId);
+        for (Long sourceId : candidates) {
+            try {
+                List<VideoChunk> chunks = reuseFromSource(sourceId, target, context);
+                if (!chunks.isEmpty()) return chunks;
+            } catch (RuntimeException unavailable) {
+                log.warn("reuse_retrieval_candidate_unreadable sourceId={}", sourceId, unavailable);
+            }
+        }
+        return List.of();
+    }
+
+    private List<VideoChunk> reuseFromSource(Long sourceId, MediaFile target, VideoContext context) {
+        MediaFile source = media.selectById(sourceId);
+        if (source == null || Boolean.TRUE.equals(source.getDeleted())
+                || !Objects.equals(source.getUserId(), target.getUserId())
+                || !Objects.equals(source.getSourceSha256(), target.getSourceSha256())
+                || source.getFixedMaterialsFingerprint() == null) return List.of();
+        Published published = published(sourceId);
+        if (published == null || published.snapshot().chunks().isEmpty()) return List.of();
+        RetrievalBinding binding = published.snapshot().binding();
+        if (!sourceId.equals(binding.mediaId())
+                || !version().equals(binding.version())
+                || !Objects.equals(source.getFixedMaterialsFingerprint(), binding.fingerprint())) {
+            log.debug("REUSE_RETRIEVAL_INCOMPATIBLE sourceId={} targetId={}", sourceId, target.getId());
+            return List.of();
+        }
+        // 跨媒体指纹因来源身份不同而不同，用内容键证明目标固定材料与源派生输入一致。
+        FixedMediaMaterials sourceMaterial = materials.read(sourceId);
+        FixedMediaMaterials targetMaterial = materials.read(target.getId());
+        var sourceRowIdentity = FixedMaterialReuseIdentity.readInputIdentity(source, json);
+        var targetRowIdentity = FixedMaterialReuseIdentity.readInputIdentity(target, json);
+        if (sourceMaterial == null || targetMaterial == null
+                || !FixedMaterialReuseIdentity.compatibleInputs(sourceMaterial.inputIdentity(), targetMaterial.inputIdentity())
+                || !FixedMaterialReuseIdentity.compatibleInputs(sourceMaterial.inputIdentity(), sourceRowIdentity)
+                || !FixedMaterialReuseIdentity.compatibleInputs(targetMaterial.inputIdentity(), targetRowIdentity)
+                || !Objects.equals(FixedMaterialReuseIdentity.contentKey(sourceMaterial),
+                FixedMaterialReuseIdentity.contentKey(targetMaterial))) {
+            log.debug("REUSE_RETRIEVAL_INCOMPATIBLE sourceId={} targetId={}", sourceId, target.getId());
+            return List.of();
+        }
+        List<VideoChunk> projected = projectChunks(context, published.snapshot().chunks());
+        // 只有原始证据与目标固定材料逐项一致时才允许采用，否则按本地分区重建。
+        return projected.isEmpty() || !sameRawMaterials(context, projected) ? List.of() : projected;
+    }
+
+    private List<VideoChunk> projectChunks(VideoContext context, List<VideoChunk> sources) {
+        List<VideoChunk> result = new ArrayList<>();
+        for (VideoChunk source : sources) {
+            List<VideoContext.VideoSegment> raw = context.segments().stream()
+                    .filter(segment -> segment.startMs() >= source.startTime() && segment.startMs() < source.endTime())
+                    .toList();
+            if (raw.isEmpty()) return List.of();
+            if (!confirmedSummarySource(source.summarySource()) || source.segmentSummary().isBlank()) {
+                // 存量快照或未知状态无法证明摘要来源：摘要、关键词和向量都按待补齐处理。
+                result.add(new VideoChunk(source.startTime(), source.endTime(), "", List.of(), raw, List.of(), null));
+            } else {
+                result.add(new VideoChunk(source.startTime(), source.endTime(), source.segmentSummary(),
+                        source.keywords(), raw, source.embedding(), source.summarySource()));
+            }
+        }
+        return result;
+    }
+
+    private boolean confirmedSummarySource(String summarySource) {
+        return "MODEL".equals(summarySource) || "FALLBACK_TEXT".equals(summarySource);
     }
 
     private Work claim(Long id, VideoContext context, FixedMaterialStore.Execution execution,
@@ -441,7 +533,7 @@ public class RetrievalSnapshotService {
         return expected.isEmpty();
     }
 
-    private String version() { return rulesVersion + ":" + digest(List.of(summaryModel, String.valueOf(embeddings.compatibilityKey()))); }
+    String version() { return rulesVersion + ":" + digest(List.of(summaryModel, String.valueOf(embeddings.compatibilityKey()))); }
 
     /** 纯画面块没有可嵌入文本，不进入向量批次，也不阻塞其他文本块。 */
     private List<VideoChunk> indexableChunks(List<VideoChunk> chunks) {

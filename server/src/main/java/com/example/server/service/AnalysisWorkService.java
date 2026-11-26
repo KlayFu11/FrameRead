@@ -36,6 +36,9 @@ public class AnalysisWorkService {
     static final String PREFIX = "work:";
     public static final int PROTOCOL = 2;
     public static final int MAX_ATTEMPTS = 3;
+    /** 普通受理在派生准备前持久保存的路径选择。 */
+    public static final String ROUTE_LOCAL = "LOCAL";
+    public static final String ROUTE_REPORT_REUSE = "REPORT_REUSE";
     private static final long FIRST_CLAIM_MS = Duration.ofMinutes(5).toMillis();
     private static final long RECOVERY_MS = Duration.ofHours(6).toMillis();
     private static final long LEASE_MS = Duration.ofSeconds(120).toMillis();
@@ -145,8 +148,14 @@ public class AnalysisWorkService {
             work.version = previous == null ? 0 : previous.version;
             if (previous != null && (message.isRevision() || message.getFailedTaskId() != null)) {
                 // 新执行开始前，旧报告仍是该作用域当前可读成果，完成身份保持到下一次完成。
+                // 报告资格元数据随完成身份一起保留，修订排队期间旧普通报告仍可作为复用候选；
+                // 修订真正应用时再清除资格。
                 work.completionSequence = previous.completionSequence;
                 work.completionId = previous.completionId;
+                work.resultAction = previous.resultAction;
+                work.resultFingerprint = previous.resultFingerprint;
+                work.resultContentKey = previous.resultContentKey;
+                work.resultRuleVersion = previous.resultRuleVersion;
             }
             if (message.isRevision()) {
                 work.revisionOriginAdmissionId = work.admissionId;
@@ -313,17 +322,27 @@ public class AnalysisWorkService {
     }
 
     public void completeWithSummary(FixedMaterialStore.Execution execution, LongSupplier write) {
-        finish(execution, write, true);
+        finish(execution, write, true, null);
+    }
+
+    /**
+     * 普通分析完成时同时记录报告资格：输入指纹、实际动作和规则兼容版本。
+     * 只有带资格的事实才能作为跨媒体报告候选。
+     */
+    public void completeWithSummary(FixedMaterialStore.Execution execution, String ruleVersion,
+                                    String contentKey, LongSupplier write) {
+        finish(execution, write, true, new ResultQualification(ruleVersion, contentKey));
     }
 
     void finish(FixedMaterialStore.Execution execution, Runnable write) {
         finish(execution, () -> {
             write.run();
             return 0;
-        }, false);
+        }, false, null);
     }
 
-    private void finish(FixedMaterialStore.Execution execution, LongSupplier write, boolean verifyInput) {
+    private void finish(FixedMaterialStore.Execution execution, LongSupplier write, boolean verifyInput,
+                        ResultQualification qualification) {
         locked(execution.mediaId(), () -> {
             Work work = requireLocked(execution);
             if (verifyInput && (work.inputFingerprint == null
@@ -335,10 +354,42 @@ public class AnalysisWorkService {
                 // 每次结果提交形成新的报告完成身份，迟到的追问据此仍归属原报告。
                 work.completionId = UUID.randomUUID().toString();
             }
+            if (qualification != null) {
+                work.resultAction = work.action;
+                work.resultFingerprint = work.inputFingerprint;
+                work.resultContentKey = qualification.contentKey();
+                work.resultRuleVersion = qualification.ruleVersion();
+            }
             work.stage = TaskStage.COMPLETED;
             work.leaseUntil = 0;
             save(execution.mediaId(), execution.scope(), work);
             return null;
+        });
+    }
+
+    /** 当前执行已持久化的路径选择；为空表示尚未决定。 */
+    public String route(FixedMaterialStore.Execution execution) {
+        return locked(execution.mediaId(), () -> {
+            Work work = requireLocked(execution);
+            return work.route;
+        });
+    }
+
+    /**
+     * 普通受理在派生准备前持久保存本次路径。同一受理自动重投必须沿用原选择，
+     * 不能被新的候选命中改变。报告候选在提交失败后消失时，才允许把 REPORT_REUSE
+     * 明确降级为 LOCAL，随后重投沿用本地路径。
+     */
+    public String markRoute(FixedMaterialStore.Execution execution, String route) {
+        Objects.requireNonNull(route, "route");
+        return locked(execution.mediaId(), () -> {
+            Work work = requireLocked(execution);
+            if (work.route == null
+                    || (ROUTE_REPORT_REUSE.equals(work.route) && ROUTE_LOCAL.equals(route))) {
+                work.route = route;
+                persist(execution.mediaId(), execution.scope(), work);
+            }
+            return work.route;
         });
     }
 
@@ -357,6 +408,11 @@ public class AnalysisWorkService {
                 reset.accept(work);
                 work.revisionApplied = true;
                 work.completionSequence = 0;
+                // 修订开始重置作用域后，旧普通报告不再具备跨媒体候选资格；报告本身仍可读。
+                work.resultAction = null;
+                work.resultFingerprint = null;
+                work.resultContentKey = null;
+                work.resultRuleVersion = null;
                 save(execution.mediaId(), execution.scope(), work);
             }
             return null;
@@ -660,6 +716,9 @@ public class AnalysisWorkService {
 
     public record Failure(int attempts, boolean retry) { }
 
+    /** 完成事务中与结果绑定的报告资格；缺少资格的事实不能被跨媒体采用。 */
+    public record ResultQualification(String ruleVersion, String contentKey) { }
+
     /** 一个阶段快照的可继承写入者身份。 */
     public record StageRef(String admissionId, String executionId) { }
 
@@ -693,6 +752,13 @@ public class AnalysisWorkService {
         public String inputFingerprint;
         public long completionSequence;
         public String completionId;
+        /** 本次受理在派生准备前选定的路径：LOCAL 或 REPORT_REUSE。 */
+        public String route;
+        /** 完成结果的资格事实；旧记录为空，不能作为跨媒体候选。 */
+        public String resultAction;
+        public String resultFingerprint;
+        public String resultContentKey;
+        public String resultRuleVersion;
         public TaskStage stage;
         public String terminalReason;
         public int attempts;

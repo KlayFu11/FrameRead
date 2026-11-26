@@ -11,8 +11,15 @@ public record VideoChunk(
         String segmentSummary,
         List<String> keywords,
         List<VideoContext.VideoSegment> rawSegments,
-        List<Double> embedding
+        List<Double> embedding,
+        String summarySource
 ) {
+    /** 兼容旧快照：缺少摘要来源时跨媒体准备按待补齐处理。 */
+    public VideoChunk(long startTime, long endTime, String segmentSummary, List<String> keywords,
+                      List<VideoContext.VideoSegment> rawSegments, List<Double> embedding) {
+        this(startTime, endTime, segmentSummary, keywords, rawSegments, embedding, null);
+    }
+
     public VideoChunk {
         if (startTime < 0 || endTime <= startTime) throw new IllegalArgumentException("invalid chunk range");
         segmentSummary = segmentSummary == null ? "" : segmentSummary.trim();

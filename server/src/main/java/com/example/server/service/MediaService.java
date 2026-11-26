@@ -42,6 +42,13 @@ public class MediaService {
     private final MediaCleanupService cleanup;
     private final AgentCheckpointMapper checkpointMapper;
     private final TaskEventService taskEvents;
+    private ReuseCandidateService reuseCandidates;
+
+    /** 复用提示随删除失效；测试装配可以省略。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setReuseCandidates(ReuseCandidateService reuseCandidates) {
+        this.reuseCandidates = reuseCandidates;
+    }
 
     private static final String MEDIA_MD5_KEY_PREFIX = "media:md5:";
     private static final Set<String> VIDEO_SUFFIXES = Set.of(
@@ -243,6 +250,7 @@ public class MediaService {
         } catch (RuntimeException e) {
             log.warn("media_stream_close_failed mediaId={} type={}", mediaId, e.getClass().getSimpleName());
         }
+        if (reuseCandidates != null) reuseCandidates.invalidate(mediaId);
         invalidateUserList(userId);
     }
 

@@ -1,5 +1,6 @@
 package com.example.server.service;
 
+import com.example.server.dto.FixedMediaMaterials;
 import com.example.server.dto.VideoChunk;
 import com.example.server.dto.VideoContext;
 import com.example.server.entity.MediaFile;
@@ -36,6 +37,7 @@ class RetrievalSnapshotServiceTest {
 
     RetrievalSnapshotServiceTest() {
         row.setId(42L);
+        row.setSourceType("LOCAL");
         when(media.lockById(42L)).thenReturn(row);
         when(media.selectById(42L)).thenReturn(row);
         doReturn(row).when(lifecycle).lockActive(42L);
@@ -262,5 +264,124 @@ class RetrievalSnapshotServiceTest {
         assertThrows(FixedMaterialStore.MaterialCoordinationException.class, () -> service().repair(42L));
         assertEquals(0, sent.get());
         assertFalse(records.containsKey(RetrievalSnapshotService.PUBLISHED));
+    }
+
+    @Test
+    void confirmedDerivationFromSameFingerprintAndVersionIsReusedWithTargetEvidence() throws Exception {
+        var reuse = prepareReuseSource("MODEL");
+        var reused = reuse.service.reuseChunks(42L, context);
+
+        assertEquals(1, reused.size());
+        assertEquals("事务保证一致性", reused.getFirst().segmentSummary());
+        assertEquals(List.of("事务"), reused.getFirst().keywords());
+        assertEquals(List.of(0.1, 0.2), reused.getFirst().embedding());
+        assertEquals(context.segments(), reused.getFirst().rawSegments());
+    }
+
+    @Test
+    void legacySnapshotWithoutSummarySourceIsRecomputedInsteadOfAdopted() throws Exception {
+        var source = prepareReuseSource(null);
+        var reused = source.service.reuseChunks(42L, context);
+
+        assertEquals(1, reused.size());
+        assertEquals("", reused.getFirst().segmentSummary());
+        assertEquals(List.of(), reused.getFirst().keywords());
+        assertEquals(List.of(), reused.getFirst().embedding());
+        assertEquals(context.segments(), reused.getFirst().rawSegments());
+    }
+
+    @Test
+    void emptyOrUnknownSummarySourceIsRecomputedInsteadOfAdopted() throws Exception {
+        for (String sourceKind : List.of("EMPTY", "UNKNOWN")) {
+            var source = prepareReuseSource(sourceKind);
+            var reused = source.service.reuseChunks(42L, context);
+
+            assertEquals(1, reused.size());
+            assertEquals("", reused.getFirst().segmentSummary());
+            assertEquals(List.of(), reused.getFirst().keywords());
+            assertEquals(List.of(), reused.getFirst().embedding());
+            assertEquals(context.segments(), reused.getFirst().rawSegments());
+        }
+    }
+
+    @Test
+    void incompatibleVersionOrOtherOwnerFallsBackToLocalPartition() throws Exception {
+        var source = prepareReuseSource("MODEL");
+        records.clear();
+        source.publish(source.service.version() + "-other");
+        assertTrue(source.service.reuseChunks(42L, context).isEmpty());
+
+        when(media.selectById(99L)).thenAnswer(call -> sourceRow(2L, false));
+        assertTrue(source.service.reuseChunks(42L, context).isEmpty());
+    }
+
+    private final class ReuseFixture {
+        final RetrievalSnapshotService service;
+        final MediaFile source;
+
+        ReuseFixture(RetrievalSnapshotService service, MediaFile source) {
+            this.service = service;
+            this.source = source;
+        }
+
+        void publish(String version) throws Exception {
+            publish(version, "MODEL");
+        }
+
+        void publish(String version, String summarySource) throws Exception {
+            var binding = new com.example.server.dto.RetrievalBinding(99L, "fp", version, "gen-1");
+            var chunk = new VideoChunk(1000, 8000, "事务保证一致性", List.of("事务"),
+                    context.segments(), List.of(0.1, 0.2), summarySource);
+            var snapshot = new com.example.server.dto.RetrievalSnapshot(binding, List.of(chunk), true, "VECTOR_READY");
+            String snapshotJson = json.writeValueAsString(snapshot);
+            String payload = "{\"snapshot\":" + snapshotJson + ",\"checksum\":\""
+                    + FixedMaterialFingerprint.sha256(snapshotJson.getBytes(java.nio.charset.StandardCharsets.UTF_8)) + "\"}";
+            when(checkpoints.findPayload(eq(99L), eq(RetrievalSnapshotService.PUBLISHED))).thenReturn(payload);
+        }
+    }
+
+    private MediaFile sourceRow(Long userId, boolean deleted) {
+        MediaFile source = new MediaFile();
+        source.setId(99L); source.setUserId(userId); source.setDeleted(deleted);
+        source.setSourceType("LOCAL");
+        source.setSourceSha256("a".repeat(64));
+        source.setFixedMaterialsFingerprint("fp");
+        return source;
+    }
+
+    private FixedMediaMaterials material(String sourceSha) {
+        var text = new FixedMediaMaterials.TextMaterial("ASR", null, null, "FRAGMENT", null, null,
+                List.of(new FixedMediaMaterials.TextObservation(1000, 8000, "数据库使用事务保证一致性",
+                        "数据库使用事务保证一致性", "FRAGMENT", "VALID")), List.of());
+        return new FixedMediaMaterials("s4-v2", "f".repeat(64), "text-v1", "context-v1", text, List.of(),
+                FixedMaterialContext.compose("test://saved", text, List.of()),
+                new FixedMediaMaterials.InputIdentity(sourceSha, "LOCAL", null, null, null));
+    }
+
+    private ReuseFixture prepareReuseSource(String summarySource) throws Exception {
+        row.setUserId(1L); row.setSourceSha256("a".repeat(64));
+        when(media.selectById(99L)).thenAnswer(call -> sourceRow(1L, false));
+        when(materials.read(42L)).thenReturn(material("a".repeat(64)));
+        when(materials.read(99L)).thenReturn(material("a".repeat(64)));
+        var reuse = mock(ReuseCandidateService.class);
+        when(reuse.materialCandidates(1L, "a".repeat(64), 42L)).thenReturn(List.of(99L));
+        var service = service();
+        service.setReuseCandidateService(reuse);
+        var fixture = new ReuseFixture(service, sourceRow(1L, false));
+        if (summarySource == null) {
+            var binding = new com.example.server.dto.RetrievalBinding(99L, "fp", service.version(), "gen-1");
+            var chunk = new VideoChunk(1000, 8000, "事务保证一致性", List.of("事务"),
+                    context.segments(), List.of(0.1, 0.2));
+            var snapshot = new com.example.server.dto.RetrievalSnapshot(binding, List.of(chunk), true, "VECTOR_READY");
+            String snapshotJson = json.writeValueAsString(snapshot);
+            String payload = "{\"snapshot\":" + snapshotJson + ",\"checksum\":\""
+                    + FixedMaterialFingerprint.sha256(snapshotJson.getBytes(java.nio.charset.StandardCharsets.UTF_8)) + "\"}";
+            when(checkpoints.findPayload(eq(99L), eq(RetrievalSnapshotService.PUBLISHED))).thenReturn(payload);
+        } else if ("EMPTY".equals(summarySource) || "UNKNOWN".equals(summarySource)) {
+            fixture.publish(service.version(), summarySource);
+        } else {
+            fixture.publish(service.version());
+        }
+        return fixture;
     }
 }

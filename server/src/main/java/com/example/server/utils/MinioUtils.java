@@ -1,11 +1,14 @@
 package com.example.server.utils;
 
+import io.minio.CopyObjectArgs;
+import io.minio.CopySource;
 import io.minio.GetObjectArgs;
 import io.minio.GetObjectResponse;
 import io.minio.GetPresignedObjectUrlArgs;
 import io.minio.MinioClient;
 import io.minio.PutObjectArgs;
 import io.minio.RemoveObjectArgs;
+import io.minio.errors.ErrorResponseException;
 import io.minio.http.Method;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -133,6 +136,40 @@ public class MinioUtils {
             throw new IllegalArgumentException("invalid managed MinIO file");
         }
         copyObjectTo(objectName(fileUrl), outputStream);
+    }
+
+    /** 在受管来源与目标对象名之间复制；目标对象仍须由调用方登记生命周期并核对摘要。 */
+    public void copyObject(String sourceUrl, String targetObjectName) {
+        if (!isManagedFile(sourceUrl)) throw new IllegalArgumentException("invalid managed MinIO file");
+        validateObjectName(targetObjectName);
+        try {
+            minioClient.copyObject(CopyObjectArgs.builder()
+                    .bucket(bucketName)
+                    .object(targetObjectName)
+                    .source(CopySource.builder()
+                            .bucket(bucketName)
+                            .object(objectName(sourceUrl))
+                            .build())
+                    .build());
+        } catch (Exception e) {
+            throw new IllegalStateException("MinIO 文件复制失败", e);
+        }
+    }
+
+    /** 判断对象复制失败是否由 MinIO 明确报告源对象不存在。 */
+    public static boolean isMissingObjectFailure(Throwable failure) {
+        for (Throwable current = failure; current != null; current = current.getCause()) {
+            if (current instanceof ErrorResponseException response) {
+                var error = response.errorResponse();
+                String code = error == null ? null : error.code();
+                if ("NoSuchKey".equals(code) || "NoSuchObject".equals(code)) return true;
+                continue;
+            }
+            // 仅兼容测试替身或未保留 MinIO 类型的适配层，不对任意模糊消息作推断。
+            String message = current.getMessage();
+            if ("NoSuchKey".equals(message) || "NoSuchObject".equals(message)) return true;
+        }
+        return false;
     }
 
     public void removeFile(String fileUrl) {

@@ -65,7 +65,7 @@ public class VideoChunkingService {
     public VideoChunk summarize(VideoChunk chunk) {
         List<VideoContext.VideoSegment> segments = boundedSegments(chunk.rawSegments());
         if (segments.isEmpty()) return new VideoChunk(chunk.startTime(), chunk.endTime(), "", List.of(),
-                chunk.rawSegments(), chunk.embedding());
+                chunk.rawSegments(), chunk.embedding(), "EMPTY");
         VideoChunk.ChunkSummary chunkSummary;
         try {
             chunkSummary = deepSeekUtils.summarizeChunk(segments);
@@ -80,11 +80,11 @@ public class VideoChunkingService {
             String fallbackSummary = rawText.length() <= 500 ? rawText : rawText.substring(0, 500);
             fallbackSummary = fallbackSummary == null ? "" : fallbackSummary;
             return new VideoChunk(chunk.startTime(), chunk.endTime(), fallbackSummary, List.of(),
-                    chunk.rawSegments(), chunk.embedding());
+                    chunk.rawSegments(), chunk.embedding(), "FALLBACK_TEXT");
         }
         List<String> keywords = normalizeTexts(chunkSummary.keywords());
         return new VideoChunk(chunk.startTime(), chunk.endTime(), chunkSummary.segmentSummary(), keywords,
-                chunk.rawSegments(), chunk.embedding());
+                chunk.rawSegments(), chunk.embedding(), "MODEL");
     }
 
     /** 为摘要生成向量；向量供应商故障不阻塞同源关键词降级。 */
@@ -92,12 +92,12 @@ public class VideoChunkingService {
         String embeddingText = chunk.segmentSummary() + "\n" + String.join(" ", chunk.keywords());
         try {
             return new VideoChunk(chunk.startTime(), chunk.endTime(), chunk.segmentSummary(), chunk.keywords(),
-                    chunk.rawSegments(), embed(embeddingText));
+                    chunk.rawSegments(), embed(embeddingText), chunk.summarySource());
         } catch (RuntimeException e) {
             propagateTerminalFailure(e);
             telemetry.incrementCurrent("embeddingFallbacks", 1);
             return new VideoChunk(chunk.startTime(), chunk.endTime(), chunk.segmentSummary(), chunk.keywords(),
-                    chunk.rawSegments(), List.of());
+                    chunk.rawSegments(), List.of(), chunk.summarySource());
         }
     }
 

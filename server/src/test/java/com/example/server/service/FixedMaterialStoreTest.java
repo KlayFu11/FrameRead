@@ -2,6 +2,7 @@ package com.example.server.service;
 
 import com.example.server.dto.AnalysisMode;
 import com.example.server.dto.FixedMediaMaterials;
+import com.example.server.dto.VideoContext;
 import com.example.server.exception.BusinessException;
 import com.example.server.entity.MediaFile;
 import com.example.server.mapper.AgentCheckpointMapper;
@@ -369,6 +370,158 @@ class FixedMaterialStoreTest {
         assertThrows(FixedMaterialStore.MaterialCoordinationException.class,
                 () -> expired.claimExecution(42L, "goal", AnalysisMode.GENERAL, admission));
         assertNotEquals(admission, expired.admit(42L, "goal", AnalysisMode.GENERAL));
+    }
+
+    @Test
+    void publishedMaterialsRegisterTheMediaAsAReuseCandidate() {
+        var store = store(clock);
+        var claim = claim(store);
+        row.setUserId(1L);
+        var reuse = mock(ReuseCandidateService.class);
+        store.setReuseCandidateService(reuse);
+        String sha = "a".repeat(64);
+        var text = new FixedMediaMaterials.TextMaterial("ASR", null, null, "FRAGMENT", null, null,
+                List.of(new FixedMediaMaterials.TextObservation(0, 1000, "raw", "raw", "FRAGMENT", "VALID")), List.of());
+        var context = FixedMaterialContext.compose("media:42", text, List.of());
+        var unsigned = new FixedMediaMaterials("s4-v2", null, "text-v1", "context-v1", text, List.of(), context,
+                new FixedMediaMaterials.InputIdentity(sha, "YOUTUBE", "video", 1, "member"));
+        var candidate = new FixedMediaMaterials("s4-v2", FixedMaterialFingerprint.calculate(unsigned),
+                "text-v1", "context-v1", text, List.of(), context, unsigned.inputIdentity());
+
+        store.publish(claim, candidate);
+
+        verify(reuse).registerMaterial(1L, sha, 42L);
+    }
+
+    @Test
+    void reusedFramesAreCopiedIntoTheTargetPrefixWithVerifiedDigests() {
+        var store = store(clock);
+        var claim = claim(store);
+        byte[] bytes = {1, 2, 3};
+        String sourceKey = "media/20/evidence-frames/source.jpg";
+        String sourceUrl = objects.objectUrl(sourceKey);
+        objectData.put(sourceKey, bytes);
+        var sourceFrame = new FixedMediaMaterials.FrameMaterial(1300, FixedMaterialFingerprint.sha256(bytes),
+                "", "EMPTY", sourceUrl, "AVAILABLE");
+        var source = new FixedMediaMaterials("s4-v2", "f".repeat(64), "text-v1", "context-v1", null,
+                List.of(sourceFrame), new VideoContext("source", "", List.of()),
+                new FixedMediaMaterials.InputIdentity("a".repeat(64), "YOUTUBE", "video", 1, "member"));
+        doAnswer(call -> {
+            objectData.put(call.getArgument(1), bytes);
+            return null;
+        }).when(objects).copyObject(eq(sourceUrl), anyString());
+
+        var copied = store.copyFrames(claim, source);
+
+        assertEquals(1, copied.size());
+        assertTrue(copied.getFirst().objectUrl().contains("/media/42/evidence-frames/"));
+        assertEquals(sourceFrame.sha256(), copied.getFirst().sha256());
+        assertEquals("AVAILABLE", copied.getFirst().objectStatus());
+    }
+
+    @Test
+    void sourceDisappearingDuringCopyAbandonsTheReuseCandidate() {
+        var store = store(clock);
+        var claim = claim(store);
+        byte[] bytes = {4, 5, 6};
+        String sourceKey = "media/20/evidence-frames/source.jpg";
+        String sourceUrl = objects.objectUrl(sourceKey);
+        objectData.put(sourceKey, bytes);
+        var sourceFrame = new FixedMediaMaterials.FrameMaterial(1300, FixedMaterialFingerprint.sha256(bytes),
+                "", "EMPTY", sourceUrl, "AVAILABLE");
+        var source = new FixedMediaMaterials("s4-v2", "f".repeat(64), "text-v1", "context-v1", null,
+                List.of(sourceFrame), new VideoContext("source", "", List.of()),
+                new FixedMediaMaterials.InputIdentity("a".repeat(64), "YOUTUBE", "video", 1, "member"));
+        doThrow(new IllegalStateException("NoSuchKey")).when(objects).copyObject(eq(sourceUrl), anyString());
+
+        assertThrows(FixedMaterialStore.ReuseSourceUnavailableException.class,
+                () -> store.copyFrames(claim, source));
+        assertTrue(lifecycle.manifest(row).items.stream()
+                .allMatch(item -> "CANDIDATE".equals(item.candidateState) && item.settled));
+    }
+
+    @Test
+    void targetWriteFailureKeepsCleanupObligationAndDoesNotFallbackAsSourceGone() {
+        var store = store(clock);
+        var claim = claim(store);
+        byte[] bytes = {4, 5, 6};
+        String sourceUrl = objects.objectUrl("media/20/evidence-frames/source.jpg");
+        var sourceFrame = new FixedMediaMaterials.FrameMaterial(1300, FixedMaterialFingerprint.sha256(bytes),
+                "", "EMPTY", sourceUrl, "AVAILABLE");
+        var source = new FixedMediaMaterials("s4-v2", "f".repeat(64), "text-v1", "context-v1", null,
+                List.of(sourceFrame), new VideoContext("source", "", List.of()),
+                new FixedMediaMaterials.InputIdentity("a".repeat(64), "YOUTUBE", "video", 1, "member"));
+        doThrow(new IllegalStateException("MinIO timeout")).when(objects).copyObject(eq(sourceUrl), anyString());
+
+        assertThrows(FixedMaterialStore.ReuseTargetWriteUnknownException.class,
+                () -> store.copyFrames(claim, source));
+        assertTrue(lifecycle.manifest(row).items.stream()
+                .allMatch(item -> "CANDIDATE".equals(item.candidateState) && !item.settled));
+    }
+
+    @Test
+    void digestMismatchSettlesKnownTargetAndFallsBackAsMaterialMismatch() {
+        var store = store(clock);
+        var claim = claim(store);
+        byte[] bytes = {7, 8, 9};
+        String sourceUrl = objects.objectUrl("media/20/evidence-frames/source.jpg");
+        var sourceFrame = new FixedMediaMaterials.FrameMaterial(1300, "c".repeat(64),
+                "", "EMPTY", sourceUrl, "AVAILABLE");
+        var source = new FixedMediaMaterials("s4-v2", "f".repeat(64), "text-v1", "context-v1", null,
+                List.of(sourceFrame), new VideoContext("source", "", List.of()),
+                new FixedMediaMaterials.InputIdentity("a".repeat(64), "YOUTUBE", "video", 1, "member"));
+        doAnswer(call -> {
+            objectData.put(call.getArgument(1), bytes);
+            return null;
+        }).when(objects).copyObject(eq(sourceUrl), anyString());
+
+        assertThrows(FixedMaterialStore.ReuseMaterialMismatchException.class,
+                () -> store.copyFrames(claim, source));
+        assertTrue(lifecycle.manifest(row).items.stream()
+                .allMatch(item -> "CANDIDATE".equals(item.candidateState) && item.settled));
+    }
+
+    @Test
+    void copiedTargetReadFailureKeepsKnownWriteSettledAndFallsBackAsMaterialMismatch() {
+        var store = store(clock);
+        var claim = claim(store);
+        byte[] bytes = {7, 8, 9};
+        String sourceUrl = objects.objectUrl("media/20/evidence-frames/source.jpg");
+        var sourceFrame = new FixedMediaMaterials.FrameMaterial(1300, FixedMaterialFingerprint.sha256(bytes),
+                "", "EMPTY", sourceUrl, "AVAILABLE");
+        var source = new FixedMediaMaterials("s4-v2", "f".repeat(64), "text-v1", "context-v1", null,
+                List.of(sourceFrame), new VideoContext("source", "", List.of()),
+                new FixedMediaMaterials.InputIdentity("a".repeat(64), "YOUTUBE", "video", 1, "member"));
+        doAnswer(call -> {
+            objectData.put(call.getArgument(1), bytes);
+            return null;
+        }).when(objects).copyObject(eq(sourceUrl), anyString());
+        doThrow(new IllegalStateException("MinIO read timeout")).when(objects)
+                .copyManagedFileTo(anyString(), any());
+
+        assertThrows(FixedMaterialStore.ReuseMaterialMismatchException.class,
+                () -> store.copyFrames(claim, source));
+        assertTrue(lifecycle.manifest(row).items.stream()
+                .allMatch(item -> "CANDIDATE".equals(item.candidateState) && item.settled));
+    }
+
+    @Test
+    void expiredBuildCannotStartReuseCopy() {
+        var store = store(clock);
+        var claim = claim(store);
+        var expired = store(Clock.offset(clock, java.time.Duration.ofSeconds(121)));
+        String sourceUrl = objects.objectUrl("media/20/evidence-frames/source.jpg");
+        var sourceFrame = new FixedMediaMaterials.FrameMaterial(1300, "a".repeat(64),
+                "", "EMPTY", sourceUrl, "AVAILABLE");
+        var source = new FixedMediaMaterials("s4-v2", "f".repeat(64), "text-v1", "context-v1", null,
+                List.of(sourceFrame), new VideoContext("source", "", List.of()),
+                new FixedMediaMaterials.InputIdentity("a".repeat(64), "YOUTUBE", "video", 1, "member"));
+
+        assertThrows(FixedMaterialStore.MaterialCoordinationException.class,
+                () -> expired.copyFrames(claim, source));
+        verify(objects, never()).copyObject(anyString(), anyString());
+        assertTrue(lifecycle.manifest(row).items.stream()
+                .allMatch(item -> "CANDIDATE".equals(item.candidateState) && item.settled));
     }
 
     @Test

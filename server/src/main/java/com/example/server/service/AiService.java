@@ -43,6 +43,15 @@ public class AiService {
     private final RetrievalSnapshotService retrievalSnapshots;
     private final AnalysisWorkService analysisWork;
     private final SummaryProjectionService summaries;
+    private ReportReuseService reportReuse;
+    private ReuseCandidateService reuseCandidates;
+
+    /** 跨媒体复用是可选能力；既有测试装配不设置时只执行本媒体流程。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setReuseServices(ReportReuseService reportReuse, ReuseCandidateService reuseCandidates) {
+        this.reportReuse = reportReuse;
+        this.reuseCandidates = reuseCandidates;
+    }
     @org.springframework.beans.factory.annotation.Value("${frameread.retrieval.query-ms:10000}")
     private long queryMs = 10_000;
     @org.springframework.beans.factory.annotation.Value("${frameread.retrieval.query-max-calls:6}")
@@ -152,8 +161,13 @@ public class AiService {
             }
 
             if (execution != null) executionBudget = retrievalSnapshots.executionBudget(execution);
-            VideoContext videoContext = resolveContext(mediaFile, userGoal, traceId, resolvedMode, execution);
+            ResolvedMaterial resolved = resolveContext(mediaFile, userGoal, traceId, resolvedMode, execution);
+            VideoContext videoContext = resolved.context();
             bindExecutionInput(execution, videoContext);
+            if (durableExecution && tryReportReuse(execution, mediaFile, resolved, userGoal, resolvedMode, traceId)) {
+                log.info("agent_analysis_reused traceId={} mediaId={} goal={}", traceId, mediaId, userGoal);
+                return;
+            }
             currentStage = TaskStage.RETRIEVAL;
             if (execution != null) retrievalSnapshots.prepare(mediaId, videoContext, execution);
             stageExecution(execution, TaskStage.RETRIEVAL);
@@ -179,7 +193,7 @@ public class AiService {
                 // 结果 Checkpoint 与受理完成标记在同一短事务提交；媒体 Markdown 摘要由
                 // SummaryProjectionService 按媒体内序号在提交后独立应用，不能在这里绕过
                 // 序号保护直接覆写 ai_summary。独立转写只填补空文本。
-                analysisWork.completeWithSummary(execution, () -> {
+                analysisWork.completeWithSummary(execution, modeRegistry.rulesVersion(), resolved.contentKey(), () -> {
                     if (!userGoal.trim().equals(completedState.goal())) {
                         throw new FixedMaterialStore.MaterialCoordinationException("ANALYSIS_RESULT_SCOPE_MISMATCH");
                     }
@@ -187,6 +201,7 @@ public class AiService {
                     return summaries.recordPending(execution);
                 });
                 backfillTranscript(mediaFile, videoContext.transcriptText());
+                registerReportCandidate(mediaFile, userGoal, resolvedMode);
             }
             log.info("agent_analysis_completed traceId={} mediaId={} rounds={}",
                     traceId, mediaId, agentState.round());
@@ -216,17 +231,18 @@ public class AiService {
     }
 
     /** 固定事实优先于兼容 context；首次构建必须持有真实消费路径发放的授权。 */
-    private VideoContext resolveContext(MediaFile mediaFile,
-                                        String userGoal,
-                                        String traceId,
-                                        AnalysisMode mode,
-                                        FixedMaterialStore.Execution execution) {
+    private ResolvedMaterial resolveContext(MediaFile mediaFile,
+                                            String userGoal,
+                                            String traceId,
+                                            AnalysisMode mode,
+                                            FixedMaterialStore.Execution execution) {
         FixedMediaMaterials fixed = materials.read(mediaFile.getId());
-        if (fixed != null) return fixedContext(fixed).withGoal(userGoal);
+        if (fixed != null) return new ResolvedMaterial(fixedContext(fixed).withGoal(userGoal),
+                FixedMaterialReuseIdentity.contentKey(fixed));
         VideoContext checkpoint = checkpointService.loadContext(mediaFile.getId());
         if (checkpoint != null) {
             telemetry.increment(traceId, "contextCheckpointHits", 1);
-            return executionView(checkpoint, userGoal);
+            return new ResolvedMaterial(executionView(checkpoint, userGoal), null);
         }
         if (execution == null || !mediaFile.getId().equals(execution.mediaId())) {
             throw new SecurityException("首次构建缺少有效分析执行授权");
@@ -234,7 +250,8 @@ public class AiService {
         FixedMaterialStore.BuildClaim claim = materials.claimBuild(execution);
         // 领取与读取之间可能已有另一目标发布，必须先回查固定事实。
         fixed = materials.read(mediaFile.getId());
-        if (fixed != null) return fixedContext(fixed).withGoal(userGoal);
+        if (fixed != null) return new ResolvedMaterial(fixedContext(fixed).withGoal(userGoal),
+                FixedMaterialReuseIdentity.contentKey(fixed));
         stageExecution(execution, TaskStage.VIDEO_CONTEXT);
         taskEventService.publishAnalysis(mediaFile.getId(), userGoal, mode,
                 TaskStatus.of(TaskStatus.State.PROCESSING, "正在准备字幕、语音与关键帧材料"),
@@ -243,14 +260,15 @@ public class AiService {
         try (MaterialLeaseHeartbeat lease = new MaterialLeaseHeartbeat(() -> materials.renewBuild(claim))) {
             FixedMediaMaterials candidate;
             try {
-                candidate = videoContextService.prepare(mediaFile.getId(), mediaFile.getFilePath(), traceId, claim.attemptId(), () -> {
+                candidate = videoContextService.prepare(mediaFile.getId(), mediaFile.getFilePath(), traceId,
+                        claim.attemptId(), () -> {
                     lease.check();
                     try { materials.renewBuild(claim); }
                     catch (FixedMaterialStore.MaterialCoordinationException lost) { throw lost; }
                     catch (RuntimeException failed) {
                         throw new FixedMaterialStore.MaterialCoordinationException("MATERIAL_WORK_AUTHORIZATION_LOST", failed);
                     }
-                });
+                }, claim);
                 lease.check();
             } catch (RuntimeException e) {
                 // 这里只放弃尚未进入发布的候选，提交回执未知由 store 自己核对。
@@ -268,7 +286,7 @@ public class AiService {
             }
             stageExecution(execution, TaskStage.CONTEXT_COMPLETED);
             telemetry.stage(traceId, TaskStage.VIDEO_CONTEXT.name(), started, true);
-            return bound.withGoal(userGoal);
+            return new ResolvedMaterial(bound.withGoal(userGoal), FixedMaterialReuseIdentity.contentKey(adopted));
         } catch (RuntimeException e) {
             telemetry.stage(traceId, TaskStage.VIDEO_CONTEXT.name(), started, false);
             throw e;
@@ -278,6 +296,57 @@ public class AiService {
     private VideoContext executionView(VideoContext context, String goal) {
         return context.withGoal(goal);
     }
+
+    /**
+     * 普通受理在派生准备前决定路径并持久保存。本媒体结果已在上游优先读取；这里只处理
+     * 跨媒体普通报告候选，显式修订和管理员重放按原动作恢复，不参与命中。
+     */
+    private boolean tryReportReuse(FixedMaterialStore.Execution execution, MediaFile mediaFile,
+                                   ResolvedMaterial resolved, String goal, AnalysisMode mode, String traceId) {
+        if (execution == null || reportReuse == null || analysisWork == null || modeRegistry == null) return false;
+        AnalysisWorkService.Work current = analysisWork.current(mediaFile.getId(), goal, mode);
+        if (current == null || !com.example.server.dto.AnalysisTaskMsg.START_ANALYSIS.equals(current.action)
+                || current.failedTaskId != null) return false;
+        String route = analysisWork.route(execution);
+        if (AnalysisWorkService.ROUTE_LOCAL.equals(route)) return false;
+        String contentKey = resolved.contentKey();
+        if (contentKey == null) {
+            analysisWork.markRoute(execution, AnalysisWorkService.ROUTE_LOCAL);
+            return false;
+        }
+        ReportReuseService.ReusedReport hit = reportReuse.find(mediaFile, goal, mode, contentKey,
+                modeRegistry.rulesVersion());
+        if (hit == null) {
+            if (route == null || AnalysisWorkService.ROUTE_REPORT_REUSE.equals(route)) {
+                // 报告提交失败后候选可能已失效。把降级路径持久化，避免同一受理下一次
+                // 重投再次尝试不可用候选，或在路由字段中留下与实际本地分析不一致的事实。
+                analysisWork.markRoute(execution, AnalysisWorkService.ROUTE_LOCAL);
+            }
+            return false;
+        }
+        analysisWork.markRoute(execution, AnalysisWorkService.ROUTE_REPORT_REUSE);
+        AgentState source = hit.report();
+        AgentState target = new AgentState(goal, source.plan(), source.result(), source.critique(), source.round());
+        analysisWork.completeWithSummary(execution, modeRegistry.rulesVersion(), contentKey, () -> {
+            checkpointService.saveResult(execution, target, mode);
+            return summaries.recordPending(execution);
+        });
+        registerReportCandidate(mediaFile, goal, mode);
+        telemetry.increment(traceId, "reportReuseHits", 1);
+        log.info("analysis_report_reused mediaId={} sourceMediaId={}", mediaFile.getId(), hit.sourceMediaId());
+        return true;
+    }
+
+    private void registerReportCandidate(MediaFile mediaFile, String goal, AnalysisMode mode) {
+        if (reuseCandidates == null) return;
+        try {
+            reuseCandidates.registerReport(mediaFile.getUserId(), goal, mode, mediaFile.getId());
+        } catch (RuntimeException unavailable) {
+            log.warn("report_reuse_candidate_register_skipped mediaId={}", mediaFile.getId(), unavailable);
+        }
+    }
+
+    private record ResolvedMaterial(VideoContext context, String contentKey) { }
 
     private void bindExecutionInput(FixedMaterialStore.Execution execution, VideoContext context) {
         if (execution == null) return;

@@ -102,9 +102,9 @@ class AiServicePersistenceTest {
                 new FixedMaterialStore.Execution(7L, "work:v2:GENERAL:hash", "admission", "execution", Long.MAX_VALUE);
         when(summaries.recordPending(execution)).thenReturn(5L);
         doAnswer(call -> {
-            ((java.util.function.LongSupplier) call.getArgument(1)).getAsLong();
+            ((java.util.function.LongSupplier) call.getArgument(3)).getAsLong();
             return null;
-        }).when(work).completeWithSummary(eq(execution), any());
+        }).when(work).completeWithSummary(eq(execution), any(), any(), any());
         AiService service = new AiService(mapper, mock(VideoContextService.class),
                 mock(LongVideoContextService.class), loop, checkpoints, mock(AgentTelemetry.class),
                 mock(MediaService.class), mock(TaskEventService.class), mock(ModeRegistry.class),
@@ -112,7 +112,7 @@ class AiServicePersistenceTest {
 
         service.asyncAnalyze(7L, "goal", AnalysisMode.GENERAL, execution);
 
-        verify(work).completeWithSummary(eq(execution), any());
+        verify(work).completeWithSummary(eq(execution), any(), any(), any());
         verify(summaries).recordPending(execution);
         verify(checkpoints).saveResult(eq(execution), eq(result), eq(AnalysisMode.GENERAL));
         // 媒体摘要必须由带序号保护的投影应用，不能在这里直接覆写 ai_summary。

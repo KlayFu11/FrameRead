@@ -121,12 +121,12 @@ class AiFixedMaterialFlowTest {
 
     @Test void firstConstructionPublishesBeforeAgentConsumesGoalView() {
         when(materials.claimBuild(permit)).thenReturn(claim);
-        when(builder.prepare(eq(7L), eq("video"), isNull(), eq("attempt"), any(Runnable.class))).thenReturn(fixed);
+        when(builder.prepare(eq(7L), eq("video"), isNull(), eq("attempt"), any(Runnable.class), eq(claim))).thenReturn(fixed);
         when(materials.publish(claim, fixed)).thenReturn(fixed);
         service().asyncAnalyze(7L, "goal", AnalysisMode.GENERAL, permit);
         var order = inOrder(materials, builder, checkpoints, agent);
         order.verify(materials).claimBuild(permit);
-        order.verify(builder).prepare(eq(7L), eq("video"), isNull(), eq("attempt"), any(Runnable.class));
+        order.verify(builder).prepare(eq(7L), eq("video"), isNull(), eq("attempt"), any(Runnable.class), eq(claim));
         order.verify(materials).publish(claim, fixed);
         order.verify(checkpoints).saveContext(eq(7L), argThat(c -> c.segments().equals(context.segments())
                 && c.binding() != null && c.binding().fingerprint().equals(fixed.fingerprint())));
@@ -135,7 +135,7 @@ class AiFixedMaterialFlowTest {
 
     @Test void unknownPublicationNeverDeletesPossiblyAdoptedResources() {
         when(materials.claimBuild(permit)).thenReturn(claim);
-        when(builder.prepare(eq(7L), eq("video"), isNull(), eq("attempt"), any(Runnable.class))).thenReturn(fixed);
+        when(builder.prepare(eq(7L), eq("video"), isNull(), eq("attempt"), any(Runnable.class), eq(claim))).thenReturn(fixed);
         when(materials.publish(claim, fixed)).thenThrow(new FixedMaterialStore.MaterialCoordinationException("UNKNOWN_COMMIT"));
         assertThrows(FixedMaterialStore.MaterialCoordinationException.class, () -> service().asyncAnalyze(7L, "goal", AnalysisMode.GENERAL, permit));
         verify(materials, never()).abandon(any()); verify(builder, never()).deleteEvidenceFrames(any()); verifyNoInteractions(agent);
@@ -150,7 +150,7 @@ class AiFixedMaterialFlowTest {
         when(materials.claimBuild(permit)).thenReturn(claim);
         doNothing().doThrow(new FixedMaterialStore.MaterialCoordinationException("EXECUTION_LOST"))
                 .when(materials).renewBuild(claim);
-        when(builder.prepare(eq(7L), eq("video"), isNull(), eq("attempt"), any(Runnable.class))).thenAnswer(call -> {
+        when(builder.prepare(eq(7L), eq("video"), isNull(), eq("attempt"), any(Runnable.class), eq(claim))).thenAnswer(call -> {
             ((Runnable) call.getArgument(4)).run();
             throw new AssertionError("失权后不应继续准备");
         });

@@ -112,6 +112,63 @@ class AnalysisWorkServiceTest {
         assertFalse(work.revisionNeedsApply(execution));
     }
 
+    @Test
+    void routeIsFixedBeforeDerivationAndCompletionRecordsReportQualification() {
+        AnalysisTaskMsg message = message(AnalysisTaskMsg.START_ANALYSIS);
+        work.admit(message, () -> false, () -> {});
+        var execution = work.claim(message, () -> {});
+        work.bindInput(execution, "fingerprint");
+
+        assertEquals("LOCAL", work.markRoute(execution, "LOCAL"));
+        assertEquals("LOCAL", work.markRoute(execution, "REPORT_REUSE"));
+        assertEquals("LOCAL", work.route(execution));
+
+        work.completeWithSummary(execution, "rules-v1", "content-key", () -> 7L);
+
+        var completed = work.current(7L, "goal", AnalysisMode.GENERAL);
+        assertEquals(AnalysisTaskMsg.START_ANALYSIS, completed.resultAction);
+        assertEquals("fingerprint", completed.resultFingerprint);
+        assertEquals("content-key", completed.resultContentKey);
+        assertEquals("rules-v1", completed.resultRuleVersion);
+        assertEquals(7L, completed.completionSequence);
+        assertNotNull(completed.completionId);
+    }
+
+    @Test
+    void reportReuseCanBePersistentlyDowngradedWhenItsCandidateDisappears() {
+        AnalysisTaskMsg message = message(AnalysisTaskMsg.START_ANALYSIS);
+        work.admit(message, () -> false, () -> {});
+        var execution = work.claim(message, () -> {});
+        work.bindInput(execution, "fingerprint");
+
+        assertEquals("REPORT_REUSE", work.markRoute(execution, "REPORT_REUSE"));
+        assertEquals("LOCAL", work.markRoute(execution, "LOCAL"));
+        assertEquals("LOCAL", work.route(execution));
+    }
+
+    @Test
+    void revisionQueuedKeepsTheOrdinaryReportQualificationUntilApplied() {
+        AnalysisTaskMsg message = message(AnalysisTaskMsg.START_ANALYSIS);
+        work.admit(message, () -> false, () -> {});
+        var execution = work.claim(message, () -> {});
+        work.bindInput(execution, "fingerprint");
+        work.completeWithSummary(execution, "rules", "content", () -> 1L);
+
+        AnalysisTaskMsg revision = message(AnalysisTaskMsg.REVISE_ANALYSIS);
+        work.admit(revision, () -> false, () -> {});
+        var queued = work.current(7L, "goal", AnalysisMode.GENERAL);
+        assertEquals(AnalysisTaskMsg.START_ANALYSIS, queued.resultAction);
+        assertEquals("content", queued.resultContentKey);
+
+        var revised = work.claim(revision, () -> {});
+        work.applyRevision(revised, () -> { });
+        var reset = work.current(7L, "goal", AnalysisMode.GENERAL);
+        assertNull(reset.resultAction);
+        assertNull(reset.resultFingerprint);
+        assertNull(reset.resultContentKey);
+        assertNull(reset.resultRuleVersion);
+    }
+
     private MediaFile mediaRow(Long id) {
         MediaFile row = new MediaFile();
         row.setId(id);
