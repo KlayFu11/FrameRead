@@ -1,6 +1,6 @@
 # S5 同源长视频检索执行记录
 
-日期：2026-11-23～24，Asia/Shanghai。实现分支 `wincodex/feat-s5-same-source-retrieval`，基线 `84f1c57`。范围以[已确认设计](s5-alignment.md)、[C-R/C-M增量](s5/spec.md)及[正式交付计划](delivery-plan.md)为准。实现、自动化测试和本机运行验收已完成；真实 Embedding 供应方未配置，G-R 的模型真实性子项未完整签收。
+日期：2026-11-23～24，Asia/Shanghai。实现分支 `wincodex/feat-s5-same-source-retrieval`，基线 `84f1c57`。范围以[已确认设计](s5-alignment.md)、[C-R/C-M增量](s5/spec.md)及[正式交付计划](delivery-plan.md)为准。实现、自动化测试和本机运行验收已完成；原未配置的真实 Embedding 及真实长视频子项已于 2026-11-27 在 [S10 Ark 补证](s10/ark-verification.md)中验证，原始替身结果保留。
 
 ## 实现
 
@@ -75,9 +75,8 @@
 
 限制：
 
-- `.env` 的 `EMBEDDING_API_KEY`/`SILICONFLOW_API_KEY` 为空，真实 Embedding 供应方不可用；替身返回 3 维向量，不能证明真实模型质量、真实语义贡献或完整 G-R。
-- 夹具是合成的 5 分钟纯色视频，不是真实长视频；帧内容无法视觉核对时间点。
-- 平台字幕、OCR 与语义同义通道只有自动化样本，未在本轮运行验收中执行；S4 的 Bilibili 有效字幕正例仍待补。
+- 本阶段原验收使用 3 维 Embedding 替身和合成 5 分钟纯色视频。2026-11-27 已以用户配置的 Ark 补真实 2048 维向量、1120 秒视频 OCR、混合查询、报告、追问及实际帧定位，见 [Ark 真实补证](s10/ark-verification.md)。完整 G-R 保持原矩阵口径，不新增真实 ASR 前置，也不将部分补证写成整套矩阵重跑。
+- S5 原始验收未实际运行平台字幕、OCR 与语义同义通道；后续 S10 已补实际 OCR 和同义查询。S4 的 Bilibili 有效字幕正例及 S7 完整 A3-09 仍待补。
 - 扩展未连接真实后端做 E2E；S6/S7/S9 范围不变。
 - 未采集 SQL EXPLAIN/扫描范围等性能证据；删除 MinIO 清理在脚本 60 秒等待窗口内完成，未测更长延迟。
 - 验收账号昵称为脚本本地编码造成的乱码，不影响检索与鉴权；截图与响应产物保留在 `tmp/s5-verification/`。

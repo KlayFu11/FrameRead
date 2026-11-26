@@ -92,7 +92,7 @@
 - 真实模型诊断确认 Critic 曾建议将合法来源枚举改为字段名或 URL，Executor 将字段路径与元数据混入 `evidence.content`。修复为分析角色共享且不可由 Plan/Critic 改写的证据协议；路由、检索、摘要与追问不携带这段报告协议，遥测按实际提示计量。诊断目录默认关闭，显式启用才保存实际产物，已有结果拒绝覆盖；异常日志与 JSON 不保存供应方异常正文。
 - 第一批带诊断的真实结果为 1/4，修复来源/引文协议后为 3/4；后一批四例证据、结论支持和 Critic 均通过，剩余冲突例因“八月一日”与原关键词“8月1日”的字面差异未过原门槛。保留[诊断批次](s10/verification/offline-diagnostic-01/01.json)与[协议修复批次](s10/verification/offline-corrected-01/04.json)，不改 golden、评分算法或阈值；进一步统一结论日期展示，证据仍逐字保留原文。
 
-真实 Embedding 和完整双平台字幕等旧阶段前置仍在收尾矩阵单列，未用本轮页面或 golden 检查代替。S11 架构对齐可消费当前交接；完整 S10 签收须等待原前置闭合。
+旧阶段前置仍在收尾矩阵单列，未用页面或 golden 检查代替。2026-11-27 已补真实 Ark 和实际长视频纯 OCR 检索、报告、追问及播放器定位，详细事实、首轮预算失败及重试边界见 [Ark 补证](s10/ark-verification.md)。完整双平台 fresh 字幕及真实 Bilibili 分 P 证据仍未闭合。S11 架构对齐可消费当前交接；完整 S10 未签收。
 
 最终原四场景于 22:34:25～22:37:04（Asia/Shanghai）完成，原评分门槛 **4/4 通过**：结构有效，时码覆盖、证据支持、结论证据支持和关键词覆盖均为 1.0。Critic 为 **3/4**；课程例仍指出 125000/130000ms 虽在片段内，但缺少逐词定位依据，以及“不是 ASR”不能由未知绑定推出。原评分只检查片段覆盖和文本绑定，不能声称所有语义警告消除。没有改 golden、判据、算法或阈值，也没有改写模型输出再评分。完整[最终产物](s10/verification/offline-final-01/01.json)与[各批摘要、源码及输入 SHA-256](s10/verification/closeout-real-evaluation.json)已留存。独立评估实例已停止。
 
@@ -105,3 +105,11 @@
 后端运行命令沿既有本地 `tmp/s10-verification/runtime/build-backend.ps1`、`source-runtime-tests.ps1`；前者从忽略配置装载真实依赖并启用项目既有集成开关，后者启用 `BoundedSourceRuntimeTest`、`SourceSubtitleRuntimeTest` 的现有镜像。真实模型使用独立不再覆盖的 Jar，避免正在运行的 Spring Boot Jar 被打包覆盖。诊断可通过 `--agent.evaluation.enabled=true --agent.evaluation.output-directory=<新的本地目录>` 启用，目录不能包含 `01.json`～`04.json`，不配置输出目录时不落盘。
 
 已完整审查本次代码、测试、文档与新增证据；修复审查发现后重新开始计数，连续两轮未发现新问题。独立复核还验证四个最终输入与 golden 相同、实际证据检查及摘要哈希一致，六个生命周期结果和时码结果与留存文件一致；交付文本凭据扫描通过。本次不修改客户端源码、不改评分或来源验证器、不 push。
+
+### Ark 适配最终检查
+
+2026-11-27 完成 [Ark 真实长视频补证](s10/ark-verification.md)。`EmbeddingUtils` 增加明确协议选择，保留默认 OpenAI、旧索引身份与构造入口；Ark 请求/响应和凭据回退隔离分别由协议及 Spring 配置回归验证。真实使用仅发送文本给多模态 Embedding 接口，不宣称向量模型已消费视频画面。
+
+中间完整检查曾有 4 项失败：3 项因宿主真实环境污染配置缺项测试，1 项因旧测试仍要求 Environment 直接展开 fallback。现测试移除宿主 `systemEnvironment`，并以实际适配器兼容身份及原有 HTTP Authorization/path/vector 断言验证 fallback；没有删业务断言或跳过用例。修复后 focused 19/19、完整 `package` 450 项中 448 项执行通过，2 项来源容器条件跳过，BUILD SUCCESS。两项未修改的容器测试沿用[先前独立通过证据](s10/verification/closeout-checks.json)，不宣称本次全量执行了它们。客户端未改，复用 Web 60/build、MV3 84。
+
+最终检查使用同一 `build-backend.ps1`，开始前停止本任务后端，结束时间 00:49:34（Asia/Shanghai），耗时 5:27。源码及日志哈希见 [Ark 检查记录](s10/verification/ark-checks.json)。真实报告曾以默认 50000 Token 预算终止，显式 120000 Token 验收预算重试后完成；此运行配置没有改动产品默认预算。完整双平台 fresh 字幕及 Bilibili 分 P 仍未签收，S11 仅具备架构对齐输入。

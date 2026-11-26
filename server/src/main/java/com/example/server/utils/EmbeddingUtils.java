@@ -33,6 +33,7 @@ public class EmbeddingUtils {
     private final String apiKey;
     private final String baseUrl;
     private final String model;
+    private final boolean arkMultimodal;
     private final double inputPricePerMillion;
     private final ObjectProvider<com.example.server.service.AgentTelemetry> telemetryProvider;
 
@@ -43,19 +44,49 @@ public class EmbeddingUtils {
         this(apiKey, baseUrl, model, 0, 0, null);
     }
 
+    public EmbeddingUtils(String apiKey, String baseUrl, String model, double inputPricePerMillion,
+                          double maxEstimatedCost, ObjectProvider<com.example.server.service.AgentTelemetry> telemetryProvider) {
+        this(apiKey, baseUrl, model, inputPricePerMillion, maxEstimatedCost, telemetryProvider, new OkHttpClient());
+    }
+
+    public EmbeddingUtils(String apiKey, String baseUrl, String model, double inputPricePerMillion,
+                          double maxEstimatedCost, ObjectProvider<com.example.server.service.AgentTelemetry> telemetryProvider,
+                          String protocol) {
+        this(apiKey, baseUrl, model, inputPricePerMillion, maxEstimatedCost, telemetryProvider, new OkHttpClient(), protocol);
+    }
+
     @Autowired
-    public EmbeddingUtils(@Value("${ai.embedding.api-key}") String apiKey,
-                          @Value("${ai.embedding.base-url}") String baseUrl,
+    public EmbeddingUtils(@Value("${ai.embedding.api-key:#{null}}") String apiKey,
+                          @Value("${ai.embedding.base-url:#{null}}") String baseUrl,
                           @Value("${ai.embedding.model:BAAI/bge-m3}") String model,
                           @Value("${ai.embedding.input-price-per-million:0}") double inputPricePerMillion,
                           @Value("${agent.budget.max-estimated-cost:0}") double maxEstimatedCost,
-                          ObjectProvider<com.example.server.service.AgentTelemetry> telemetryProvider) {
-        this(apiKey, baseUrl, model, inputPricePerMillion, maxEstimatedCost, telemetryProvider, new OkHttpClient());
+                          ObjectProvider<com.example.server.service.AgentTelemetry> telemetryProvider,
+                          @Value("${ai.embedding.protocol:openai}") String protocol,
+                          @Value("${ai.embedding.legacy-api-key:}") String legacyApiKey,
+                          @Value("${ai.embedding.legacy-base-url:https://api.siliconflow.cn/v1}") String legacyBaseUrl) {
+        this(apiKey == null && "openai".equals(protocol) ? legacyApiKey : apiKey,
+                baseUrl == null && "openai".equals(protocol) ? legacyBaseUrl : baseUrl,
+                model, inputPricePerMillion, maxEstimatedCost, telemetryProvider, new OkHttpClient(), protocol);
     }
 
     EmbeddingUtils(String apiKey, String baseUrl, String model, double inputPricePerMillion,
                    double maxEstimatedCost, ObjectProvider<com.example.server.service.AgentTelemetry> telemetryProvider,
                    OkHttpClient client) {
+        this(apiKey, baseUrl, model, inputPricePerMillion, maxEstimatedCost, telemetryProvider, client, "openai");
+    }
+
+    EmbeddingUtils(String apiKey, String baseUrl, String model, double inputPricePerMillion,
+                   double maxEstimatedCost, ObjectProvider<com.example.server.service.AgentTelemetry> telemetryProvider,
+                   OkHttpClient client, String protocol) {
+        this.arkMultimodal = switch (protocol) {
+            case "openai" -> false;
+            case "ark-multimodal" -> true;
+            default -> throw new IllegalArgumentException("Unsupported Embedding protocol");
+        };
+        if (arkMultimodal && (apiKey == null || apiKey.isBlank() || baseUrl == null || baseUrl.isBlank())) {
+            throw new IllegalArgumentException("Ark Embedding requires its own API key and base URL");
+        }
         if (inputPricePerMillion < 0) {
             throw new IllegalArgumentException("Embedding Token 单价不能为负数");
         }
@@ -91,10 +122,15 @@ public class EmbeddingUtils {
             incrementTelemetry("embeddingCalls", 1);
             JSONObject requestJson = new JSONObject();
             requestJson.put("model", model);
-            requestJson.put("input", text);
+            if (arkMultimodal) {
+                requestJson.put("input", List.of(JSONObject.of("type", "text", "text", text)));
+                requestJson.put("encoding_format", "float");
+            } else {
+                requestJson.put("input", text);
+            }
 
             Request request = new Request.Builder()
-                    .url(baseUrl + "/embeddings")
+                    .url(baseUrl + (arkMultimodal ? "/embeddings/multimodal" : "/embeddings"))
                     .addHeader("Authorization", "Bearer " + apiKey)
                     .post(RequestBody.create(
                             requestJson.toString(),
@@ -113,9 +149,15 @@ public class EmbeddingUtils {
                     throw new IllegalStateException("Embedding API failed: " + response.code());
                 }
                 JSONObject json = JSON.parseObject(response.body().string());
-                JSONArray data = json.getJSONArray("data");
-                if (data == null || data.isEmpty()) throw new IllegalStateException("Embedding data is empty");
-                JSONArray values = data.getJSONObject(0).getJSONArray("embedding");
+                Object data = json.get("data");
+                if (!arkMultimodal) {
+                    if (!(data instanceof JSONArray entries) || entries.isEmpty()) {
+                        throw new IllegalStateException("Embedding data is empty");
+                    }
+                    data = entries.get(0);
+                }
+                JSONArray values = data instanceof JSONObject entry && entry.get("embedding") instanceof JSONArray vector
+                        ? vector : null;
                 if (values == null || values.isEmpty() || values.size() > MAX_VECTOR_DIMENSION) {
                     throw new IllegalStateException("Embedding vector dimension is invalid");
                 }
@@ -164,7 +206,8 @@ public class EmbeddingUtils {
         } catch (Exception ignored) {
             // 配置校验在 HTTP 调用时执行；此处保留无凭据的原始地址作为兼容键输入。
         }
-        return sha256(model + "\n" + stableBase);
+        // 保持既有 OpenAI 索引的兼容键；不同协议生成的向量不能复用。
+        return sha256(model + "\n" + stableBase + (arkMultimodal ? "\nark-multimodal" : ""));
     }
 
     private String sha256(String value) {

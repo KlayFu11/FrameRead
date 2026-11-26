@@ -1,0 +1,44 @@
+{
+  "date": "2026-11-27",
+  "baseCommit": "ebeecf2",
+  "command": "pwsh -NoProfile -File tmp/s10-verification/runtime/build-backend.ps1",
+  "backend": {
+    "total": 450,
+    "executed": 448,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 2,
+    "build": "SUCCESS",
+    "duration": "05:27",
+    "finishedAt": "2026-11-27T00:49:34+08:00"
+  },
+  "backendLogSha256": "6ab57d20d2385a2d31dd2c995a6db177c51670860120b99536d422b75925663d",
+  "focused": {
+    "total": 19,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "logSha256": "553d5e48604d96e90da2e675006122bf994acf3d27146c96b41d1c8189d64f4d"
+  },
+  "sourceSha256": {
+    "server/src/main/java/com/example/server/utils/EmbeddingUtils.java": "ce59a10087a9d83964ebab28b94d65efe8182a11e81170f6c59020c140909d83",
+    "server/src/main/resources/application.properties": "2d7c35e71253fbb9d93917da3546fb7e3c5f7b913eac4b4913b9466a3e48abce",
+    "server/src/test/java/com/example/server/utils/ModelAdaptersTest.java": "f3ecae40761ac95df9dc05136865177c89b82140eb6793da3eab2b8529abcd9d",
+    "server/src/test/java/com/example/server/utils/EmbeddingConfigurationTest.java": "eeaf83990b3fc7e5e5b3e4bd901a52dc1b82d44e20e8297d05447eb38584a893",
+    "server/src/test/java/com/example/server/utils/EmbeddingUtilsProtocolTest.java": "ee702315129e134f276d1387d8e375af50ae122e0ca6022e320cc6535b7377a8"
+  },
+  "evidenceSha256": {
+    "ark-real-retrieval.json": "99795eb908704c21ef7dfbf2a913403564bf296c2e45367d6b87b7fd2fab3af6",
+    "ark-browser-hybrid.png": "538f608a120392bab60b08706f1753131b3573e7c0efd22b549e5b7b155fe57e",
+    "ark-browser-empty.png": "9a929f9784bb3e1af9f1eaa0da64d6f0172f94a34743d6ba744236dd61a53112",
+    "bili-anonymous-subtitles.json": "c61d557f5aba38270ae0b443f0127c6f09ba3da7d9a8e568ac59d1729d2ba57e"
+  },
+  "reusedChecks": {
+    "sourceContainers": "Two unchanged tests passed independently in closeout-checks.json",
+    "web": "60 tests and build; unchanged client source",
+    "extension": "84 tests; unchanged extension source"
+  },
+  "credentialScan": "All prepared text files checked against configured local secrets; no matches",
+  "intermediateFailures": "Four configuration tests failed before environment isolation and adapter fallback assertion correction; final full suite passed",
+  "review": "Full code and new files reviewed twice after fixes; independent adapter and evidence review found no new blockers"
+}

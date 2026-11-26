@@ -246,9 +246,8 @@ class ModelAdaptersTest {
             assertEquals("legacy-key", context.getEnvironment().getProperty("ai.asr.api-key"));
             assertEquals("https://api.siliconflow.cn/v1/audio/transcriptions",
                     context.getEnvironment().getProperty("ai.asr.url"));
-            assertEquals("legacy-key", context.getEnvironment().getProperty("ai.embedding.api-key"));
-            assertEquals("https://api.siliconflow.cn/v1",
-                    context.getEnvironment().getProperty("ai.embedding.base-url"));
+            assertEquals(new EmbeddingUtils("legacy-key", "https://api.siliconflow.cn/v1", "BAAI/bge-m3")
+                    .compatibilityKey(), context.getBean(EmbeddingUtils.class).compatibilityKey());
         }
 
         RecordingServer legacyEmbedding = startServer("legacy-embedding", "{\"data\":[{\"embedding\":[0.75]}]}");
@@ -261,8 +260,8 @@ class ModelAdaptersTest {
             assertEquals("/embeddings", legacyEmbedding.path());
             assertEquals(legacyEmbedding.baseUrl(),
                     context.getEnvironment().getProperty("ai.deepseek.base-url"));
-            assertEquals(legacyEmbedding.baseUrl(),
-                    context.getEnvironment().getProperty("ai.embedding.base-url"));
+            assertEquals(new EmbeddingUtils("legacy-key", legacyEmbedding.baseUrl(), "BAAI/bge-m3")
+                    .compatibilityKey(), context.getBean(EmbeddingUtils.class).compatibilityKey());
         }
     }
 
