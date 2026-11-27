@@ -126,12 +126,12 @@ def main():
         key = "work:v2:GENERAL:" + hashlib.sha256(goal.encode()).hexdigest()
         return json.loads(sql(f"SELECT payload FROM agent_checkpoints WHERE media_id={int(media)} AND checkpoint_key='{key}'"))
 
-    def count(media, operation=None):
+    def count(media, admission=None):
         clause = ""
-        if operation:
-            if len(operation) != 36 or any(c not in "0123456789abcdef-" for c in operation):
+        if admission:
+            if len(admission) != 36 or any(c not in "0123456789abcdef-" for c in admission):
                 raise AssertionError("Invalid admission identity in checkpoint")
-            clause = f" AND operation='{operation}'"
+            clause = f" AND admission_id='{admission}'"
         return int(sql(f"SELECT COUNT(*) FROM analysis_model_calls WHERE media_id={int(media)}{clause}"))
 
     try:
