@@ -195,7 +195,14 @@ public class UrlImportProcessRecoveryTest {
         Path ready = temporary.resolve(mode + ".ready");
         long deadline = System.nanoTime() + Duration.ofSeconds(45).toNanos();
         while (!Files.exists(ready) && process.isAlive() && System.nanoTime() < deadline) Thread.sleep(50);
-        assertTrue(Files.exists(ready), "Child did not become ready; inspect " + temporary.resolve(mode + ".log"));
+        Path log = temporary.resolve(mode + ".log");
+        if (!Files.exists(ready) && Files.exists(log)) {
+            // JUnit 会回收临时目录；失败诊断必须在回收后仍可核查。
+            Path retained = Path.of("target", "process-recovery-failures", temporary.getFileName().toString());
+            Files.createDirectories(retained);
+            log = Files.copy(log, retained.resolve(mode + ".log"));
+        }
+        assertTrue(Files.exists(ready), "Child did not become ready; inspect " + log);
         return Files.readString(ready).strip();
     }
 
