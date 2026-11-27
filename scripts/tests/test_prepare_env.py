@@ -33,7 +33,7 @@ class PrepareEnvironmentTest(unittest.TestCase):
     def test_hash_inside_value_is_preserved_and_trailing_comments_are_ignored(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "providers.env"
-            source.write_text("LLM_API_KEY=sample#suffix # local comment\nASR_API_KEY='#quoted value'\nASR_MODEL= # comment\n", encoding="utf-8")
+            source.write_text("LLM_API_KEY=sample#suffix # don't parse comment quotes\nASR_API_KEY='#quoted value'\nASR_MODEL= # comment\n", encoding="utf-8")
             self.assertEqual(MODULE.read_config(source), {
                 "LLM_API_KEY": "sample#suffix", "ASR_API_KEY": "#quoted value", "ASR_MODEL": "",
             })

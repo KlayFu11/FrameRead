@@ -31,3 +31,4 @@
 - 2026-11-27：Ubuntu 24.04.5 官方镜像 SHA256 核对后导入 `FrameRead-S12`，独立 Docker Engine 29.1.3 / Compose 2.40.3，JDK 21、Node 22.23.5、FFmpeg/ffprobe、Tesseract eng/chi_sim、Python3 已安装。有效内存约 7.75 GiB，未修改全局 WSL 资源或其他发行版。
 - 2026-11-27：局部回归 Web 82/82 与 build、扩展 84/84；后端默认 450 项中 383 执行通过、67 跳过、0失败错误。工程 CLI 17/17 在新 Linux 中通过，涉及受控 Docker/应用替身，不计业务验收。
 - 2026-11-27：新增 API/Web 验收入口及私有配置生成器，目前只有语法和配置生成测试证据。真实 API/Web/MV3、设施集成、fresh 字幕、恢复及物理传输尚未通过。Bilibili 当前匿名字幕入口不消费 `YTDLP_COOKIES`，撤回此前无效 Cookie 配置建议，不采集用户 Cookie。
+- 2026-11-27：阶段提交 `f38b476` 已同步至 Linux checkout，Web 82/82 与 build 在该实例通过，六个中间件及专用主题已就绪。同版本 MinIO 官方资产独立构建通过；Windows 回环健康探针 200。审查发现的三项工程问题已修复，最新 CLI 19/19、配置 4/4。当前进展及边界见[执行记录](../s12-execution.md)。Java 首次依赖下载/构建与来源运行镜像构建仍在进行。

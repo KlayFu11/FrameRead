@@ -40,7 +40,7 @@ import static org.junit.jupiter.api.Assertions.*;
 public class UrlImportProcessRecoveryTest {
     private static final long USER = 9000041L;
     private static final byte[] PAYLOAD = {11, 22, 33, 44, 55};
-    private static final String ENDPOINT = "http://127.0.0.1:9000";
+    private static final String ENDPOINT = System.getenv().getOrDefault("MINIO_ENDPOINT", "http://127.0.0.1:9000");
     @TempDir Path temporary;
     private final String host = "s3-process-" + UUID.randomUUID();
     private final List<Process> processes = new ArrayList<>();

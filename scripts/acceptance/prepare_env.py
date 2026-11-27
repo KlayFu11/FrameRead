@@ -25,10 +25,14 @@ def read_config(path):
         # Shell 赋值里的 # 可属于值；只有空白分隔的后续 token 才能开始注释。
         if value[:1].isspace() and value.lstrip().startswith("#"):
             value = ""
-        parts = shlex.split(value, comments=False)
-        if len(parts) > 1 and not parts[1].startswith("#"):
+        lexer = shlex.shlex(value, posix=True)
+        lexer.whitespace_split = True
+        lexer.commenters = ""
+        first = next(lexer, "")
+        trailing = next(lexer, None)
+        if trailing is not None and not trailing.startswith("#"):
             raise ValueError("Environment values containing spaces must be quoted")
-        values[key] = parts[0] if parts else ""
+        values[key] = first
     return values
 
 
