@@ -46,13 +46,28 @@ public class PublicSourceHttp implements SourceHttp {
 
     @Override
     public Reply get(URI initial, Instant deadline, int maximumBytes) {
+        return get(initial, deadline, maximumBytes, null);
+    }
+
+    @Override
+    public Reply getBilibiliPlayer(URI initial, Instant deadline) {
+        if (!"https".equalsIgnoreCase(initial.getScheme()) || !"api.bilibili.com".equalsIgnoreCase(initial.getHost())
+                || (initial.getPort() != -1 && initial.getPort() != 443) || initial.getRawUserInfo() != null
+                || initial.getRawFragment() != null || !"/x/player/wbi/v2".equals(initial.getRawPath())) {
+            throw new SourceException(ErrorCode.INVALID_ARGUMENT, "NETWORK_TARGET_REJECTED", "RESOLUTION", "登录态请求目标不被允许");
+        }
+        remaining(deadline);
+        return get(initial, deadline, properties.getMetadataMaxBytes(), new BilibiliCredentials(properties).readCookie());
+    }
+
+    private Reply get(URI initial, Instant deadline, int maximumBytes, String cookie) {
         if (maximumBytes <= 0 || maximumBytes > 16_777_216) throw new IllegalArgumentException("Invalid source response bound");
         URI current = initial;
         Set<String> visited = new HashSet<>();
         for (int hop = 0; hop <= properties.getMaxRedirects(); hop++) {
             policy.parse(current.toString());
             if (!visited.add(current.toString())) throw shortLinkFailure();
-            ResponseData result = request(current, deadline, maximumBytes);
+            ResponseData result = request(current, deadline, maximumBytes, hop == 0 ? cookie : null);
             if (result.status >= 300 && result.status < 400) {
                 if (result.location == null || hop == properties.getMaxRedirects()) throw shortLinkFailure();
                 try { current = current.resolve(result.location); }
@@ -64,22 +79,17 @@ public class PublicSourceHttp implements SourceHttp {
         throw shortLinkFailure();
     }
 
-    private ResponseData request(URI uri, Instant deadline, int maximumBytes) {
+    private ResponseData request(URI uri, Instant deadline, int maximumBytes, String cookie) {
         for (int attempt = 1; attempt <= properties.getHttpAttempts(); attempt++) {
             Instant requestDeadline = Instant.now().plusMillis(Math.min(remaining(deadline), properties.getHttpMs()));
             List<InetAddress> addresses = resolve(uri.getHost(), remaining(requestDeadline));
             if (addresses.isEmpty()) throw resolutionFailure(null);
             addresses.forEach(policy::approve);
-            OkHttpClient client = new OkHttpClient.Builder().proxy(Proxy.NO_PROXY)
-                    .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
-                    .connectionPool(new ConnectionPool(0, 1, TimeUnit.MILLISECONDS))
-                    .dns(host -> {
-                        if (!host.equalsIgnoreCase(uri.getHost())) throw new java.net.UnknownHostException("Unexpected source host");
-                        return addresses;
-                    }).callTimeout(Duration.ofMillis(remaining(requestDeadline)))
-                    .build();
-            try (Response response = client.newCall(new Request.Builder().url(uri.toString())
-                    .header("User-Agent", "FrameRead/1.0").header("Accept", "application/json,text/html;q=0.9,*/*;q=0.8").build()).execute()) {
+            OkHttpClient client = client(uri, addresses, requestDeadline);
+            Request.Builder request = new Request.Builder().url(uri.toString())
+                    .header("User-Agent", "FrameRead/1.0").header("Accept", "application/json,text/html;q=0.9,*/*;q=0.8");
+            if (cookie != null) request.header("Cookie", cookie);
+            try (Response response = client.newCall(request.build()).execute()) {
                 if (transientStatus(response.code()) && attempt < properties.getHttpAttempts()) continue;
                 ByteArrayOutputStream output = new ByteArrayOutputStream();
                 if (response.body() != null) {
@@ -103,6 +113,16 @@ public class PublicSourceHttp implements SourceHttp {
             }
         }
         throw resolutionFailure(null);
+    }
+
+    OkHttpClient client(URI uri, List<InetAddress> addresses, Instant deadline) {
+        return new OkHttpClient.Builder().proxy(Proxy.NO_PROXY)
+                .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
+                .connectionPool(new ConnectionPool(0, 1, TimeUnit.MILLISECONDS))
+                .dns(host -> {
+                    if (!host.equalsIgnoreCase(uri.getHost())) throw new java.net.UnknownHostException("Unexpected source host");
+                    return addresses;
+                }).callTimeout(Duration.ofMillis(remaining(deadline))).build();
     }
 
     private static boolean transientStatus(int status) {

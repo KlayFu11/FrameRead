@@ -104,7 +104,9 @@ public class SourceSubtitleService {
         if (!identity.videoId().equals(view.path("bvid").asText()) || !pages.isArray() || pages.size() < identity.part()) throw failure("NOT_SINGLE_VIDEO");
         JsonNode selected = pages.get(identity.part() - 1);
         if (selected.path("page").asInt() != identity.part() || !identity.memberId().equals(selected.path("cid").asText())) throw failure("NOT_SINGLE_VIDEO");
-        JsonNode player = getJson(URI.create("https://api.bilibili.com/x/player/wbi/v2?bvid=" + identity.videoId() + "&cid=" + identity.memberId()), deadline)
+        URI playerUri = URI.create("https://api.bilibili.com/x/player/wbi/v2?bvid=" + identity.videoId() + "&cid=" + identity.memberId());
+        checkDeadline(deadline);
+        JsonNode player = readJson(http.getBilibiliPlayer(playerUri, deadline), deadline)
                 .path("data");
         if ((player.hasNonNull("cid") && !identity.memberId().equals(player.path("cid").asText()))
                 || (player.hasNonNull("bvid") && !identity.videoId().equals(player.path("bvid").asText()))) throw failure("NOT_SINGLE_VIDEO");
@@ -128,6 +130,10 @@ public class SourceSubtitleService {
     private JsonNode getJson(URI uri, Instant deadline) {
         checkDeadline(deadline);
         SourceHttp.Reply reply = http.get(uri, deadline, properties.getMetadataMaxBytes());
+        return readJson(reply, deadline);
+    }
+
+    private JsonNode readJson(SourceHttp.Reply reply, Instant deadline) {
         checkDeadline(deadline);
         if (reply.status() != 200 || reply.body() == null || reply.body().length > properties.getMetadataMaxBytes()) throw failure("SUBTITLE_METADATA_INVALID");
         try {

@@ -99,6 +99,54 @@ class SourceSubtitleServiceTest {
     }
 
     @Test
+    void invalidLocalCredentialsKeepTheExistingEmptySelectionFallback() {
+        var properties = new SourceProperties();
+        properties.setBilibiliCookieFile(directory.resolve("missing-cookie").toString());
+        var identity = new SourceIdentity("BILIBILI", "https://www.bilibili.com/video/BV1xx411c7mD?p=1",
+                "BILIBILI", "BV1xx411c7mD", 1, "101", null, null, null, false);
+        var controlled = new PublicSourceHttp(properties, new SourceNetworkPolicy(properties));
+        SourceHttp http = new SourceHttp() {
+            @Override public Reply get(URI uri, Instant deadline) {
+                assertEquals("/x/web-interface/view", uri.getPath());
+                return new Reply(uri, 200, "{\"code\":0,\"data\":{\"bvid\":\"BV1xx411c7mD\",\"pages\":[{\"page\":1,\"cid\":101}]}}".getBytes(StandardCharsets.UTF_8));
+            }
+            @Override public Reply getBilibiliPlayer(URI uri, Instant deadline) {
+                return controlled.getBilibiliPlayer(uri, deadline);
+            }
+        };
+        var selection = new com.example.server.service.SubtitleSelectionService(new SourceSubtitleService(properties, null, http), json);
+        var result = selection.select(identity, directory);
+        assertEquals("NONE", result.kind(), "the context builder retains responsibility for ASR fallback");
+        assertEquals("ENUMERATION_FAILED", result.attempts().getFirst().outcome());
+        assertEquals("BILIBILI_CREDENTIALS_INVALID", result.attempts().getFirst().reason());
+    }
+
+    @Test
+    void onlyReconfirmedBilibiliPlayerUsesTheCredentialCapableRequest() {
+        var identity = new SourceIdentity("BILIBILI", "https://www.bilibili.com/video/BV1xx411c7mD?p=1",
+                "BILIBILI", "BV1xx411c7mD", 1, "101", null, null, null, false);
+        var requests = new ArrayList<String>();
+        SourceHttp http = new SourceHttp() {
+            @Override public Reply get(URI uri, Instant deadline) {
+                requests.add("anonymous:" + uri.getPath());
+                String body = uri.getPath().endsWith("/view")
+                        ? "{\"code\":0,\"data\":{\"bvid\":\"BV1xx411c7mD\",\"pages\":[{\"page\":1,\"cid\":101}]}}"
+                        : "{\"body\":[]}";
+                return new Reply(uri, 200, body.getBytes(StandardCharsets.UTF_8));
+            }
+            public Reply getBilibiliPlayer(URI uri, Instant deadline) {
+                requests.add("player:" + uri.getPath());
+                assertEquals("bvid=BV1xx411c7mD&cid=101", uri.getQuery());
+                return new Reply(uri, 200, "{\"code\":0,\"data\":{\"subtitle\":{\"subtitles\":[{\"id_str\":\"one\",\"lan\":\"zh\",\"subtitle_url\":\"https://captions.example.com/one\"}]}}}".getBytes(StandardCharsets.UTF_8));
+            }
+        };
+        var service = new SourceSubtitleService(new SourceProperties(), null, http);
+        var candidates = service.list(identity, Instant.now().plusSeconds(10));
+        service.fetch(candidates.getFirst(), Instant.now().plusSeconds(10));
+        assertEquals(java.util.List.of("anonymous:/x/web-interface/view", "player:/x/player/wbi/v2", "anonymous:/one"), requests);
+    }
+
+    @Test
     void bilibiliReconfirmsSelectedPageAndRejectsAnotherPlayerMember() {
         var identity = new SourceIdentity("BILIBILI", "https://www.bilibili.com/video/BV1234567890?p=2",
                 "BILIBILI", "BV1234567890", 2, "202", null, null, null, false);

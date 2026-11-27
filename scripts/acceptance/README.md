@@ -12,6 +12,8 @@
 
 也可用 `python3 scripts/acceptance/prepare_env.py PROVIDER_ENV .env --denied-networks CIDRS` 生成全新私有配置。入口只复制模型供应商键，设施密码重新生成，不执行源文件、不覆盖既存目标，也不输出凭证。`CIDRS` 应填写实际网关/宿主及部署保留网段，不能照抄别的实例。现有 `YTDLP_COOKIES` 仅供旧工具使用，受限来源和 Bilibili 字幕入口没有消费它；不能将配置该变量视为登录态字幕已经可用。
 
+用户选择启用 Bilibili 字幕登录态时，按[本地配置说明](../../docs/deployment/bilibili-subtitles.md)设置 `BILIBILI_COOKIE_FILE`。新实例需独立准备私有文件，配置生成器不自动复用旧实例的凭据文件路径。它只影响字幕 player 元数据，不传给来源下载器；fresh 采用仍须实测。
+
 若固定 MinIO Quay 仓库返回鉴权错误，在本实例安装 Docker Buildx 后运行 `bash scripts/build-minio.sh`，再在私有 `.env` 设置 `MINIO_IMAGE=frameread/minio:RELEASE.2025-09-07T16-13-09Z`。该入口与原 [Windows 入口](../build-minio.ps1)使用同一官方版本、二进制摘要及 Dockerfile，不复用旧实例业务数据。构建固定 `DOCKER_HOST=unix:///var/run/docker.sock`，不要继承外部 context。
 
 ```bash

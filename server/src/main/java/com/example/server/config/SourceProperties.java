@@ -13,6 +13,7 @@ import java.util.List;
 public class SourceProperties {
     private String runtimeImage = "";
     private String dockerExecutable = "docker";
+    private String bilibiliCookieFile = "";
     private List<String> deniedNetworks = new ArrayList<>();
     private List<String> dnsServers = new ArrayList<>(List.of("1.1.1.1", "1.0.0.1"));
     private long sourceMs = 1_800_000;

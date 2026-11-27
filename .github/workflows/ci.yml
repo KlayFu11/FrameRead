@@ -19,6 +19,8 @@ jobs:
           node --test scripts/tests/*.test.mjs
           python3 -m unittest discover -s scripts/tests -p 'test_*.py'
           python3 -m py_compile scripts/acceptance/api.py scripts/acceptance/prepare_env.py scripts/acceptance/resources.py
+          python3 -m py_compile scripts/acceptance/physical.py scripts/source-runtime/fixtures/physical_worker.py scripts/source-runtime/fixtures/physical_origin.py
+          python3 scripts/acceptance/physical.py --self-test
           node --check scripts/acceptance/web.mjs
 
   backend:
