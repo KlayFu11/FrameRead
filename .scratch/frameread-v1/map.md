@@ -41,7 +41,7 @@ Label: wayfinder:map
 | 四模式 Agent | 已固定输入、规范目标、实际模式和执行条件到 `AnalysisResult` 或明确失败。负责 AUTO 路由、Planner/Executor/Critic、取证、预算和追问生成。 | 产生计划、过程和结构结果，经受控 Checkpoint 写入。作用域终态、保存和对外报告由分析协调负责。 | 检索、模型、受控的过程持久化 Interface | R3-06～R3-10 / A3-09、A3-12、A3-13、A3-15、A3-17。[§7](../../docs/prototype/SPEC.md#spec-execution) · [§9](../../docs/prototype/SPEC.md#spec-delivery) | 四模式及校验入口已定位。Grill 字幕证据、受控过程写入和追问隔离。 |
 | 分析应用与异步协调 | 已授权提交、修订、重放到受理/复用/拒绝，再提供回查、SSE、报告、追问及反馈。 | 目标级持久 Checkpoint 拥有当前工作条件、代次、过程、结果和完成。MySQL 持有失败台账及独立媒体摘要。Redis 活跃状态、通知、对话和反馈按协议使用。统一管理写回、恢复、重放并委托 Agent 和检索。 | 身份、媒体、VideoContext、Agent、检索、持久化、RocketMQ/Redisson | R3-07～R3-12 / A3-12～A3-17、A3-19、A3-20。[§4](../../docs/prototype/SPEC.md#spec-identity) · [§7](../../docs/prototype/SPEC.md#spec-execution) | 已有分析、消息和 SSE。兼容旧键与代次、安全回读和恢复待补。待确认的公共状态由本地图下的 Decision Ticket 处理。 |
 | 持久化与资源适配 | 带媒体、指纹与代次条件的读写、资源存取、缓存与清理。执行业务所有者给出的提交条件。 | MySQL/Flyway、MinIO、Redis 和 Qdrant 按上游权威归属保存或派生数据。DB 提交后发布外部投影，业务模块判断结果、采用和复用。 | 数据库、对象存储、缓存、向量设施 | R3-02、R3-05、R3-06、R3-08、R3-10、R3-12 / A3-02、A3-14、A3-17～A3-19。[§6](../../docs/prototype/SPEC.md#spec-data) | 已有存储操作。迁移、条件写入与外部清理为兼容修复。随媒体/上下文/协调 Grill 接缝。 |
-| Web 与扩展 | 共用 HTTP/SSE 协议。Web 手动启动，扩展导入后提交。按实际来源展示、定位、查看、重开和导出。 | 本地仅留交互状态和回查需要的作用域，业务状态读取后端。Web 承接上传、追问和导出。扩展仅在确认同视频、同 P 且可解析时码时跳转。 | 身份、媒体、分析协调的公共协议 | R3-02、R3-03、R3-06、R3-08～R3-11、R3-13 / A3-06、A3-13、A3-15、A3-16、A3-18、A3-20、A3-21。[§8](../../docs/prototype/SPEC.md#spec-api) · [§9](../../docs/prototype/SPEC.md#spec-delivery) | 已有操作入口。来源提示、错误区分和重开兼容随切片验证。A3-21 等设计文件。 |
+| Web 与扩展 | 共用 HTTP/SSE 协议。Web 手动启动，扩展导入后提交。按实际来源展示、定位、查看、重开和导出。 | 本地仅留交互状态和回查需要的作用域，业务状态读取后端。Web 承接上传、追问和导出。扩展仅在确认同视频、同 P 且可解析时码时跳转。 | 身份、媒体、分析协调的公共协议 | R3-02、R3-03、R3-06、R3-08～R3-11、R3-13 / A3-06、A3-13、A3-15、A3-16、A3-18、A3-20、A3-21。[§8](../../docs/prototype/SPEC.md#spec-api) · [§9](../../docs/prototype/SPEC.md#spec-delivery) | 来源提示、错误区分和重开兼容随业务验证。D1/A3-21 为产品开发和测试后的[体验优化待办](issues/02-d1-frontend-optimization-input.md)，不阻塞功能工程验收。 |
 | 工程与管理 | 复现启动、配置及诊断、离线评估、管理员核对失败和发起重放。 | 配置、启动/评估记录、可核对的运行证据。管理入口校验角色后委托协调，失败台账及工作代次归分析协调。 | 身份、协调、工程设施与各验收入口 | R3-01、R3-10～R3-12、R3-14 / A3-01、A3-17～A3-20、A3-22。[§8.3](../../docs/prototype/SPEC.md#spec-network) · [§12](../../docs/prototype/SPEC.md#spec-verification) | Compose、管理、评估与 CI 已定位。随来源 Grill 出网交接，实际运行与故障仍待验收。 |
 
 ### 模块依赖
@@ -102,7 +102,7 @@ flowchart LR
 
 ## Not yet specified
 
-Decision Ticket 01 的公共投影已裁决；模块 SPEC 中的 DTO/列/索引、编码、对象前缀及操作参数按切片固化。S6 的期限组合、模块协作与[收敛状态](s6-alignment.md#验证接缝与收敛状态)已按 [C-A 规格](s6/spec.md)落地，运行证据见 [S6 执行记录](s6-execution.md)；真实模型、独立 Linux 和真实维护窗口切换仍未签收；D1 前端设计文件尚未提供。
+Decision Ticket 01 的公共投影已裁决；模块 SPEC 中的 DTO/列/索引、编码、对象前缀及操作参数按切片固化。S6 的期限组合、模块协作与[收敛状态](s6-alignment.md#验证接缝与收敛状态)已按 [C-A 规格](s6/spec.md)落地，运行证据见 [S6 执行记录](s6-execution.md)。最新运行缺口以[正式交付计划](delivery-plan.md#delivery-dependencies)为准；S12 独立实例与验收准备见[对齐记录](s12-alignment.md)。D1 按 2026-11-27 用户决定后置，不作功能工程门禁。
 
 ## Out of scope
 
