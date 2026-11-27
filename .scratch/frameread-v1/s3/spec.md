@@ -4,6 +4,12 @@ Status: frozen，2026-11-22。用户已确认 [Q1～Q8 与整体设计](../s3-al
 
 权威范围：[PRD R3-03](../../../docs/prototype/PRD.v3.md#r3-03-单视频链接与来源识别)、[全局 SPEC §5、§6、§8](../../../docs/prototype/SPEC.md#spec-source)、[模块地图](../map.md)、[ADR 0006](../../../docs/adr/0006-persist-url-import-preparation.md)。阶段、真实依赖及 G-S 以[交付计划](../delivery-plan.md#delivery-slices)为准；复用 [C-M 1.0](../s1/spec.md)，不修改 C-U 语义。
 
+## 2026-11-27 字幕登录态增量 C-S 1.2
+
+用户已明确授权新增可选本地 Bilibili 登录态配置。`BILIBILI_COOKIE_FILE` 指向有限大小的 UTF-8 单行 Cookie header 值文件，不包含 `Cookie:` 前缀；未配置保持匿名。文件值不进入公开响应、日志、异常、材料指纹或可提交配置。缺文件、格式错误等使用不含凭据的稳定诊断，字幕失败后的材料回退继续归 C-V。
+
+凭据仅用于已确认 `SourceIdentity` 的 `https://api.bilibili.com/x/player/wbi/v2` 初始字幕元数据请求，端口只允许默认 HTTPS 或 443；通用 `SourceHttp.get` 保持匿名。所有请求仍执行原 DNS 固定、逐跳网络政策和期限/体积限制，任何重定向都不再携带 Cookie。view 身份核对、字幕原件 CDN、其他来源及受限下载容器不接收凭据；本增量不增加公开 API、私有视频导入、浏览器凭据自动导出或第二套业务状态/恢复判断。
+
 ## 1. 职责、接口与交接
 
 媒体拥有导入准备记录、用户/宿主名额、发布和回收；来源适配拥有成员确认及本次下载描述；工程拥有实际连接、进程树与目录边界。来源不得启动分析、写 Checkpoint 或采用文本材料。S4 另行冻结字幕/ASR、有效输入指纹及材料，不把导入来源 SHA-256 当作有效输入指纹。

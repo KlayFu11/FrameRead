@@ -6,6 +6,8 @@
 
 在专用 `FrameRead-S12` WSL2 发行版自己的 Linux 文件系统 checkout 最终 S12 分支，安装 Java 21+、Node 22+、Docker Engine/Compose、FFmpeg/ffprobe、Tesseract `eng`/`chi_sim`、Python 3、curl、iproute2。记录发行版镜像摘要和版本；不要使用 `/mnt/` checkout、旧数据、Docker Desktop socket 或外部 context。
 
+[WSL 官方说明](https://learn.microsoft.com/en-us/windows/wsl/systemd/)指出 systemd 服务不会保持发行版存活。Windows 侧先执行 `./scripts/s12-wsl.ps1 hold`，再运行 Linux 启动入口；`status` 核对持有进程，`release` 仅停止所记录的 Windows 会话。入口固定 `FrameRead-S12`，以 PID、开始时间、可执行文件和命令行校验归属，记录保存在共用仓库根目录 `runtime/`，不会因移除某个 worktree 丢失。释放前先结束本次验收并停止对应应用/设施，否则发行版空闲退出可能中断它们。不注册开机任务、不更改全局 WSL 配置；专用发行版终止重启验收后需重新 `hold` 并按原入口启动。
+
 复制 [s12.env.example](s12.env.example) 为 checkout 根目录 `.env`，配置新实例密码和已有供应商模型凭据。按[来源 runtime](../source-runtime/README.md)在此发行版 Engine 中构建 `frameread-source:s12`，登记网关/宿主及部署保留网络后复跑来源边界。MinIO endpoint 必须同时供 Linux 应用和 Windows 浏览器访问，不改签名后的 URL。
 
 也可用 `python3 scripts/acceptance/prepare_env.py PROVIDER_ENV .env --denied-networks CIDRS` 生成全新私有配置。入口只复制模型供应商键，设施密码重新生成，不执行源文件、不覆盖既存目标，也不输出凭证。`CIDRS` 应填写实际网关/宿主及部署保留网段，不能照抄别的实例。现有 `YTDLP_COOKIES` 仅供旧工具使用，受限来源和 Bilibili 字幕入口没有消费它；不能将配置该变量视为登录态字幕已经可用。
