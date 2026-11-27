@@ -68,7 +68,9 @@ public class UrlImportProcessRecoveryTest {
             assertTrue(Files.exists(fixture.store.directory(before).resolve("partial.bin")));
             fixture.cleanup.cleanupNow(id);
             var alive = fixture.store.read(id);
-            assertEquals("PHYSICAL_EXECUTION_UNSETTLED", alive.ledger.localReason);
+            assertEquals("PHYSICAL_EXECUTION_UNSETTLED", alive.ledger.localReason,
+                    "state=" + alive.state + ", deadline=" + alive.deadline + ", now=" + System.currentTimeMillis()
+                            + ", localNext=" + alive.ledger.localNext + ", claimUntil=" + alive.ledger.claimUntil);
             assertFalse(alive.ledger.localDone);
             assertNotNull(alive.slot);
             assertThrows(BusinessException.class, () -> fixture.store.begin(USER));
@@ -234,8 +236,8 @@ public class UrlImportProcessRecoveryTest {
                 Files.write(fixture.store.directory(row).resolve("partial.bin"), PAYLOAD);
                 if (mode.equals("prepare-tree")) {
                     fixture.store.fetchStarted(id);
-                    fixture.jdbc.update("UPDATE url_import_preparations SET deadline=? WHERE id=?",
-                            System.currentTimeMillis() - 1, id);
+                    // 明确构造过期夹具，避免跨 JVM 墙钟微小回拨让 1ms 截止重新变成未来。
+                    fixture.jdbc.update("UPDATE url_import_preparations SET deadline=? WHERE id=?", 0L, id);
                 } else {
                     fixture.store.objectStarted(id);
                     fixture.client.putObject(PutObjectArgs.builder().bucket(bucket()).object(row.objectKey)
