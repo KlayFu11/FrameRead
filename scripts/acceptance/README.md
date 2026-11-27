@@ -65,6 +65,8 @@ cd ../extension && node --test
 
 Windows 工程测试以 `TEST_BASH` 指定已安装的 Git Bash。设施集成和两个来源镜像测试开关按[对齐记录](../../.scratch/frameread-v1/s12-alignment.md)登记，实际指向专用实例；默认跳过不能计为通过。保存 Surefire XML/Node 原始结果并核对执行、失败和跳过数。
 
+在全新设施上先执行应用启动，使生产 `MinioConfig` 创建私有桶。若应用仍在等待来源镜像，而先运行设施测试，可在完成 Java 打包后仅调用同一生产初始化方法。先加载专用 `.env`，在 `runtime/s12/` 下用 `jar xf /absolute/checkout/server/target/server-0.0.1-SNAPSHOT.jar BOOT-INF/lib` 提取本次 SDK 依赖，再从 checkout 根目录执行 `java -cp 'server/target/classes:runtime/s12/BOOT-INF/lib/*' scripts/acceptance/InitializeObjects.java`。入口只接受专用发行版及 MinIO 地址；它仅初始化桶，不代表应用或业务就绪。
+
 离线评估使用已有 `AGENT_EVALUATION_ENABLED` 与 `agent.evaluation.output-directory` 写入新目录。Java 启动完成后仍必须执行：
 
 ```bash
