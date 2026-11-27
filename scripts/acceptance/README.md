@@ -53,6 +53,8 @@ node scripts/acceptance/web.mjs runtime/s12/api-RUN_ID/private-browser-session.j
 
 API 入口核对目标数据库、模型调用、同用户复用、跨用户隔离、删除来源后回读和对象地址；Web 入口执行登录、打开、导出、反馈、追问、播放与刷新回读。`private-browser-session.json` 含本运行账号，只留私有运行目录；跨环境使用时复制到私有临时位置，不提交或展示内容。浏览器可通过 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 指定已有兼容 Chromium。两个入口只覆盖实际通过的断言，不覆盖全部 A3；截图还需实际查看。
 
+与真实旅程同时运行 `python3 scripts/acceptance/resources.py runtime/s12/resources-RUN_ID --seconds 1200`，记录本入口拥有的进程组内存活进程的 RSS/各自累计 CPU、WSL 内存及专用 Engine 的容器采样。默认间隔 5 秒，已退出或采样间短命子进程可能遗漏，不能据此宣称完整进程组总 CPU；不把采样最大值称为绝对峰值。API 入口另记录提交至终态耗时与阶段首次观察时间，轮询观察不能替代服务端阶段计时。
+
 ```bash
 node --test scripts/tests/*.test.mjs
 python3 -m unittest discover -s scripts/tests -p 'test_*.py'

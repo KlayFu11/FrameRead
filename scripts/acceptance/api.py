@@ -27,7 +27,7 @@ def main():
     with args.video.open("rb") as sample:
         sample_hash = hashlib.file_digest(sample, "sha256").hexdigest()
     evidence = {"boundary": "real HTTP, configured models and dedicated middleware", "checks": checks,
-                "passed": False, "sampleSha256": sample_hash}
+                "passed": False, "sampleSha256": sample_hash, "timings": {}}
 
     def save():
         (args.output / "api-evidence.json").write_text(json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -99,6 +99,9 @@ def main():
         return request(label, query("/analysis/analysis-status", id=media, goal=goal, mode="GENERAL"), token)
 
     def analyze(label, token, media):
+        started = time.monotonic()
+        timing = {"mediaId": media, "observedStages": []}
+        evidence["timings"][label] = timing
         request(label + "-submit", query("/analysis/ai", id=media, goal=goal, mode="GENERAL"), token,
                 method="POST", expected=(200, 202))
         deadline = time.monotonic() + 900
@@ -106,6 +109,11 @@ def main():
         while time.monotonic() < deadline:
             attempt += 1
             current = status(f"{label}-status-{attempt:03}", token, media)
+            stage = [current.get("state"), current.get("stage")]
+            if not timing["observedStages"] or timing["observedStages"][-1]["stage"] != stage:
+                timing["observedStages"].append({"stage": stage, "elapsedSeconds": round(time.monotonic() - started, 3)})
+            timing["elapsedSeconds"] = round(time.monotonic() - started, 3)
+            save()
             if current["state"] == "COMPLETED":
                 check(bool(current.get("result") and current.get("completionId")), label + " has a durable completed report")
                 return current
