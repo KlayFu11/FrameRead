@@ -165,7 +165,8 @@ start_apps() {
   trap 'exit 130' INT
   trap 'exit 143' TERM
   set +m
-  nohup setsid java -jar "$JAR" > "$STATE/backend.log" 2>&1 < /dev/null &
+  # WSL 的 Windows localhost 转发需要实际 IPv4 socket，而非 IPv4-mapped IPv6 监听。
+  nohup setsid java -Djava.net.preferIPv4Stack=true -jar "$JAR" > "$STATE/backend.log" 2>&1 < /dev/null &
   record backend "$!"
   nohup setsid node client/node_modules/vite/bin/vite.js client --host 127.0.0.1 --port 15173 --strictPort > "$STATE/web.log" 2>&1 < /dev/null &
   record web "$!"

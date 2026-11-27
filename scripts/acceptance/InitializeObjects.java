@@ -10,5 +10,7 @@ class InitializeObjects {
                 System.getenv("MINIO_ACCESS_KEY"), System.getenv("MINIO_SECRET_KEY"),
                 System.getenv().getOrDefault("MINIO_BUCKET", "media"), false);
         System.out.println("Production MinIO initialization completed on the dedicated endpoint");
+        // 一次性入口在同步初始化完成后结束自身 JVM，不保留 SDK 的连接池线程。
+        System.exit(0);
     }
 }
