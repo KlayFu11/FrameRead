@@ -88,6 +88,8 @@ def main():
 
     def account(label):
         credentials = {"username": "s12" + label + secrets.token_hex(4), "password": "S12" + secrets.token_hex(12)}
+        # 失败时仍能使用本次专用账号检查现场，不依赖截取会话缓存或重置用户密码。
+        (args.output / ("private-" + label + ".json")).write_text(json.dumps(credentials), encoding="utf-8")
         request(label + "-register", "/user/register", method="POST", body=credentials, private=True)
         login = request(label + "-login", "/user/login", method="POST", body=credentials, private=True)
         check(bool(login["token"] and login["userInfo"]["id"]), label + " registers and logs in")
