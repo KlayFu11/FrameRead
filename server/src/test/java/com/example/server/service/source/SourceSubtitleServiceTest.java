@@ -7,12 +7,15 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.ArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -280,6 +283,74 @@ class SourceSubtitleServiceTest {
         var lateService = new SourceSubtitleService(new SourceProperties(), null, late);
         assertEquals("SOURCE_TIMEOUT", assertThrows(SourceException.class,
                 () -> lateService.fetch(new SubtitleCandidate("one", "en", "MANUAL", "vtt", "https://captions.example.com/one"), deadline)).reason());
+    }
+
+    @Test
+    void settledExecutionRemovesNestedScratchDirectory() throws Exception {
+        var metadata = json.readTree("{\"id\":\"abcdefghijk\",\"subtitles\":{}}");
+        AtomicReference<Path> scratch = new AtomicReference<>();
+        SourceExecutor executor = new SourceExecutor() {
+            @Override public JsonNode inspect(String url, Path path, Instant deadline) { throw new AssertionError("generic inspection not required"); }
+            @Override public JsonNode inspectSubtitles(String url, Path path, Instant deadline) {
+                scratch.set(path);
+                try {
+                    Files.createDirectories(path.resolve("work").resolve("nested"));
+                    Files.writeString(path.resolve("work").resolve("nested").resolve("source.json"), "nested");
+                    Files.writeString(path.resolve("executor-container"), "container");
+                } catch (IOException error) {
+                    throw new AssertionError(error);
+                }
+                return metadata;
+            }
+            @Override public ToolDownload download(String url, Path path, Instant deadline) { throw new AssertionError("video must not download"); }
+            @Override public boolean executionSettled(Path path) { return true; }
+        };
+
+        new SourceSubtitleService(new SourceProperties(), executor, null)
+                .list(youtube, Instant.now().plusSeconds(10));
+
+        assertNotNull(scratch.get());
+        assertFalse(Files.exists(scratch.get()), "a settled scratch tree should be removed recursively");
+    }
+
+    @Test
+    void unsettledExecutionPreservesNestedScratchAndContainerMarker() throws Exception {
+        var metadata = json.readTree("{\"id\":\"abcdefghijk\",\"subtitles\":{}}");
+        AtomicReference<Path> scratch = new AtomicReference<>();
+        SourceExecutor executor = new SourceExecutor() {
+            @Override public JsonNode inspect(String url, Path path, Instant deadline) { throw new AssertionError("generic inspection not required"); }
+            @Override public JsonNode inspectSubtitles(String url, Path path, Instant deadline) {
+                scratch.set(path);
+                try {
+                    Files.createDirectories(path.resolve("work").resolve("nested"));
+                    Files.writeString(path.resolve("work").resolve("nested").resolve("source.json"), "nested");
+                    Files.writeString(path.resolve("executor-container"), "container");
+                } catch (IOException error) {
+                    throw new AssertionError(error);
+                }
+                return metadata;
+            }
+            @Override public ToolDownload download(String url, Path path, Instant deadline) { throw new AssertionError("video must not download"); }
+            @Override public boolean executionSettled(Path path) { return false; }
+        };
+
+        try {
+            new SourceSubtitleService(new SourceProperties(), executor, null)
+                    .list(youtube, Instant.now().plusSeconds(10));
+
+            assertNotNull(scratch.get());
+            assertTrue(Files.isDirectory(scratch.get()));
+            assertTrue(Files.exists(scratch.get().resolve("work").resolve("nested").resolve("source.json")));
+            assertTrue(Files.exists(scratch.get().resolve("executor-container")));
+        } finally {
+            if (scratch.get() != null) {
+                Files.deleteIfExists(scratch.get().resolve("work").resolve("nested").resolve("source.json"));
+                Files.deleteIfExists(scratch.get().resolve("work").resolve("nested"));
+                Files.deleteIfExists(scratch.get().resolve("work"));
+                Files.deleteIfExists(scratch.get().resolve("executor-container"));
+                Files.deleteIfExists(scratch.get());
+            }
+        }
     }
 
     private SourceExecutor tool(JsonNode metadata) {
