@@ -307,7 +307,12 @@ def main():
             result = json.loads(output.read_text(encoding="utf-8"))
         if result.get("ok") and request["mode"] == "download":
             filename = result.get("file", "")
-            result = publish_download(scratch, filename, request["finalMaxBytes"], request["taskMaxBytes"])
+            published = publish_download(scratch, filename, request["finalMaxBytes"], request["taskMaxBytes"])
+            if published.get("ok"):
+                # 文件交接只更新路径；来源元数据仍由生产 worker 提供给业务接入层。
+                result.update(published)
+            else:
+                result = published
         result["boundary"] = "netns-nftables-v1"
     except Exception as failure:
         # 只保留固定阶段和异常类型，原异常可能包含带签名的来源材料。
