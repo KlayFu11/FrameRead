@@ -31,6 +31,7 @@ public class AgentLoopService {
             - 只能由已有上下文推得、但不能直接定位到视频内容的结论标为“推断”。
             - 视频之外的常识或背景只能标为“片外补充”，并说明它不是视频内容。
             - 证据不足时直接说明缺少什么，不用片外知识冒充视频事实。
+            - 引用时保留证据给出的来源类型和时间精度；PLATFORM_SUBTITLE 是平台字幕，不能称为 ASR 或语音转写。
             - 用 Markdown 输出，内容精炼。
             """;
 
@@ -597,9 +598,10 @@ public class AgentLoopService {
             VideoEvidenceHit hit = evidence.get(index);
             result.append(index + 1).append(". [").append(followUpTime(hit.startMs()))
                     .append('-').append(followUpTime(hit.endMs())).append("] ")
+                    .append("source=").append(hit.source()).append(" precision=").append(hit.precision()).append(' ')
                     .append(hit.snippet() == null ? "" : hit.snippet()).append('\n');
             if (hit.transcript() != null && !hit.transcript().isBlank()) {
-                result.append("   语音：").append(hit.transcript()).append('\n');
+                result.append("   文本：").append(hit.transcript()).append('\n');
             }
             if (hit.ocrTexts() != null && !hit.ocrTexts().isEmpty()) {
                 result.append("   画面：").append(String.join(" ", hit.ocrTexts())).append('\n');
