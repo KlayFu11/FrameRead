@@ -26,7 +26,7 @@ class AgentLoopFollowUpTest {
         when(deepSeek.answer(eq("FOLLOW_UP"), anyString(), anyString())).thenReturn("回答");
         VideoContext context = new VideoContext("video", "总结目标", List.of());
         VideoEvidenceHit hit = new VideoEvidenceHit(61_000, 75_000, "PLATFORM_SUBTITLE",
-                "字幕片段", "语音内容", List.of("画面文字"));
+                "字幕片段", "实际平台字幕", List.of("画面文字"), "CUE", List.of(), "cue-1");
 
         String answer = service.answerFollowUp(context, "## 正式报告\n正文",
                 List.of(new ConversationTurn("上一问", "上一答", "report-1", 1L)), List.of(hit), "讲了什么？");
@@ -37,6 +37,10 @@ class AgentLoopFollowUpTest {
                         && prompt.contains("## 正式报告")
                         && prompt.contains("上一问")
                         && prompt.contains("[01:01-01:15]")
+                        && prompt.contains("PLATFORM_SUBTITLE")
+                        && prompt.contains("CUE")
+                        && prompt.contains("实际平台字幕")
+                        && !prompt.contains("语音：实际平台字幕")
                         && prompt.contains("画面文字")
                         && prompt.contains("当前追问：讲了什么？")));
     }
