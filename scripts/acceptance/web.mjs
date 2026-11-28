@@ -3,6 +3,14 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { chromium } from 'playwright'
 
+if (process.env.PLAYWRIGHT_CDP_URL) {
+  try {
+    const endpoint = new URL(process.env.PLAYWRIGHT_CDP_URL)
+    assert.ok(['http:', 'ws:'].includes(endpoint.protocol) && endpoint.hostname === '127.0.0.1'
+      && !endpoint.username && !endpoint.password && !endpoint.search && !endpoint.hash)
+  } catch { throw new Error('Use a task-owned loopback CDP endpoint') }
+}
+
 const [sessionFile, outputDirectory] = process.argv.slice(2)
 if (!sessionFile || !outputDirectory) {
   throw new Error('Usage: node scripts/acceptance/web.mjs PRIVATE_SESSION_FILE NEW_OUTPUT_DIRECTORY')
@@ -10,14 +18,18 @@ if (!sessionFile || !outputDirectory) {
 const session = JSON.parse(await readFile(sessionFile, 'utf8'))
 const output = resolve(outputDirectory)
 await mkdir(output)
-const browser = await chromium.launch({
+const browser = process.env.PLAYWRIGHT_CDP_URL ? await chromium.connectOverCDP(process.env.PLAYWRIGHT_CDP_URL) : await chromium.launch({
   headless: true,
   ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {})
 })
 const evidence = { boundary: 'actual Web interactions against dedicated S12 API; no route fixtures', passed: false, requests: [], errors: [], checks: [] }
 let failure
 try {
-const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, acceptDownloads: true })
+const page = process.env.PLAYWRIGHT_CDP_URL ? await browser.contexts()[0].newPage()
+  : await browser.newPage({ viewport: { width: 1280, height: 900 }, acceptDownloads: true, reducedMotion: 'reduce' })
+await page.setViewportSize({ width: 1280, height: 900 })
+await page.emulateMedia({ reducedMotion: 'reduce' })
+await page.bringToFront()
 page.setDefaultTimeout(30000)
 page.on('pageerror', error => evidence.errors.push(error.message))
 page.on('request', request => {
@@ -28,7 +40,7 @@ page.on('request', request => {
 const check = description => evidence.checks.push(description)
 const submitted = () => evidence.requests.filter(request => request.method === 'POST' &&
   ['/media/upload-url', '/analysis/ai', '/analysis/route', '/analysis/agent-revise'].includes(request.path))
-  await page.goto('http://127.0.0.1:15173/')
+  await page.goto('http://127.0.0.1:15173/', { waitUntil: 'domcontentloaded' })
   await writeFile(resolve(output, 'initial.aria.txt'), await page.locator('body').ariaSnapshot(), 'utf8')
   await page.getByRole('button', { name: '登录 / 注册', exact: true }).click()
   await page.getByLabel('用户名', { exact: true }).fill(session.username)
@@ -37,8 +49,32 @@ const submitted = () => evidence.requests.filter(request => request.method === '
   } catch {
     throw new Error('Credential input failed; original Playwright error omitted')
   }
-  await page.getByRole('button', { name: '立即登录', exact: true }).click()
-  const card = page.locator('.project-card').filter({ has: page.locator('.filename-mask', { hasText: session.filename }) })
+  const [loginResponse] = await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname === '/user/login' && response.request().method() === 'POST'),
+    page.getByRole('button', { name: '立即登录', exact: true }).click()
+  ])
+  const login = await loginResponse.json()
+  assert.equal(login.code, 0)
+  assert.equal(typeof login.data?.token, 'string')
+  // Vite 合法代理的浏览器 origin 为 15173。用 UI 会话直连专用 API，核对实际实例身份。
+  const dedicated = await page.request.get('http://127.0.0.1:19190/media/list', {
+    headers: { Authorization: `Bearer ${login.data.token}` }
+  })
+  assert.equal(dedicated.status(), 200)
+  const dedicatedList = await dedicated.json()
+  assert.equal(dedicatedList.code, 0)
+  assert.ok(dedicatedList.data.some(media => media.id === session.mediaId && media.filename === session.filename))
+  evidence.dedicatedApi = 'http://127.0.0.1:19190'
+  check('the UI session reads the same owned media directly from the dedicated API')
+  const ownedMedia = dedicatedList.data.find(media => media.id === session.mediaId)
+  const displayedUploadTime = await page.evaluate(value => {
+    const date = new Date(value)
+    return `${date.getMonth() + 1}/${date.getDate()} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+  }, ownedMedia.uploadTime)
+  // 同名视频可同时存在；按专用 API 已核对的上传时间匹配真实可见卡片，歧义仍须失败。
+  const card = page.locator('.project-card')
+    .filter({ has: page.locator('.filename-mask', { hasText: session.filename }) })
+    .filter({ has: page.locator('.time-tag').filter({ hasText: new RegExp(`^${displayedUploadTime}$`) }) })
   await card.waitFor()
   assert.equal(await card.count(), 1)
   await card.locator('.ai-core').click()
@@ -119,7 +155,7 @@ const submitted = () => evidence.requests.filter(request => request.method === '
   check('the narrow viewport has no document-level horizontal overflow')
   await page.keyboard.press('Escape')
   assert.equal(await page.locator('video').count(), 0)
-  await page.reload()
+  await page.reload({ waitUntil: 'domcontentloaded' })
   await card.waitFor()
   assert.equal(await card.count(), 1)
   await card.locator('.ai-core').click()
@@ -128,7 +164,9 @@ const submitted = () => evidence.requests.filter(request => request.method === '
   assert.equal(await report.innerText(), originalReport)
   assert.equal(submitted().length, 0)
   check('closing releases the player; reload and reopen make zero new submissions')
-  assert.equal(evidence.requests.some(request => ['http://127.0.0.1:8080', 'http://127.0.0.1:9000'].includes(request.origin)), false)
+  assert.ok(evidence.requests.filter(request => request.origin !== 'http://127.0.0.1:19000'
+    && /^\/(user|media|analysis|admin|health)(\/|$)/.test(request.path))
+    .every(request => ['http://127.0.0.1:15173', 'http://127.0.0.1:19190'].includes(request.origin)))
   assert.deepEqual(evidence.errors, [])
   evidence.passed = true
 } catch (error) {
