@@ -45,7 +45,18 @@ class InspectMaterials {
                     "PLATFORM_SUBTITLE: first spoken phrase")) {
                 require(!consumesSubtitle(invalid, text), "INVALID_CONSUMER_ACCEPTED");
             }
-            System.out.println("{\"consumerAssertionSelfTest\":true,\"cases\":6,\"modelCalls\":0}");
+            var preciseCue = new FixedMediaMaterials.TextObservation(5318, 7974, "first spoken phrase", "first spoken phrase", "CUE", "VALID");
+            var preciseText = new FixedMediaMaterials.TextMaterial("SUBTITLE", "en", "MANUAL", "CUE", "json", new byte[0], List.of(preciseCue), List.of());
+            require(consumesSubtitle("first spoken phrase [00:05.318–00:07.974] PLATFORM_SUBTITLE", preciseText), "MILLISECOND_RANGE_REJECTED");
+            require(consumesSubtitle("first spoken phrase [00:05.318] PLATFORM_SUBTITLE", preciseText), "MILLISECOND_POINT_REJECTED");
+            for (String invalid : List.of("another unrelated phrase [00:05.318–00:07.974] PLATFORM_SUBTITLE",
+                    "first spoken phrase [00:15.318–00:17.974] PLATFORM_SUBTITLE",
+                    "first spoken phrase [00:05.318–00:17.974] PLATFORM_SUBTITLE",
+                    "first spoken phrase [00:07.974–00:05.318] PLATFORM_SUBTITLE",
+                    "first spoken phrase [00:05.318–00:07.974] ASR")) {
+                require(!consumesSubtitle(invalid, preciseText), "INVALID_PRECISE_CONSUMER_ACCEPTED");
+            }
+            System.out.println("{\"consumerAssertionSelfTest\":true,\"cases\":13,\"modelCalls\":0}");
             return 0;
         }
         Path reportFile = null;
@@ -197,23 +208,36 @@ class InspectMaterials {
     private static boolean consumesSubtitle(String content, FixedMediaMaterials.TextMaterial text) {
         if (text == null || !"SUBTITLE".equals(text.kind()) || text.observations() == null) return false;
         String[] lines = content.split("\\R");
-        Pattern time = Pattern.compile("\\[([0-9]+):([0-5][0-9])(?::([0-5][0-9]))?]");
+        String timestamp = "[0-9]+:[0-5][0-9](?::[0-5][0-9])?(?:\\.[0-9]{1,3})?";
+        Pattern time = Pattern.compile("\\[(?<start>" + timestamp + ")(?:\\s*[–—-]\\s*(?<end>" + timestamp + "))?]");
         for (int index = 0; index < lines.length; index++) {
             if (!lines[index].contains("PLATFORM_SUBTITLE")) continue;
             var match = time.matcher(lines[index]);
             while (match.find()) {
-                long seconds = Long.parseLong(match.group(1)) * 60 + Long.parseLong(match.group(2));
-                if (match.group(3) != null) seconds = seconds * 60 + Long.parseLong(match.group(3));
-                long millis = seconds * 1000;
+                long millis = timestampMillis(match.group("start"));
+                Long endMillis = match.group("end") == null ? null : timestampMillis(match.group("end"));
+                if (endMillis != null && endMillis < millis) continue;
+                long tolerance = match.group("start").contains(".") ? 0 : 1000;
                 String window = normalize(String.join(" ", java.util.Arrays.copyOfRange(lines, Math.max(0, index - 2), index + 1)));
                 if (text.observations().stream().filter(Objects::nonNull).anyMatch(cue -> {
                     String phrase = normalize(cue.normalizedText());
                     return "VALID".equals(cue.status()) && phrase.length() >= 6 && window.contains(phrase)
-                            && millis >= Math.max(0, cue.startMs() - 1000) && millis <= cue.endMs();
+                            && millis >= Math.max(0, cue.startMs() - tolerance) && millis <= cue.endMs()
+                            && (endMillis == null || endMillis <= cue.endMs());
                 })) return true;
             }
         }
         return false;
+    }
+
+    private static long timestampMillis(String value) {
+        String[] parts = value.split("\\.", 2);
+        long seconds = 0;
+        for (String component : parts[0].split(":")) {
+            seconds = Math.addExact(Math.multiplyExact(seconds, 60), Long.parseLong(component));
+        }
+        long fraction = parts.length == 1 ? 0 : Long.parseLong((parts[1] + "00").substring(0, 3));
+        return Math.addExact(Math.multiplyExact(seconds, 1000), fraction);
     }
 
     private static String normalize(String value) {
