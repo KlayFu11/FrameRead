@@ -64,6 +64,10 @@ public class UrlImportProcessRecoveryTest {
         try (var fixture = new Fixture(temporary, host)) {
             var before = fixture.store.read(id);
             assertEquals(owner.pid(), before.ledger.ownerPid);
+            ProcessIdentity.forPid(owner.pid()).ifPresent(identity -> {
+                assertEquals(identity.bootId(), before.ledger.ownerBootId);
+                assertEquals(identity.startTicks(), before.ledger.ownerStartTicks);
+            });
             assertFalse(before.ledger.treeStopped);
             assertTrue(Files.exists(fixture.store.directory(before).resolve("partial.bin")));
             fixture.cleanup.cleanupNow(id);
