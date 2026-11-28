@@ -56,7 +56,19 @@ class InspectMaterials {
                     "first spoken phrase [00:05.318–00:07.974] ASR")) {
                 require(!consumesSubtitle(invalid, preciseText), "INVALID_PRECISE_CONSUMER_ACCEPTED");
             }
-            System.out.println("{\"consumerAssertionSelfTest\":true,\"cases\":13,\"modelCalls\":0}");
+            String chinesePhrase = "有没有办法让我们创造的数字体验真正丰富我们的物质生活";
+            var chineseCue = new FixedMediaMaterials.TextObservation(0, 6500, chinesePhrase, chinesePhrase, "CUE", "VALID");
+            var chineseText = new FixedMediaMaterials.TextMaterial("SUBTITLE", "zh", "AUTOMATIC", "CUE", "json", new byte[0], List.of(chineseCue), List.of());
+            String separatedCitation = "“" + chinesePhrase + "”\n\n- **时间**：[00:00–00:06]\n- **来源**：`PLATFORM_SUBTITLE`";
+            require(consumesSubtitle(separatedCitation, chineseText), "ADJACENT_CITATION_REJECTED");
+            for (String invalid : List.of(separatedCitation.replace(chinesePhrase, "完全不相关而且不是原字幕的另一句话"),
+                    separatedCitation.replace("00:00–00:06", "00:10–00:16"),
+                    separatedCitation.replace("PLATFORM_SUBTITLE", "ASR"),
+                    separatedCitation.replace("PLATFORM_SUBTITLE", "NOT_PLATFORM_SUBTITLE"),
+                    separatedCitation.replace("\n\n- **时间**", "\n\n\n- **时间**"))) {
+                require(!consumesSubtitle(invalid, chineseText), "INVALID_ADJACENT_CITATION_ACCEPTED");
+            }
+            System.out.println("{\"consumerAssertionSelfTest\":true,\"cases\":19,\"modelCalls\":0}");
             return 0;
         }
         Path reportFile = null;
@@ -210,15 +222,18 @@ class InspectMaterials {
         String[] lines = content.split("\\R");
         String timestamp = "[0-9]+:[0-5][0-9](?::[0-5][0-9])?(?:\\.[0-9]{1,3})?";
         Pattern time = Pattern.compile("\\[(?<start>" + timestamp + ")(?:\\s*[–—-]\\s*(?<end>" + timestamp + "))?]");
+        Pattern source = Pattern.compile("\\bPLATFORM_SUBTITLE\\b");
         for (int index = 0; index < lines.length; index++) {
-            if (!lines[index].contains("PLATFORM_SUBTITLE")) continue;
-            var match = time.matcher(lines[index]);
+            if (!source.matcher(lines[index]).find()) continue;
+            // 引文、时间和来源可分行呈现，但只核对以来源行结束的最多四行，避免跨段任意拼接。
+            String citation = String.join("\n", java.util.Arrays.copyOfRange(lines, Math.max(0, index - 3), index + 1));
+            var match = time.matcher(citation);
             while (match.find()) {
                 long millis = timestampMillis(match.group("start"));
                 Long endMillis = match.group("end") == null ? null : timestampMillis(match.group("end"));
                 if (endMillis != null && endMillis < millis) continue;
                 long tolerance = match.group("start").contains(".") ? 0 : 1000;
-                String window = normalize(String.join(" ", java.util.Arrays.copyOfRange(lines, Math.max(0, index - 2), index + 1)));
+                String window = normalize(citation);
                 if (text.observations().stream().filter(Objects::nonNull).anyMatch(cue -> {
                     String phrase = normalize(cue.normalizedText());
                     return "VALID".equals(cue.status()) && phrase.length() >= 6 && window.contains(phrase)
