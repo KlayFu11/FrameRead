@@ -10,7 +10,7 @@ set -eu
 export DOCKER_HOST=unix:///var/run/docker.sock
 unset DOCKER_CONTEXT
 export DOCKER_CONFIG="$PWD/runtime/s12/docker-config"
-S12_EXPECTED_SOURCE_ID='sha256:218de0d6d32707d7b3d59b14d135870ed2f7dd47dd0a2e836db030278e75543e'
+S12_EXPECTED_SOURCE_ID='sha256:f7d1b03cae071f183508763ae0a0d4b7684fc4de1be2ea0a93b525cfe70f9cd7'
 test "$(docker image inspect frameread-source:s12 --format '{{.Id}}')" = "$S12_EXPECTED_SOURCE_ID"
 docker build --pull=false -f scripts/source-runtime/fixtures/physical.Dockerfile --build-arg SOURCE_RUNTIME_IMAGE=frameread-source:s12 -t frameread-source:s12-physical .
 test "$(docker image inspect frameread-source:s12 --format '{{.Id}}')" = "$S12_EXPECTED_SOURCE_ID"
