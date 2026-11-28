@@ -110,7 +110,7 @@ def verify_result(case, directory, result, snapshot, checkpoint=None):
             relative = task_path.relative_to("/task")
         except ValueError as error:
             raise AssertionError("physical task append path is outside the task mount") from error
-        target = directory / "task" / pathlib.Path(*relative.parts)
+        target = directory / pathlib.Path(*relative.parts)
         if result.get("ok") or result.get("reason") != "SOURCE_FETCH_UNAVAILABLE":
             raise AssertionError(f"task monitor returned unexpected classification: {result}")
         if target.stat().st_size != item["bytes"] + 1:
@@ -357,6 +357,11 @@ def self_test():
              "maxBytes": FINAL_MAX, "nativeSourceSha256": "a" * 64}
     with tempfile.TemporaryDirectory() as temporary:
         directory = pathlib.Path(temporary)
+        task_root = directory / "task-root"
+        (task_root / "work").mkdir(parents=True)
+        (task_root / "work/appended.bin").write_bytes(b"abcx")
+        verify_result("task", task_root, {"ok": False, "reason": "SOURCE_FETCH_UNAVAILABLE"}, {},
+                      {"files": [{"path": "/task/work/appended.bin", "bytes": 3}]})
         for reason in ("MEDIA_DOWNLOAD_FAILED", "MEDIA_TOO_LARGE"):
             snapshot = {"physical-worker-proof.json": json.dumps({"nativeSizeRejections": [event]})}
             verify_result("oversize", directory, {"ok": False, "reason": reason}, snapshot)
