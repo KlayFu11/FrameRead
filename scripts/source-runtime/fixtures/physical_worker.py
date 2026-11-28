@@ -51,7 +51,11 @@ def publish(path, value):
 
 
 def used_bytes():
-    paths = [path for base in (pathlib.Path("/work"), pathlib.Path("/task")) for path in base.rglob("*")]
+    # 生产任务根只允许降权 worker 穿过，不允许枚举；显式统计其协议文件和私有 scratch。
+    paths = [path for base in (pathlib.Path("/work"), pathlib.Path("/task/work")) for path in base.rglob("*")]
+    paths.extend(pathlib.Path("/task") / name for name in
+                 ("source-request.json", "source-result.json", "executor-container")
+                 if (pathlib.Path("/task") / name).is_file())
     if any(path.is_symlink() for path in paths):
         raise RuntimeError("unexpected fixture symlink")
     return sum(path.stat().st_size for path in paths if path.is_file())
