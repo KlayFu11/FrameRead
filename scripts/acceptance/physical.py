@@ -123,7 +123,7 @@ def verify_result(case, directory, result, snapshot, checkpoint=None):
     elif case == "oversize":
         if result.get("ok") or any(directory.glob("video.*")):
             raise AssertionError("2GiB+1 fixture was exported")
-        if result.get("reason") not in {"MEDIA_DOWNLOAD_FAILED", "MEDIA_TOO_LARGE"}:
+        if result.get("reason") != "MEDIA_TOO_LARGE":
             raise AssertionError(f"oversize rejected for an unrelated runtime failure: {result}")
         proof = json.loads(snapshot["physical-worker-proof.json"])
         if not any(event.get("nativeFunction") == "HttpFD.real_download.download"
@@ -131,7 +131,7 @@ def verify_result(case, directory, result, snapshot, checkpoint=None):
                    and len(event.get("nativeSourceSha256", "")) == 64
                    for event in proof.get("nativeSizeRejections", [])):
             raise AssertionError("no native HttpFD size rejection was observed; generic download failure is insufficient")
-        # 保留实际分类，只有原生体积拒绝接缝被观察到才确认门禁通过。
+        # 固定业务分类与原生体积拒绝必须同时成立，通用下载失败不能冒充超限验收通过。
     else:
         if not result.get("ok") or result.get("boundary") != "netns-nftables-v1":
             raise AssertionError(f"native runtime did not succeed: {result}")
@@ -364,10 +364,13 @@ def self_test():
         (task_root / "work/appended.bin").write_bytes(b"abcx")
         verify_result("task", task_root, {"ok": False, "reason": "SOURCE_FETCH_UNAVAILABLE"}, {},
                       {"files": [{"path": "/task/work/appended.bin", "bytes": 3}]})
-        for reason in ("MEDIA_DOWNLOAD_FAILED", "MEDIA_TOO_LARGE"):
-            snapshot = {"physical-worker-proof.json": json.dumps({"nativeSizeRejections": [event]})}
-            verify_result("oversize", directory, {"ok": False, "reason": reason}, snapshot)
+        snapshot = {"physical-worker-proof.json": json.dumps({"nativeSizeRejections": [event]})}
+        verify_result("oversize", directory, {"ok": False, "reason": "MEDIA_TOO_LARGE"}, snapshot)
         for result, snapshot in (
+                ({"ok": False, "reason": "MEDIA_DOWNLOAD_FAILED"},
+                 {"physical-worker-proof.json": json.dumps({"nativeSizeRejections": [event]})}),
+                ({"ok": False, "reason": "MEDIA_TOO_LARGE"},
+                 {"physical-worker-proof.json": json.dumps({"nativeSizeRejections": []})}),
                 ({"ok": False, "reason": "MEDIA_DOWNLOAD_FAILED"},
                  {"physical-worker-proof.json": json.dumps({"nativeSizeRejections": []})}),
                 ({"ok": False, "reason": "SOURCE_TIMEOUT"},

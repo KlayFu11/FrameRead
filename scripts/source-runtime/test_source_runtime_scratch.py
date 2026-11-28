@@ -43,7 +43,7 @@ class SourceRuntimeScratchTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             base = pathlib.Path(directory)
             os.chown(base, 1000, 1000)
-            base.chmod(0o700)
+            base.chmod(0o711)
             task = base / "task"
             task.mkdir()
             os.chown(task, 1000, 1000)
@@ -62,6 +62,12 @@ class SourceRuntimeScratchTest(unittest.TestCase):
             os.chown(payload, 65534, 65534)
             os.lchown(link, 65534, 65534)
 
+            allowed = subprocess.run(
+                ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", sys.executable,
+                 "-c", "import pathlib, sys; pathlib.Path(sys.argv[1]).write_bytes(b'worker')", str(scratch / "worker.bin")],
+                capture_output=True, text=True, check=False)
+            self.assertEqual(allowed.returncode, 0, allowed.stderr)
+            self.assertEqual((scratch / "worker.bin").read_bytes(), b"worker")
             denied = subprocess.run(
                 ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", sys.executable,
                  "-c", "import pathlib, sys; pathlib.Path(sys.argv[1]).write_bytes(b'x')", str(task / "blocked")],
