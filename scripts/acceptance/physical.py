@@ -135,6 +135,8 @@ def verify_result(case, directory, result, snapshot, checkpoint=None):
     else:
         if not result.get("ok") or result.get("boundary") != "netns-nftables-v1":
             raise AssertionError(f"native runtime did not succeed: {result}")
+        if result.get("metadata", {}).get("id") != "physical-fixture":
+            raise AssertionError("published download lost the source metadata required by the Java consumer")
         proof = json.loads(snapshot["physical-worker-proof.json"])
         target = directory / result["file"]
         digest = digest_file(target)
