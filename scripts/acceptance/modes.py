@@ -21,6 +21,8 @@ def main():
     parser.add_argument("session", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--reuse-completed", action="store_true", help="Verify prior completed mode scopes without new analyses")
+    parser.add_argument("--continue-completed", action="store_true", help="Read completed scopes and run only missing scopes")
+    parser.add_argument("--concise-goals", action="store_true", help="Request concise REVIEW and CREATION results while retaining all required sections")
     args = parser.parse_args()
     if os.environ.get("WSL_DISTRO_NAME") != "FrameRead-S12" or Path.cwd().resolve() != Path("/root/frameread-s12"):
         parser.error("Run in the dedicated Linux checkout")
@@ -82,7 +84,12 @@ def main():
             evidence["scopes"].append(scope)
             if mode == "GENERAL":
                 scope["goal"] = session["goal"]
-            elif not args.reuse_completed:
+            elif args.concise_goals and mode in ("REVIEW", "CREATION"):
+                scope["goal"] += "; use at most 300 words, preserve every required mode section and state evidence limits"
+            submit = mode != "GENERAL" and not args.reuse_completed
+            if submit and args.continue_completed:
+                submit = status(mode + "-initial", scope)["state"] != "COMPLETED"
+            if submit:
                 before = calls()
                 started = time.monotonic()
                 request(mode + "-submit", "/analysis/ai?" + urlencode({"id": media, "goal": scope["goal"], "mode": mode}), "POST", expected=(200, 202))

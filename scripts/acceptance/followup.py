@@ -22,7 +22,7 @@ def main():
         parser.error('Use dedicated S12 configuration and direct runtime/s12 children')
     os.umask(0o077)
     args.output.mkdir(mode=0o700)
-    spec = importlib.util.spec_from_file_location('platform_acceptance', Path(__file__).with_name('platform.py'))
+    spec = importlib.util.spec_from_file_location('platform_acceptance', Path(__file__).with_name('platform_acceptance.py'))
     api = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(api)
     previous = json.loads((args.source / 'platform-evidence.json').read_bytes())
