@@ -28,10 +28,54 @@ function setup(options = {}) {
     demoMode: false,
     taskStreams: { has: () => false, start: (...args) => { starts.push(args) }, stopMedia() {}, stop() {} },
     showMessage() {}, refreshMediaList: async () => {}, findMediaItem: () => item,
-    workspacePersistence: options.workspacePersistence
+    workspacePersistence: options.workspacePersistence,
+    onMediaUnavailable: options.onMediaUnavailable
   })
   return { ...workspace, starts }
 }
+
+test('closing a workspace releases playback and rejects its late URL response', async () => {
+  const playback = deferred()
+  globalThis.fetch = async url => {
+    if (url.startsWith('/media/playback')) return playback.promise
+    if (url.startsWith('/analysis/analysis-scopes')) return json({ items: [], hasMore: false })
+    return json(null)
+  }
+  const workspace = setup()
+  await workspace.openAgent(item)
+  workspace.closeSidebar()
+  assert.equal(workspace.sidebar.value.playbackLoading, false)
+  playback.resolve(json('https://example.com/late.mp4'))
+  // 等待 fetch、信封解析和播放正文读取完成。
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(workspace.sidebar.value.playbackUrl, '')
+  assert.equal(workspace.sidebar.value.visible, false)
+})
+
+test('selection capture expires when a composer mode or goal changes and changes back', () => {
+  const workspace = setup()
+  for (const [field, next] of [['analysisMode', 'REVIEW'], ['goal', '另一个目标']]) {
+    const original = workspace.sidebar.value[field]
+    const isCurrent = workspace.captureSelection()
+    workspace.sidebar.value[field] = next
+    workspace.sidebar.value[field] = original
+    assert.equal(isCurrent(), false, `${field} changed twice`)
+  }
+})
+
+test('an explicit remote deletion notifies application resource cleanup', async () => {
+  globalThis.fetch = async url => {
+    if (url.startsWith('/analysis/analysis-scopes')) return json({ items: [storedScope], hasMore: false })
+    if (url.startsWith('/analysis/analysis-status')) return json({ state: 'PROCESSING', stage: 'EXECUTOR' })
+    return json(null)
+  }
+  const discarded = []
+  const workspace = setup({ onMediaUnavailable: id => discarded.push(id) })
+  await workspace.openAgent(item)
+  await workspace.starts[0][4]({ type: 'media_deleted' })
+  assert.deepEqual(discarded, [item.id])
+  assert.equal(workspace.sidebar.value.mediaId, null)
+})
 
 test('restoring a persisted scope reads that exact scope without routing or submitting', async () => {
   const requests = []
@@ -75,7 +119,10 @@ test('closing or resetting the workspace clears the tab-scoped recovery clue', a
   }
   const workspace = setup({ workspacePersistence: { userId: () => 9, save() {}, clear: () => cleared.push(true) } })
   await workspace.openAgent(item)
+  const isCurrentSelection = workspace.captureSelection()
+  assert.equal(isCurrentSelection(), true)
   workspace.closeSidebar()
+  assert.equal(isCurrentSelection(), false)
   workspace.resetWorkspace()
   assert.equal(cleared.length, 2)
 })
@@ -511,7 +558,9 @@ test('a late follow-up from the previous plan cannot append to a revision of the
   globalThis.fetch = async url => {
     if (url.startsWith('/analysis/follow-up')) return answer.promise
     if (url.startsWith('/analysis/analysis-scopes')) return json({ items: [storedScope], hasMore: false })
-    if (url.startsWith('/analysis/analysis-status')) return json({ state: 'COMPLETED', result: 'old report' })
+    if (url.startsWith('/analysis/analysis-status')) {
+      return json({ state: 'COMPLETED', result: 'old report', completionId: 'r1' })
+    }
     return json(null)
   }
   const workspace = setup()
@@ -521,12 +570,19 @@ test('a late follow-up from the previous plan cannot append to a revision of the
   const asking = workspace.submitFollowUp()
   workspace.sidebar.value.planDraft = ['new task']
   await workspace.rerunWithPlan()
+  const onEvent = workspace.starts[0][4]
+  await onEvent({ state: 'QUEUED', stage: 'QUEUED', message: '任务已排队', version: 1 })
   answer.resolve(json('late old answer'))
   await asking
-  assert.equal(workspace.sidebar.value.content, '')
+  assert.equal(workspace.sidebar.value.content, 'old report')
+  assert.equal(workspace.sidebar.value.reportCompletionId, 'r1')
+  assert.deepEqual(workspace.sidebar.value.followUpMessages, [])
   assert.equal(workspace.sidebar.value.loading, true)
   assert.equal(workspace.sidebar.value.followUpLoading, false)
   assert.equal(workspace.sidebar.value.rerunLoading, false)
+  await onEvent({ state: 'PROCESSING', stage: 'EXECUTOR', version: 2 })
+  assert.equal(workspace.sidebar.value.content, '')
+  assert.equal(workspace.sidebar.value.reportCompletionId, null)
 })
 
 test('follow-up uses the completed report identity and keeps the report separate from Q&A', async () => {
@@ -654,7 +710,70 @@ test('a revision follows the effective scope returned by the server', async () =
 
   assert.equal(workspace.sidebar.value.goal, '修订后的目标')
   assert.equal(workspace.sidebar.value.analysisMode, 'LEARNING')
+  assert.equal(workspace.sidebar.value.rerunLoading, false)
+  assert.equal(workspace.sidebar.value.content, '')
+  assert.equal(workspace.sidebar.value.reportCompletionId, null)
   assert.equal(workspace.starts.at(-1)[2], 'LEARNING:修订后的目标')
+})
+
+test('an answer for a replaced report cannot clear the newer report question in progress', async () => {
+  const oldAnswer = deferred()
+  const newAnswer = deferred()
+  globalThis.fetch = async url => {
+    if (url.startsWith('/analysis/analysis-scopes')) return json({ items: [storedScope], hasMore: false })
+    if (url.startsWith('/analysis/analysis-status')) {
+      return json({ state: 'COMPLETED', result: '第一版报告', completionId: 'r1' })
+    }
+    if (url.startsWith('/analysis/follow-up')) {
+      const completionId = new URL(url, 'http://test').searchParams.get('completionId')
+      return completionId === 'r1' ? oldAnswer.promise : newAnswer.promise
+    }
+    return json(null)
+  }
+  const workspace = setup()
+  await workspace.openAgent(item)
+  const panel = workspace.sidebar.value
+  panel.followUp = '第一版问题'
+  const oldRequest = workspace.submitFollowUp()
+
+  // 模拟只更换同一工作区的完成报告，不切换作用域和工作区代次。
+  panel.reportCompletionId = 'r2'
+  panel.content = '第二版报告'
+  panel.followUpLoading = false
+  panel.followUp = '第二版问题'
+  const newRequest = workspace.submitFollowUp()
+  oldAnswer.resolve(json('第一版答案'))
+  await oldRequest
+  assert.equal(panel.followUpLoading, true)
+  assert.equal(panel.followUp, '第二版问题')
+  assert.deepEqual(panel.followUpMessages, [])
+
+  newAnswer.resolve(json('第二版答案'))
+  await newRequest
+  assert.deepEqual(panel.followUpMessages, [{ question: '第二版问题', answer: '第二版答案' }])
+  assert.equal(panel.followUpLoading, false)
+})
+
+test('an evidence result cannot cross to the same video transcription panel', async () => {
+  const evidence = deferred()
+  globalThis.fetch = async url => {
+    if (url.startsWith('/analysis/evidence-search')) return evidence.promise
+    if (url.startsWith('/analysis/transcription-status')) return json({ state: 'COMPLETED', result: '独立转写' })
+    if (url.startsWith('/analysis/analysis-scopes')) return json({ items: [], hasMore: false })
+    return json(null)
+  }
+  const workspace = setup()
+  await workspace.openAgent(item)
+  workspace.sidebar.value.evidenceQuery = '查找证据'
+  const searching = workspace.searchEvidence()
+  await workspace.transcribe(item.id)
+  evidence.resolve(json({ hits: [{ snippet: '旧证据' }], retrievalMode: 'VECTOR' }))
+  await searching
+  assert.equal(workspace.sidebar.value.type, 'text')
+  assert.equal(workspace.sidebar.value.content, '独立转写')
+  assert.equal(workspace.sidebar.value.evidenceLoading, false)
+  assert.equal(workspace.sidebar.value.evidenceRetrievalMode, '')
+  assert.deepEqual(workspace.sidebar.value.evidenceResults, [])
 })
 
 test('a new completion on the same scope clears the previous conversation', async () => {

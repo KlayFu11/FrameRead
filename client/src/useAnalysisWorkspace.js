@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { apiRequest, captureAuthSession } from './api.js'
 import { DEMO_EVALUATION, DEMO_ITEM, DEMO_PLAN, DEMO_RESULT, DEMO_TRACE } from './demoData.js'
 import { renderMarkdown } from './markdown.js'
@@ -125,6 +125,7 @@ export function useAnalysisWorkspace({
   showMessage,
   refreshMediaList,
   findMediaItem,
+  onMediaUnavailable = () => {},
   onAnswerAppended = () => {},
   workspacePersistence = null
 }) {
@@ -137,10 +138,20 @@ export function useAnalysisWorkspace({
   // Keep a generation for view reuse: the same video/goal can be opened twice
   // while an earlier request is still in flight.
   let workspaceVersion = 0
+  let selectionVersion = 0
+  // 输入框和模式按钮可直接更新草稿，往返修改也应使旧接入的导航意图失效。
+  watch(() => [sidebar.value.mediaId, sidebar.value.type, sidebar.value.goal, sidebar.value.analysisMode], () => {
+    selectionVersion += 1
+  }, { flush: 'sync' })
   const captureWorkspace = () => {
     const version = workspaceVersion
     const isCurrentSession = captureAuthSession()
     return () => version === workspaceVersion && isCurrentSession()
+  }
+  const captureSelection = () => {
+    const version = selectionVersion
+    const current = captureWorkspace()
+    return () => current() && version === selectionVersion
   }
   const traceStages = computed(() => Object.entries(sidebar.value.trace?.stageDurationMs || {})
     .map(([stage, duration]) => [STAGE_LABELS[stage] || stage, formatDuration(duration)]))
@@ -178,9 +189,20 @@ export function useAnalysisWorkspace({
   }
 
   const invalidateMedia = id => {
+    const isCurrentSession = captureAuthSession()
     discardMediaWorkspace(id)
+    Promise.resolve(onMediaUnavailable(id)).catch(() => {
+      if (isCurrentSession()) showMessage('媒体已不可用，部分本地线索未能清理', true)
+    })
     showMessage('媒体已删除或不可用', true)
     Promise.resolve(refreshMediaList()).catch(error => console.warn('Media list refresh failed', error))
+  }
+
+  const clearReportConversation = () => {
+    sidebar.value.followUp = ''
+    sidebar.value.followUpLoading = false
+    sidebar.value.followUpMessages = []
+    sidebar.value.followUpNotice = ''
   }
 
   const mediaRequest = async (id, path, options) => {
@@ -204,12 +226,13 @@ export function useAnalysisWorkspace({
     sidebar.value.dispatchDeadline = null
     sidebar.value.streamOffline = false
     sidebar.value.streamRetry = 0
-    sidebar.value.followUpMessages = []
-    sidebar.value.followUpNotice = ''
+    clearReportConversation()
     sidebar.value.reportCompletionId = null
+    sidebar.value.evidenceLoading = false
   }
 
   const closeSidebar = () => {
+    workspaceVersion += 1
     if (sidebar.value.type === 'ai' && sidebar.value.mode === 'compose' && sidebar.value.mediaId) {
       saveGoalDraft(sidebar.value.mediaId, sidebar.value.goal)
       saveModeDraft(sidebar.value.mediaId, sidebar.value.analysisMode)
@@ -220,13 +243,15 @@ export function useAnalysisWorkspace({
     sidebar.value.evidenceRetrievalMode = ''
     sidebar.value.evidenceWarnings = []
     sidebar.value.visible = false
+    sidebar.value.playbackUrl = ''
+    sidebar.value.playbackLoading = false
     clearWorkspaceSelection()
   }
 
   const loadPlayback = async id => {
     const panel = sidebar.value
     const isCurrentSession = captureAuthSession()
-    const isCurrent = () => sidebar.value === panel && isCurrentSession()
+    const isCurrent = () => sidebar.value === panel && panel.visible && isCurrentSession()
     sidebar.value.playbackLoading = true
     sidebar.value.playbackError = ''
     try {
@@ -288,10 +313,12 @@ export function useAnalysisWorkspace({
       id, type, type === 'ai' ? goal : null, type === 'ai' ? resolvedMode : null)
       && (type !== 'ai' || sidebar.value.mode === 'result')
     const taskLabel = type === 'ai' ? 'AI 分析' : '文字提取'
-    const finish = async (result, failed = false, signal, notice = '') => {
+    const finish = async (result, failed = false, signal, notice = '', completionId = null) => {
       if (!isCurrentSession() || signal?.aborted || discardedMedia.has(String(id))) return
       const watching = sidebar.value.visible && isCurrentTask()
       if (watching) {
+        if (type === 'ai' && sidebar.value.reportCompletionId !== completionId) clearReportConversation()
+        sidebar.value.reportCompletionId = completionId
         sidebar.value.content = failed ? '' : result
         sidebar.value.loading = false
         sidebar.value.statusMessage = notice
@@ -406,19 +433,14 @@ export function useAnalysisWorkspace({
         }
         sidebar.value.dispatchPending = pending
         sidebar.value.dispatchDeadline = recheckDeadline
-        if (status.state === 'COMPLETED') {
-          const completionId = status.completionId || null
-          // 报告完成身份变化（或本轮刚完成）时，上一份报告的追问不再属于这份结果。
-          if (transitioned || completionId !== sidebar.value.reportCompletionId) {
-            sidebar.value.followUpMessages = []
-            sidebar.value.followUpNotice = ''
-          }
-          sidebar.value.reportCompletionId = completionId
-        } else {
+        if (type === 'ai' && status.state === 'PROCESSING') {
+          if (sidebar.value.reportCompletionId || sidebar.value.content) clearReportConversation()
           sidebar.value.reportCompletionId = null
+          sidebar.value.content = ''
         }
         if (isActiveStatus(status)) {
           const runningMessage = type === 'ai' ? '分析进行中' : '文字提取进行中'
+          sidebar.value.loading = true
           sidebar.value.statusMessage = status.message || (pending ? DISPATCH_PENDING_MESSAGE : runningMessage)
         }
       }
@@ -433,9 +455,10 @@ export function useAnalysisWorkspace({
         if (fromStatusRead) taskStreams.stop(id, type, scope)
       }
       if (status.state === 'COMPLETED') {
-        await refreshMediaList()
         const notice = restoredReportNotice(status.reason)
-        await finish(status.result || (type === 'ai' ? '分析完成' : ''), false, signal, notice)
+        const result = finish(status.result || (type === 'ai' ? '分析完成' : ''), false, signal, notice,
+          type === 'ai' ? status.completionId || null : null)
+        await Promise.all([result, refreshMediaList()])
       } else if (status.state === 'FAILED') {
         await finish(status.message || '任务执行失败', true, signal)
       }
@@ -841,6 +864,7 @@ export function useAnalysisWorkspace({
     sidebar.value.error = ''
     sidebar.value.dispatchPending = false
     sidebar.value.dispatchDeadline = null
+    sidebar.value.evidenceLoading = false
     sidebar.value.reportCompletionId = null
     sidebar.value.followUpMessages = []
     sidebar.value.followUpNotice = ''
@@ -879,6 +903,7 @@ export function useAnalysisWorkspace({
     const isCurrentSession = captureAuthSession()
     sidebar.value.followUpLoading = false
     sidebar.value.feedbackLoading = false
+    sidebar.value.evidenceLoading = false
     if (demoMode) {
       sidebar.value.plan = { ...DEMO_PLAN, tasks }
       cancelPlanEdit()
@@ -917,7 +942,7 @@ export function useAnalysisWorkspace({
       if (!response.ok && !pending && !existing) throw responseError(response, '重新提交失败', 'revision', message)
       const admission = pending ? await response.json() : null
       // 服务端返回有效修订作用域；目标未改变时与本地一致。
-      const effective = response.ok || existing ? await response.json().catch(() => null) : null
+      const effective = response.ok || existing ? await response.json().catch(() => null) : admission
       const effectiveGoal = effective?.goal || goal
       const effectiveMode = effective?.mode || analysisMode
       if (!isCurrentSession()) return
@@ -933,8 +958,13 @@ export function useAnalysisWorkspace({
         }
         sidebar.value.plan = response.ok ? { ...sidebar.value.plan, tasks } : null
         cancelPlanEdit()
-        sidebar.value.content = ''
-        sidebar.value.reportCompletionId = null
+        if (effectiveGoal !== goal || effectiveMode !== analysisMode) {
+          sidebar.value.content = ''
+          sidebar.value.reportCompletionId = null
+          clearReportConversation()
+          sidebar.value.rerunLoading = false
+          saveWorkspaceSelection()
+        }
         sidebar.value.followUpNotice = ''
         metadataRequestVersion += 1
         sidebar.value.trace = null
@@ -983,6 +1013,9 @@ export function useAnalysisWorkspace({
     const mediaId = sidebar.value.mediaId
     const goal = sidebar.value.goal
     const analysisMode = sidebar.value.analysisMode || 'GENERAL'
+    const completionId = sidebar.value.reportCompletionId
+    const canApplyAnswer = () => isCurrent() && isCurrentWorkspace(mediaId, 'ai', goal, analysisMode)
+      && sidebar.value.reportCompletionId === completionId
     let response = null
     sidebar.value.followUpLoading = true
     try {
@@ -993,13 +1026,13 @@ export function useAnalysisWorkspace({
         mode: analysisMode
       })
       // 追问绑定当前那份已完成报告；没有媒体或完成身份时不携带，交给后端按当前状态处理。
-      if (mediaId && sidebar.value.reportCompletionId) {
-        params.set('completionId', sidebar.value.reportCompletionId)
+      if (mediaId && completionId) {
+        params.set('completionId', completionId)
       }
       response = await mediaRequest(mediaId, `/analysis/follow-up?${params}`, { method: 'POST' })
       const answer = await response.text()
       if (!response.ok) throw new Error(answer || '追问失败')
-      if (isCurrent() && isCurrentWorkspace(mediaId, 'ai', goal, analysisMode)) {
+      if (canApplyAnswer()) {
         sidebar.value.followUpMessages.push({ question, answer })
         sidebar.value.followUp = ''
         const historyUnsaved = response.reason === 'FOLLOW_UP_HISTORY_UNSAVED'
@@ -1009,13 +1042,13 @@ export function useAnalysisWorkspace({
         onAnswerAppended()
       }
     } catch (error) {
-      if (isCurrent() && isCurrentWorkspace(mediaId, 'ai', goal, analysisMode)) {
+      if (canApplyAnswer()) {
         const reportChanged = response?.status === 409 && response?.reason === 'REPORT_CHANGED'
         sidebar.value.followUpNotice = reportChanged ? '报告已更新，请刷新后重试' : ''
         showMessage(`❌ ${error.message}`, true)
       }
     } finally {
-      if (isCurrent() && isCurrentWorkspace(mediaId, 'ai', goal, analysisMode)) sidebar.value.followUpLoading = false
+      if (canApplyAnswer()) sidebar.value.followUpLoading = false
     }
   }
 
@@ -1024,6 +1057,9 @@ export function useAnalysisWorkspace({
     if (!query || sidebar.value.evidenceLoading) return
     const requestVersion = ++evidenceRequestVersion
     const mediaId = sidebar.value.mediaId
+    const isCurrent = captureWorkspace()
+    const canApplyEvidence = () => isCurrent() && requestVersion === evidenceRequestVersion
+      && sidebar.value.mediaId === mediaId
     sidebar.value.evidenceLoading = true
     sidebar.value.evidenceError = ''
     sidebar.value.evidenceResults = []
@@ -1040,7 +1076,7 @@ export function useAnalysisWorkspace({
           transcript: '迭代遍历使用显式栈保存待访问节点。',
           ocrTexts: ['前序遍历：根节点、左子树、右子树']
         }]
-        if (requestVersion === evidenceRequestVersion) {
+        if (canApplyEvidence()) {
           sidebar.value.evidenceResults = demoResults
           sidebar.value.evidenceRetrievalMode = 'DEMO'
           sidebar.value.evidenceWarnings = []
@@ -1061,7 +1097,7 @@ export function useAnalysisWorkspace({
       const details = Array.isArray(payload)
         ? { hits: payload, retrievalMode: 'LEGACY', warnings: [] }
         : (payload || {})
-      if (requestVersion !== evidenceRequestVersion || sidebar.value.mediaId !== mediaId) return
+      if (!canApplyEvidence()) return
       sidebar.value.evidenceResults = Array.isArray(details.hits) ? details.hits : []
       sidebar.value.evidenceRetrievalMode = details.retrievalMode || 'UNKNOWN'
       sidebar.value.evidenceWarnings = Array.isArray(details.warnings)
@@ -1071,11 +1107,11 @@ export function useAnalysisWorkspace({
         sidebar.value.evidenceError = '没有找到匹配的视频证据'
       }
     } catch (error) {
-      if (requestVersion !== evidenceRequestVersion || sidebar.value.mediaId !== mediaId) return
+      if (!canApplyEvidence()) return
       sidebar.value.evidenceResults = []
       sidebar.value.evidenceError = clientErrorMessage(error, '视频证据检索失败')
     } finally {
-      if (requestVersion === evidenceRequestVersion && sidebar.value.mediaId === mediaId) {
+      if (canApplyEvidence()) {
         sidebar.value.evidenceLoading = false
       }
     }
@@ -1178,6 +1214,8 @@ export function useAnalysisWorkspace({
     handlePlaybackError,
     resetWorkspace,
     discardMediaWorkspace,
+    // 接入完成只消费捕获时的选择意图，不以相同 mediaId 推断用户仍停在原流程。
+    captureSelection,
     clearWorkspaceSelection,
     formatPercent: value => `${Math.round((Number(value) || 0) * 100)}%`
   }

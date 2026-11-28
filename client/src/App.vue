@@ -40,95 +40,13 @@
         <p class="slogan-sub">影视重构 · 算力赋能</p>
 
         <div class="upload-wrapper">
-          <input
-              type="file"
-              id="file-input"
-              @change="handleFileChange"
-              accept=".mp4,.mov,.mkv,.avi,.webm,.m4v"
-              hidden
-          />
-
-          <div
-              class="upload-magnet"
-              :class="{ 'processing': uploading, 'is-dragover': isDragOver }"
-              @dragenter.prevent="handleDragEnter"
-              @dragover.prevent="isDragOver = true"
-              @dragleave.prevent="handleDragLeave"
-              @drop.prevent="handleDrop"
-          >
-            <div class="split-container" v-if="!uploading">
-
-              <label for="file-input" class="skew-pane pane-local">
-                <div class="pane-content unskew">
-                  <div class="magnet-icon">
-                    <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
-                  </div>
-                  <span class="magnet-title">LOCAL FILE</span>
-                  <span class="magnet-desc">{{ isDragOver ? '松手上传' : '点击 / 拖拽本地文件' }}</span>
-                </div>
-              </label>
-
-              <div class="split-gap"></div>
-
-              <div class="skew-pane pane-url">
-                <div class="pane-content unskew">
-                  <div class="magnet-icon">
-                    <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1 4-10z"></path></svg>
-                  </div>
-                  <span class="magnet-title">WEB LINK</span>
-                  <span class="magnet-desc">B站 / YouTube / 抖音</span>
-
-                  <div class="url-input-box" @click.stop>
-                    <input
-                        v-model="videoUrl"
-                        type="text"
-                        inputmode="url"
-                        autocomplete="off"
-                        spellcheck="false"
-                        placeholder="粘贴视频链接..."
-                        aria-label="视频链接"
-                        :disabled="uploading"
-                        @keyup.enter="handleUrlUpload"
-                    />
-                    <button class="url-go-btn" :disabled="uploading" @click="handleUrlUpload" aria-label="解析视频链接">
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-            </div>
-
-            <div class="magnet-content busy" v-else>
-              <div class="quantum-loader"></div>
-              <span class="busy-text">{{ uploadProgress.label }}</span>
-              <span v-if="uploadProgress.filename" class="busy-file">{{ uploadProgress.filename }}</span>
-              <div
-                  v-if="uploadProgress.percent !== null"
-                  class="upload-progress"
-                  role="progressbar"
-                  aria-label="视频上传进度"
-                  aria-valuemin="0"
-                  aria-valuemax="100"
-                  :aria-valuenow="uploadProgress.percent"
-              >
-                <span :style="{ width: `${uploadProgress.percent}%` }"></span>
-              </div>
-              <span v-if="uploadProgress.detail" class="busy-stat" aria-live="polite">{{ uploadProgress.detail }}</span>
-              <span v-if="uploadProgress.warning" class="busy-warning" role="status">{{ uploadProgress.warning }}</span>
-              <div v-if="uploadAbort" class="busy-actions">
-                <button type="button" @click="cancelUpload">取消上传</button>
-              </div>
-            </div>
-
-            <div class="border-glow"></div>
-          </div>
-
-          <div v-if="resumableFile && !uploading" class="upload-resume" role="status">
-            <span>{{ resumeHint }}</span>
-            <button type="button" @click="resumeUpload">继续上传</button>
-            <button type="button" @click="discardResumableUpload">重新开始</button>
-          </div>
+          <MediaIntakePanel v-model:video-url="videoUrl" :uploading="uploading"
+              :upload-progress="uploadProgress" :upload-abort="uploadAbort"
+              :is-drag-over="isDragOver" :resumable-file="resumableFile" :resume-hint="resumeHint"
+              :saved-media="savedMedia" @file-change="handleFileChange" @drag-enter="handleDragEnter"
+              @drag-over="isDragOver = true" @drag-leave="handleDragLeave" @drop="handleDrop"
+              @import-url="handleUrlUpload" @cancel="cancelUpload" @resume="resumeUpload"
+              @discard="discardResumableUpload" @open-saved="intake.openSavedMedia" />
           <section v-if="importClues.length || importClueWarning" class="source-review" aria-label="导入结果核对">
             <h3>已保存或待核对的链接导入</h3>
             <p>结果不明时先核对已有视频。来源与时间仅供参考，请确认具体视频后继续。</p>
@@ -297,7 +215,7 @@
         <div ref="sidebarBody" class="sidebar-body">
           <div v-if="sidebar.type === 'ai'" class="video-evidence">
             <video
-                v-if="sidebar.playbackUrl"
+                v-if="sidebar.visible && sidebar.playbackUrl"
                 ref="videoPlayer"
                 :src="sidebar.playbackUrl"
                 controls
@@ -376,7 +294,7 @@
             </button>
           </div>
 
-          <div v-else-if="sidebar.loading" class="agent-running">
+          <div v-else-if="sidebar.loading && !sidebar.content" class="agent-running">
             <div class="loading-state">
               <div class="quantum-loader small"></div>
               <p aria-live="polite">{{ loadingHeadline }}</p>
@@ -402,6 +320,12 @@
             <div v-if="sidebar.type === 'ai'">
               <p v-if="sidebar.error" class="inline-error" role="alert">{{ sidebar.error }}</p>
               <p v-if="sidebar.statusMessage" class="loading-hint" role="status">{{ sidebar.statusMessage }}</p>
+              <p v-if="sidebar.loading && sidebar.streamOffline" class="stream-offline" role="status">
+                连接中断，正在自动重连（第 {{ sidebar.streamRetry }} 次）
+              </p>
+              <p v-if="sidebar.loading && dispatchDeadlineLabel" class="loading-hint">
+                {{ dispatchDeadlineLabel }} 到期回查
+              </p>
               <div class="result-actions">
                 <button type="button" @click="startNewAnalysis">更换产物</button>
                 <button type="button" :disabled="!sidebar.content" @click="copyResult">复制结果</button>
@@ -465,7 +389,7 @@
                   </div>
                   <template v-else>
                     <ol><li v-for="task in sidebar.plan.tasks" :key="task">{{ task }}</li></ol>
-                    <button type="button" class="plan-edit-trigger" @click="startPlanEdit">调整计划</button>
+                    <button type="button" class="plan-edit-trigger" :disabled="sidebar.loading" @click="startPlanEdit">调整计划</button>
                   </template>
                 </div>
                 <div v-if="traceStages.length" class="agent-meta-block">
@@ -489,14 +413,14 @@
                     @keydown.ctrl.enter.prevent="submitFollowUp"
                     @keydown.meta.enter.prevent="submitFollowUp"
                 ></textarea>
-                <button :disabled="sidebar.followUpLoading || !sidebar.followUp.trim()" @click="submitFollowUp">
+                <button :disabled="sidebar.loading || sidebar.followUpLoading || !sidebar.followUp.trim()" @click="submitFollowUp">
                   {{ sidebar.followUpLoading ? '分析中' : '追问' }}
                 </button>
               </div>
               <div class="feedback-row">
                 <span>这个结果有帮助吗？</span>
-                <button :disabled="sidebar.feedbackLoading" :class="{ active: sidebar.feedback === 1 }" :aria-pressed="sidebar.feedback === 1" @click="sendFeedback(1)" title="有帮助">赞</button>
-                <button :disabled="sidebar.feedbackLoading" :class="{ active: sidebar.feedback === -1 }" :aria-pressed="sidebar.feedback === -1" @click="sendFeedback(-1)" title="需改进">踩</button>
+                <button :disabled="sidebar.loading || sidebar.feedbackLoading" :class="{ active: sidebar.feedback === 1 }" :aria-pressed="sidebar.feedback === 1" @click="sendFeedback(1)" title="有帮助">赞</button>
+                <button :disabled="sidebar.loading || sidebar.feedbackLoading" :class="{ active: sidebar.feedback === -1 }" :aria-pressed="sidebar.feedback === -1" @click="sendFeedback(-1)" title="需改进">踩</button>
               </div>
             </div>
             <div v-else class="text-content">
@@ -566,26 +490,19 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref, watch, onMounted, onUnmounted } from 'vue'
+import { computed, nextTick, ref, watch, onMounted, onBeforeUnmount, onUnmounted } from 'vue'
 import { API_BASE, apiRequest, captureAuthSession, clearAuthToken, hasAuthToken, setAuthToken } from './api'
-import { createImportJournal, needsImportReconciliation, sourceErrorText, sourceSummaryText } from '../../extension/lib/sourceImport.js'
-import {
-  forgetUploadProgress,
-  formatBytes,
-  formatDurationText,
-  hasUploadProgress,
-  uploadVideoInChunks,
-  validateVideoFile
-} from './chunkUpload'
+import { createImportJournal, sourceSummaryText } from '../../extension/lib/sourceImport.js'
 import { DEMO_ITEM } from './demoData'
 import { createTaskStreams } from './taskEvents'
 import { useAnalysisWorkspace } from './useAnalysisWorkspace'
+import { useMediaIntake } from './useMediaIntake'
+import { downloadMediaAudio, saveMediaBlob } from './mediaDownload'
+import MediaIntakePanel from './components/MediaIntakePanel.vue'
 
 // --- 变量定义 ---
 const DEMO_MODE = new URLSearchParams(window.location.search).has('demo')
 const MESSAGE_TIMEOUT_MS = 4000
-const file = ref(null)
-const videoUrl = ref('')
 const importClues = ref([])
 const importClueWarning = ref('')
 const reviewingImport = ref(null)
@@ -594,6 +511,10 @@ const candidateId = ref('')
 const candidateSource = ref(null)
 const sourceOverview = ref(null)
 const sourceBusy = ref(false)
+let sourceRequestVersion = 0
+let sourceOverviewMediaId = null
+const unavailableMedia = new Set()
+let downloadLifetime = new AbortController()
 let importJournal = null
 let importReviewVersion = 0
 const clueStorage = {
@@ -603,16 +524,10 @@ const clueStorage = {
 }
 const message = ref('')
 const messageIsError = ref(false)
-const uploading = ref(false)
-const uploadProgress = ref({ label: '准备上传', filename: '', percent: null, detail: '', warning: '' })
-const uploadAbort = ref(null)
-const resumableFile = ref(null)
-const resumableChunks = ref({ done: 0, total: 0 })
 const list = ref([])
 const listLoading = ref(false)
 const listError = ref('')
 let listRequestVersion = 0
-let uploadRequestVersion = 0
 let authRequestVersion = 0
 const searchQuery = ref('')
 const videoPlayer = ref(null)
@@ -662,7 +577,6 @@ const taskStreams = createTaskStreams({
 let dragDepth = 0
 let messageTimer = null
 let elapsedTimer = null
-let lastUploadProgress = {}
 let focusBeforeAuth = null
 let focusBeforeSidebar = null
 
@@ -752,31 +666,6 @@ const resetDragState = () => {
   isDragOver.value = false
 }
 
-/** 统一入口：登录、格式、体积三道校验全部在进入上传态之前完成。 */
-const startUpload = async (selectedFile, extraFileCount = 0) => {
-  if (uploading.value) {
-    showMsg('已有上传任务在进行，请等当前任务结束', true)
-    return
-  }
-  if (!currentUser.value) {
-    showMsg('⚠️ 权限受限：请先登录系统', true)
-    openAuthModal()
-    return
-  }
-  if (!selectedFile) return
-  const invalid = validateVideoFile(selectedFile)
-  if (invalid) {
-    showMsg(`⚠️ ${invalid}`, true)
-    return
-  }
-  if (extraFileCount > 0) {
-    showMsg(`一次只处理一个视频，已选择 ${selectedFile.name}，其余 ${extraFileCount} 个已忽略`)
-  }
-  file.value = selectedFile
-  videoUrl.value = ''
-  await uploadFile()
-}
-
 const handleFileChange = async (e) => {
   const selected = e.target.files
   await startUpload(selected?.[0], Math.max(0, (selected?.length || 0) - 1))
@@ -788,212 +677,6 @@ const handleDrop = async (e) => {
   const dropped = e.dataTransfer?.files
   if (!dropped?.length) return
   await startUpload(dropped[0], dropped.length - 1)
-}
-
-const buildUploadWarning = progress => {
-  if (progress.retryingCount) {
-    return `网络不稳定，正在重试 ${progress.retryingCount} 个分片（第 ${progress.retryAttempt}/${progress.retryMaxAttempts} 次）`
-  }
-  if (progress.resumedChunks) {
-    return `已续传：跳过 ${progress.resumedChunks} 个此前完成的分片`
-  }
-  return ''
-}
-
-const applyUploadProgress = progress => {
-  lastUploadProgress = progress
-  const merging = progress.phase === 'merging'
-  const detail = [`${formatBytes(progress.uploadedBytes)} / ${formatBytes(progress.totalBytes)}`]
-  detail.push(`分片 ${progress.completedChunks}/${progress.totalChunks}`)
-  if (!merging && progress.bytesPerSecond) {
-    detail.push(`${formatBytes(progress.bytesPerSecond)}/s`)
-    const eta = formatDurationText(progress.etaSeconds)
-    if (eta) detail.push(`剩余约 ${eta}`)
-  }
-  uploadProgress.value = {
-    label: merging ? '分片已全部送达，正在服务端合并' : '正在安全上传',
-    filename: file.value?.name || uploadProgress.value.filename,
-    percent: progress.percent,
-    detail: detail.join(' · '),
-    warning: buildUploadWarning(progress)
-  }
-}
-
-const rememberResumableUpload = target => {
-  if (!target || !hasUploadProgress(target, currentUser.value?.id)) {
-    resumableFile.value = null
-    return
-  }
-  resumableFile.value = target
-  resumableChunks.value = {
-    done: lastUploadProgress.completedChunks || 0,
-    total: lastUploadProgress.totalChunks || 0
-  }
-}
-
-const uploadFile = async () => {
-  const target = file.value
-  if (!target) return
-  if (DEMO_MODE) {
-    showMsg('演示模式：已模拟完成分片上传')
-    return
-  }
-
-  const controller = new AbortController()
-  const requestVersion = ++uploadRequestVersion
-  const isCurrentSession = captureAuthSession()
-  const isCurrentUpload = () => requestVersion === uploadRequestVersion && isCurrentSession()
-  uploadAbort.value = controller
-  uploading.value = true
-  resumableFile.value = null
-  lastUploadProgress = {}
-  const uploadUserId = currentUser.value?.id
-  uploadProgress.value = {
-    label: hasUploadProgress(target, uploadUserId) ? '正在核对已上传分片' : '准备分片上传',
-    filename: target.name,
-    percent: 0,
-    detail: `0 B / ${formatBytes(target.size)}`,
-    warning: ''
-  }
-
-  try {
-    const uploadedMedia = await uploadVideoInChunks(target, progress => {
-      if (isCurrentUpload()) applyUploadProgress(progress)
-    }, controller.signal, uploadUserId)
-    if (!isCurrentUpload()) return
-    resumableFile.value = null
-    showMsg(`✅ ${target.name} 上传完成`)
-    await fetchList({ notify: true })
-    if (!isCurrentUpload()) return
-    openAgent(uploadedMedia)
-  } catch (error) {
-    if (!isCurrentUpload()) return
-    rememberResumableUpload(target)
-    if (error?.aborted) {
-      showMsg('上传已取消，进度已保留，可点“继续上传”接着传')
-      return
-    }
-    console.error(error)
-    showMsg(
-      resumableFile.value
-        ? `❌ 上传中断：${error.message}（进度已保留，可继续上传）`
-        : `❌ 上传失败：${error.message}`,
-      true
-    )
-  } finally {
-    if (isCurrentUpload()) {
-      uploading.value = false
-      uploadAbort.value = null
-      file.value = null
-    }
-  }
-}
-
-const cancelUpload = () => {
-  if (!uploadAbort.value) return
-  uploadProgress.value = { ...uploadProgress.value, label: '正在取消上传', warning: '' }
-  uploadAbort.value.abort()
-}
-
-const resumeUpload = async () => {
-  const target = resumableFile.value
-  if (!target || uploading.value) return
-  file.value = target
-  await uploadFile()
-}
-
-const discardResumableUpload = () => {
-  forgetUploadProgress(resumableFile.value, currentUser.value?.id)
-  resumableFile.value = null
-  resumableChunks.value = { done: 0, total: 0 }
-  showMsg('已清除保留的上传进度，下次将从头开始')
-}
-
-const handleUrlUpload = async () => {
-  const normalizedUrl = videoUrl.value.trim()
-  if (!normalizedUrl) return
-  if (uploading.value) {
-    showMsg('已有上传任务在进行，请等当前任务结束', true)
-    return
-  }
-  if (DEMO_MODE) {
-    videoUrl.value = ''
-    showMsg('演示模式：已模拟完成链接解析')
-    return
-  }
-
-  if (!currentUser.value) {
-    showMsg('⚠️ 权限受限：请先登录系统', true)
-    openAuthModal()
-    return
-  }
-
-  let parsedUrl
-  try {
-    parsedUrl = new URL(normalizedUrl)
-  } catch {
-    parsedUrl = null
-  }
-  if (!parsedUrl || !['http:', 'https:'].includes(parsedUrl.protocol)) {
-    showMsg('⚠️ 请输入合法的 http/https 链接', true)
-    return
-  }
-
-  uploading.value = true
-  const requestVersion = ++uploadRequestVersion
-  const isCurrentSession = captureAuthSession()
-  const isCurrentUpload = () => requestVersion === uploadRequestVersion && isCurrentSession()
-  uploadProgress.value = {
-    label: '正在解析视频链接',
-    filename: parsedUrl.hostname,
-    percent: null,
-    detail: '服务端正在拉取源视频，时长取决于源站速度',
-    warning: ''
-  }
-  messageIsError.value = false
-  message.value = '正在解析链接并极速下载 (低码率模式)...'
-
-  const formData = new FormData()
-  formData.append('url', normalizedUrl)
-  const journal = importJournal || await loadImportClues()
-  const clue = await journal.add(normalizedUrl)
-  await refreshImportClues(journal)
-
-  try {
-    if (!isCurrentUpload()) return
-    const res = await apiRequest('/media/upload-url', {
-      method: 'POST',
-      body: formData
-    })
-    if (!res.ok) {
-      const error = new Error(await res.text())
-      Object.assign(error, { status: res.status, ...(await res.json().catch(() => null)) })
-      throw error
-    }
-    const uploadedMedia = await res.json()
-    if (!isCurrentUpload()) return
-    if (!uploadedMedia?.id) throw new Error('导入响应未包含媒体 ID，结果待核对')
-    await journal.patch(clue.id, { state: 'SAVED', mediaId: uploadedMedia.id })
-    if (!isCurrentUpload()) return
-    await refreshImportClues(journal)
-
-    showMsg('✅ 链接资源已入库')
-    videoUrl.value = ''
-    await fetchList({ notify: true })
-    if (!isCurrentUpload()) return
-    openAgent(uploadedMedia)
-  } catch (error) {
-    if (!isCurrentUpload()) return
-    if (needsImportReconciliation(error)) {
-      showMsg('导入结果待核对，请核对已有视频后再决定下一步；系统不会自动再次导入。', true)
-    } else {
-      await journal.remove(clue.id)
-      await refreshImportClues(journal)
-      showMsg(sourceErrorText(error), true)
-    }
-  } finally {
-    if (isCurrentUpload()) uploading.value = false
-  }
 }
 
 const refreshImportClues = async journal => {
@@ -1080,6 +763,7 @@ const confirmImportCandidate = async () => {
     await journal.patch(clue.id, { state: 'SAVED', mediaId: item.id })
     if (!current() || review !== importReviewVersion) return
     await refreshImportClues(journal)
+    if (!current() || review !== importReviewVersion) return
     openAgent(item)
     reviewingImport.value = null
     candidateSource.value = null
@@ -1092,7 +776,10 @@ const confirmImportCandidate = async () => {
 }
 
 const showMediaSource = async item => {
-  const current = captureAuthSession()
+  const session = captureAuthSession()
+  const requestVersion = ++sourceRequestVersion
+  const current = () => session() && requestVersion === sourceRequestVersion && !unavailableMedia.has(String(item.id))
+  sourceOverviewMediaId = item.id
   sourceOverview.value = null
   try {
     const source = await readMediaSource(item.id)
@@ -1140,7 +827,7 @@ const fetchList = async ({ notify = false } = {}) => {
     if (!res.ok) throw new Error('加载视频列表失败')
     const media = await res.json()
     if (!isCurrentRequest()) return null
-    list.value = media
+    list.value = media.filter(item => !unavailableMedia.has(String(item.id)))
   } catch (error) {
     if (!isCurrentRequest()) return null
     console.error(error)
@@ -1189,6 +876,7 @@ const {
   handlePlaybackError,
   resetWorkspace,
   discardMediaWorkspace,
+  captureSelection,
   formatPercent
 } = useAnalysisWorkspace({
   demoMode: DEMO_MODE,
@@ -1197,8 +885,23 @@ const {
   refreshMediaList: fetchList,
   findMediaItem: id => list.value.find(item => item.id === id),
   onAnswerAppended: () => scrollToLatestAnswer(),
-  workspacePersistence: workspaceStorage
+  workspacePersistence: workspaceStorage,
+  onMediaUnavailable: id => clearUnavailableMedia(id)
 })
+
+const intake = useMediaIntake({
+  demoMode: DEMO_MODE,
+  userId: () => currentUser.value?.id,
+  showMessage: showMsg,
+  requestLogin: () => openAuthModal(),
+  refreshMediaList: fetchList,
+  getImportJournal: () => importJournal || loadImportClues(),
+  refreshImportClues,
+  openMedia: openAgent,
+  captureNavigation: captureSelection
+})
+const { videoUrl, uploading, uploadProgress, uploadAbort, resumableFile, resumableChunks, savedMedia,
+  startUpload, handleUrlUpload, cancelUpload, resumeUpload, discardResumableUpload } = intake
 
 const restoreWorkspaceSelection = async mediaItems => {
   if (mediaItems === null) return
@@ -1256,7 +959,10 @@ const seekVideo = seconds => {
     return
   }
   if (player.readyState === 0) {
-    player.addEventListener('loadedmetadata', () => seekVideo(seconds), { once: true })
+    const isCurrent = captureSelection()
+    player.addEventListener('loadedmetadata', () => {
+      if (isCurrent() && sidebar.value.visible && videoPlayer.value === player) seekVideo(seconds)
+    }, { once: true })
     return
   }
   const duration = player.duration
@@ -1362,16 +1068,37 @@ const downloadResult = () => {
   const blob = new Blob([content], {
     type: isMarkdown ? 'text/markdown;charset=utf-8' : 'text/plain;charset=utf-8'
   })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = `${resultFileBaseName()}.${isMarkdown ? 'md' : 'txt'}`
-  document.body.appendChild(link)
-  link.click()
-  document.body.removeChild(link)
-  // 立刻 revoke 在部分浏览器会导致下载拿不到内容，延后一拍更稳。
-  setTimeout(() => URL.revokeObjectURL(url), 0)
-  showMsg(`已导出 ${link.download}`)
+  const filename = `${resultFileBaseName()}.${isMarkdown ? 'md' : 'txt'}`
+  saveMediaBlob(blob, filename)
+  showMsg(`已导出 ${filename}`)
+}
+
+const clearUnavailableMedia = async id => {
+  const isCurrentSession = captureAuthSession()
+  unavailableMedia.add(String(id))
+  list.value = list.value.filter(item => String(item.id) !== String(id))
+  discardMediaWorkspace(id)
+  intake.discardMedia(id)
+  if (String(sourceOverviewMediaId) === String(id)) {
+    sourceRequestVersion += 1
+    sourceOverview.value = null
+  }
+  importCandidates.value = importCandidates.value.filter(value => String(value.id) !== String(id))
+  if (String(candidateId.value) === String(id)) {
+    importReviewVersion += 1
+    candidateId.value = ''
+    candidateSource.value = null
+    sourceBusy.value = false
+  }
+  const journal = importJournal
+  if (!journal) return
+  const { records } = await journal.list()
+  if (!isCurrentSession() || journal !== importJournal) return
+  for (const clue of records.filter(value => String(value.mediaId) === String(id))) {
+    await journal.remove(clue.id)
+    if (!isCurrentSession() || journal !== importJournal) return
+  }
+  await refreshImportClues(journal)
 }
 
 const deleteItem = async (item) => {
@@ -1394,11 +1121,8 @@ const deleteItem = async (item) => {
     const text = await res.text()
     if (!isCurrentSession()) return
     if (res.ok) {
-      listRequestVersion += 1
-      listLoading.value = false
       showMsg(`已删除 ${item.filename}`)
-      list.value = list.value.filter(i => i.id !== item.id)
-      discardMediaWorkspace(item.id)
+      await clearUnavailableMedia(item.id)
     } else {
       showMsg('❌ ' + text, true)
     }
@@ -1422,26 +1146,18 @@ const downloadAudio = async (item) => {
     showMsg(`演示模式：${item.filename} 音频已准备`)
     return
   }
-  let fileName = item.filename || 'audio.mp3';
-  fileName = fileName.replace(/\.[^/.]+$/, "") + ".mp3";
+  const isCurrentSession = captureAuthSession()
+  const signal = downloadLifetime.signal
   try {
     showMsg('正在转码并下载...')
-    const res = await apiRequest(`/analysis/download?id=${item.id}`)
-    // 失败时后端返回的是 JSON 信封，api.js 会把 message 解包给 text()，
-    // 这里读出来向上抛，避免把“视频不存在 / 无权访问 / 转码失败”统一显示成同一句话。
-    if (!res.ok) throw new Error((await res.text()) || '请稍后重试')
-    const blob = await res.blob()
-    const downloadUrl = window.URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = downloadUrl
-    link.download = fileName
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-    window.URL.revokeObjectURL(downloadUrl)
-    showMsg('✅ 下载完成')
+    const saved = await downloadMediaAudio(item, {
+      isCurrentSession, signal, isAvailable: id => !unavailableMedia.has(String(id))
+    })
+    if (saved && isCurrentSession() && !signal.aborted) showMsg('✅ 下载完成')
   } catch (e) {
-    showMsg('音频下载失败：' + (e?.message || '请稍后重试'), true)
+    if (isCurrentSession() && !signal.aborted && !unavailableMedia.has(String(item.id))) {
+      showMsg('音频下载失败：' + (e?.message || '请稍后重试'), true)
+    }
   }
 }
 
@@ -1533,10 +1249,13 @@ const handleAuth = async () => {
       setAuthToken(data.token)
       currentUser.value = data.userInfo
       localStorage.setItem('user', JSON.stringify(data.userInfo))
+      const isCurrentLogin = captureAuthSession()
       await loadImportClues()
+      if (!isCurrentLogin() || requestVersion !== authRequestVersion) return
       closeAuthModal()
       showMsg(`欢迎回来，${data.userInfo.nickname}`)
       const mediaItems = await fetchList({ notify: true })
+      if (!isCurrentLogin()) return
       await restoreWorkspaceSelection(mediaItems)
     } else {
       authMessage.value = '注册成功，账号密码已保留，直接点“立即登录”即可'
@@ -1554,6 +1273,12 @@ const handleAuth = async () => {
 }
 /** 退出与登录失效走同一套清理，避免两处漏掉不同的字段。 */
 const resetSessionState = () => {
+  sourceRequestVersion += 1
+  sourceOverviewMediaId = null
+  unavailableMedia.clear()
+  downloadLifetime.abort()
+  downloadLifetime = new AbortController()
+  intake.reset()
   importReviewVersion += 1
   const previousJournal = importJournal
   importJournal = null
@@ -1565,25 +1290,17 @@ const resetSessionState = () => {
   candidateSource.value = null
   sourceOverview.value = null
   sourceBusy.value = false
-  uploadRequestVersion += 1
   listRequestVersion += 1
   authRequestVersion += 1
   authLoading.value = false
   deletingId.value = null
   listLoading.value = false
   listError.value = ''
-  uploadAbort.value?.abort()
-  uploadAbort.value = null
   taskStreams.stopAll()
   resetWorkspace()
   currentUser.value = null
   list.value = []
   searchQuery.value = ''
-  videoUrl.value = ''
-  file.value = null
-  resumableFile.value = null
-  resumableChunks.value = { done: 0, total: 0 }
-  uploading.value = false
   localStorage.removeItem('user')
 }
 
@@ -1633,6 +1350,16 @@ watch(overlayOpen, open => {
   document.body.classList.toggle('overlay-open', open)
 })
 
+const releaseVideoPlayer = player => {
+  if (!player) return
+  player.pause()
+  player.removeAttribute('src')
+  player.load()
+}
+watch(videoPlayer, (player, previous) => {
+  if (previous !== player) releaseVideoPlayer(previous)
+})
+
 watch(() => sidebar.value.visible, async visible => {
   if (visible) {
     focusBeforeSidebar = document.activeElement
@@ -1679,8 +1406,11 @@ onMounted(() => {
   fetchList({ notify: Boolean(currentUser.value) }).then(restoreWorkspaceSelection)
   if (currentUser.value) loadImportClues()
 })
+onBeforeUnmount(() => releaseVideoPlayer(videoPlayer.value))
 onUnmounted(() => {
-  uploadRequestVersion += 1
+  sourceRequestVersion += 1
+  downloadLifetime.abort()
+  intake.reset()
   listRequestVersion += 1
   authRequestVersion += 1
   resetWorkspace()
@@ -1692,7 +1422,6 @@ onUnmounted(() => {
   window.removeEventListener('beforeunload', handleBeforeUnload)
   clearTimeout(messageTimer)
   clearInterval(elapsedTimer)
-  uploadAbort.value?.abort()
   document.body.classList.remove('overlay-open')
   taskStreams.stopAll()
 })
