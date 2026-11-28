@@ -101,6 +101,18 @@ def used_bytes():
     return total
 
 
+def chmod_preserving_owner(path, mode):
+    owner = path.stat()
+    if os.geteuid() == 0 and owner.st_uid != 0:
+        os.chown(path, 0, 0)
+        try:
+            os.chmod(path, mode)
+        finally:
+            os.chown(path, owner.st_uid, owner.st_gid)
+        return
+    os.chmod(path, mode)
+
+
 def allow_task_traversal(task=pathlib.Path("/task")):
     if task.is_symlink() or not task.is_dir():
         raise ValueError("invalid task directory")
@@ -108,12 +120,12 @@ def allow_task_traversal(task=pathlib.Path("/task")):
     # worker 只需要穿过任务根访问自己的 0700 scratch，任务根的 group/other 保持不可写。
     traversal_mode = (original_mode & 0o700) | 0o511
     if traversal_mode != original_mode:
-        os.chmod(task, traversal_mode)
+        chmod_preserving_owner(task, traversal_mode)
     return original_mode
 
 
 def restore_task_mode(task, original_mode):
-    os.chmod(task, original_mode)
+    chmod_preserving_owner(task, original_mode)
 
 
 def prepare_task_scratch(task=pathlib.Path("/task"), worker_uid=WORKER_UID):
@@ -129,8 +141,8 @@ def prepare_task_scratch(task=pathlib.Path("/task"), worker_uid=WORKER_UID):
             if child.is_symlink() or not child.is_file():
                 raise ValueError("unexpected task scratch entry")
             child.unlink()
+    chmod_preserving_owner(scratch, 0o700)
     os.chown(scratch, worker_uid, worker_uid)
-    os.chmod(scratch, 0o700)
     return scratch
 
 
@@ -147,13 +159,13 @@ def restore_task_scratch(scratch, owner_uid, owner_gid):
             with os.scandir(path) as children:
                 for child in children:
                     restore(path / child.name)
+            chmod_preserving_owner(path, 0o700)
             os.chown(path, owner_uid, owner_gid)
-            os.chmod(path, 0o700)
             return
         if not stat.S_ISREG(entry.st_mode):
             raise ValueError("unexpected task scratch entry")
+        chmod_preserving_owner(path, 0o600)
         os.chown(path, owner_uid, owner_gid)
-        os.chmod(path, 0o600)
 
     restore(scratch)
 
@@ -181,8 +193,8 @@ def publish_download(scratch, filename, maximum, task_maximum, task=pathlib.Path
     if used_bytes() > task_maximum:
         raise ValueError("task budget")
     os.replace(final, target)
+    chmod_preserving_owner(target, 0o600)
     os.chown(target, owner.st_uid, owner.st_gid)
-    os.chmod(target, 0o600)
     if target.is_symlink() or not target.is_file() or target.stat().st_size > maximum:
         raise ValueError("invalid published file")
     return {"ok": True, "file": filename}
