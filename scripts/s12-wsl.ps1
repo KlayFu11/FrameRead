@@ -81,7 +81,7 @@ try {
                     $temporaryState = "$state.$([guid]::NewGuid().ToString('N')).tmp"
                     @{ pid = $holder.Id; startedUtcTicks = $holder.StartTime.ToUniversalTime().Ticks.ToString(); executable = $wsl } |
                         ConvertTo-Json | Set-Content -LiteralPath $temporaryState -Encoding utf8
-                    if (Test-Path -LiteralPath $state) { [IO.File]::Replace($temporaryState, $state, $null) }
+                    if (Test-Path -LiteralPath $state) { [IO.File]::Replace($temporaryState, $state, [NullString]::Value) }
                     else { [IO.File]::Move($temporaryState, $state) }
                     if (-not (Get-OwnedHolder)) { throw 'The WSL holder identity could not be verified' }
                 } catch {

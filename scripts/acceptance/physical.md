@@ -26,7 +26,7 @@ python3 scripts/acceptance/physical.py runtime/s12/physical-RUN_ID --engine-id E
 - `merge`：实际生产 worker 下载两个小轨道并经 yt-dlp `Merger` 调用生产 FFmpeg 包装器；核对完成 hook、ffprobe、工作区和导出文件摘要，以及交接结果保留业务层必需的来源 `metadata.id`。这不是 2 GiB 合并证据。
 - `maximum-merge`：生成接近 2 GiB、合并后仍保留的实际 H.264 数据包轨道，分轨全部下载并由生产 Merger 合并；核对实体分配、传输和输出摘要、音视频流及固定上限。原点内容为受控编码数据，不能据此推导真实长视频解码复杂度。
 - `progressive`：合法小 MP4 后接显式 `free` box，总长恰好 2 GiB。服务器逐块发送全部实体字节，下载器真实 Range 下载，ffprobe 核验实际视频流；核对 origin 生成内容、工作区与导出摘要，以及 `st_blocks` 物理分配。填充不模拟长视频编码复杂度。
-- `oversize`：声明 2 GiB + 1 的同类 MP4，受控原点以非 Range 响应提供完整 `Content-Length`。必须观察到固定 yt-dlp `HttpFD.real_download.download` 原生体积拒绝分支及其实际 `data_len`、`max_data_len` 和源码摘要，且不导出；普通连接失败或 `MEDIA_DOWNLOAD_FAILED` 本身不能计为门禁通过。不能把提前拒绝写成完整超限文件已经传输。原样保留实际 `reason`、`failureType` 和 origin 发送计数，不预设其一定为 `MEDIA_TOO_LARGE`。
+- `oversize`：声明 2 GiB + 1 的同类 MP4，受控原点以非 Range 响应提供完整 `Content-Length`。必须观察到固定 yt-dlp `HttpFD.real_download.download` 原生体积拒绝分支及其实际 `data_len`、`max_data_len` 和源码摘要，且不导出。最终签收同时要求 `MEDIA_TOO_LARGE` 与原生拒绝证明，普通连接失败或 `MEDIA_DOWNLOAD_FAILED` 不计通过。不能把提前拒绝写成完整超限文件已经传输。原样保留实际 `reason`、`failureType` 和 origin 发送计数，历史通用错误不能升级为通过。
 - `task`：由明确替换的故障 worker 使用真实 `BoundedYoutubeDL.urlopen` 分块实传，向 `/work` 和磁盘任务 scratch `/task/work` 各写约 3 GiB，四个文件均不超过 2 GiB。包含现存请求等开销后精确达到 6 GiB，核对每个文件物理分配及内容摘要，保持进程存活并确认没有被拒绝；随后向 `/task/work` 磁盘文件真实追加 1 字节，验证生产 supervisor 返回 `SOURCE_FETCH_UNAVAILABLE` 并停止。此例不是生产平台提取、下载或合并流程的完整任务。
 
 任务超限后 worker 持续存活，不设自行报错退出的计时器。若生产任务监控没有终止它，生产截止得到的 `SOURCE_TIMEOUT` 或验收侧 timeout 必须判失败，不能当作预算门禁通过。

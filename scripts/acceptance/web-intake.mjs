@@ -4,6 +4,14 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { basename, resolve } from 'node:path'
 import { chromium } from 'playwright'
 
+if (process.env.PLAYWRIGHT_CDP_URL) {
+  try {
+    const endpoint = new URL(process.env.PLAYWRIGHT_CDP_URL)
+    assert.ok(['http:', 'ws:'].includes(endpoint.protocol) && endpoint.hostname === '127.0.0.1'
+      && !endpoint.username && !endpoint.password && !endpoint.search && !endpoint.hash)
+  } catch { throw new Error('Use a task-owned loopback CDP endpoint') }
+}
+
 const [video, outputDirectory, action, ...extra] = process.argv.slice(2)
 if (!video || !outputDirectory || (action && action !== '--analyze') || extra.length) {
   throw new Error('Usage: node scripts/acceptance/web-intake.mjs VIDEO NEW_OUTPUT_DIRECTORY [--analyze]')
@@ -15,12 +23,18 @@ const account = { username: `s12ui${randomBytes(6).toString('hex')}`, password: 
 await writeFile(resolve(output, 'private-account.json'), JSON.stringify(account), { mode: 0o600 })
 const evidence = { passed: false, boundary: analyze ? 'actual local upload, manual analysis submission and scoped report' : 'actual registration, login, local chunk upload and playback; no model operation',
   requests: [], blockedModelPaths: [], checks: [], errors: [] }
-const browser = await chromium.launch({ headless: true,
-  ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {}) })
+const browser = process.env.PLAYWRIGHT_CDP_URL
+  ? await chromium.connectOverCDP(process.env.PLAYWRIGHT_CDP_URL)
+  : await chromium.launch({ headless: true,
+    ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {}) })
 let failure
 let allowSubmission = false
 try {
-const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
+const page = process.env.PLAYWRIGHT_CDP_URL ? await browser.contexts()[0].newPage()
+  : await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' })
+await page.setViewportSize({ width: 1280, height: 900 })
+await page.emulateMedia({ reducedMotion: 'reduce' })
+await page.bringToFront()
 page.setDefaultTimeout(30000)
 page.on('pageerror', error => evidence.errors.push(error.message))
 page.on('request', request => {
@@ -36,7 +50,7 @@ await page.route('**/*', async route => {
     await route.abort('blockedbyclient')
   } else await route.continue()
 })
-  await page.goto('http://127.0.0.1:15173/')
+  await page.goto('http://127.0.0.1:15173/', { waitUntil: 'domcontentloaded' })
   await page.getByRole('button', { name: '登录 / 注册', exact: true }).click()
   await page.getByRole('button', { name: '去注册', exact: true }).click()
   await page.getByLabel('用户名', { exact: true }).fill(account.username)
@@ -49,7 +63,22 @@ await page.route('**/*', async route => {
   await page.getByRole('button', { name: '提交注册', exact: true }).click()
   await page.getByText('注册成功，账号密码已保留，直接点“立即登录”即可', { exact: true }).waitFor()
   const listEvent = page.waitForResponse(response => new URL(response.url()).pathname === '/media/list' && response.status() === 200)
-  await page.getByRole('button', { name: '立即登录', exact: true }).click()
+  const [loginResponse] = await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname === '/user/login' && response.request().method() === 'POST'),
+    page.getByRole('button', { name: '立即登录', exact: true }).click()
+  ])
+  const login = await loginResponse.json()
+  assert.equal(login.code, 0)
+  assert.equal(typeof login.data?.token, 'string')
+  // UI token 必须在独立 API 的受保护入口有效，不能只凭页面访问地址认定代理目标正确。
+  const dedicated = await page.request.get('http://127.0.0.1:19190/media/list', {
+    headers: { Authorization: `Bearer ${login.data.token}` }
+  })
+  assert.equal(dedicated.status(), 200)
+  const dedicatedList = await dedicated.json()
+  assert.equal(dedicatedList.code, 0)
+  assert.equal(dedicatedList.data.length, 0)
+  evidence.dedicatedApi = 'http://127.0.0.1:19190'
   const list = await (await listEvent).json()
   assert.equal(list.code, 0)
   assert.deepEqual(list.data, [])
@@ -81,7 +110,7 @@ await page.route('**/*', async route => {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
   await page.keyboard.press('Escape')
   assert.equal(await page.locator('video').count(), 0)
-  await page.reload()
+  await page.reload({ waitUntil: 'domcontentloaded' })
   await card.waitFor()
   await card.locator('.ai-core').click()
   await page.locator('video').waitFor()
@@ -149,6 +178,10 @@ await page.route('**/*', async route => {
   assert.deepEqual(evidence.errors, [])
   assert.deepEqual(evidence.blockedModelPaths, [])
   evidence.checks.push('explicit logout completes through the actual UI')
+  assert.ok(evidence.requests.filter(request => request.origin !== 'http://127.0.0.1:19000'
+    && /^\/(user|media|analysis|admin|health)(\/|$)/.test(request.path))
+    .every(request => ['http://127.0.0.1:15173', 'http://127.0.0.1:19190'].includes(request.origin)))
+  evidence.checks.push('UI credentials are accepted by the dedicated API and business requests use only its configured client origins')
   evidence.passed = true
 } catch (error) {
   failure = error

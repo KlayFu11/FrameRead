@@ -1,6 +1,6 @@
 # S11 已确认业务实施计划
 
-2026-11-27，基线 `11736a3`，在 `wincodex/docs-s11-web-design-alignment` 实施。范围依据 [S11 对齐](../s11-alignment.md) 与 [交付计划](../delivery-plan.md)。D1 尚未提供，本次实施已确认的业务职责与 Q2，A3-21 继续等待设计输入。
+2026-11-27，基线 `11736a3`，在 `wincodex/docs-s11-web-design-alignment` 实施。范围依据 [S11 对齐](../s11-alignment.md) 与 [交付计划](../delivery-plan.md)。本次实施已确认的业务职责与 Q2；用户已确认 D1/A3-21 后置，不阻塞本次功能工程交付。
 
 ## 契约与任务
 

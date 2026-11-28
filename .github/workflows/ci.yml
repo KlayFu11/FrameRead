@@ -20,12 +20,13 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_*.py'
           python3 -m py_compile scripts/acceptance/api.py scripts/acceptance/prepare_env.py scripts/acceptance/resources.py
           python3 -m py_compile scripts/acceptance/configure_bilibili.py scripts/acceptance/platform_acceptance.py scripts/acceptance/modes.py
-          python3 -m py_compile scripts/acceptance/resource_summary.py scripts/acceptance/reopen.py scripts/acceptance/followup.py
+          python3 -m py_compile scripts/acceptance/resource_summary.py scripts/acceptance/reopen.py scripts/acceptance/followup.py scripts/acceptance/reuse.py
           python3 -m py_compile scripts/acceptance/physical.py scripts/source-runtime/fixtures/physical_worker.py scripts/source-runtime/fixtures/physical_origin.py
           python3 scripts/acceptance/physical.py --self-test
           node --check scripts/acceptance/web.mjs
           node --check scripts/acceptance/web-intake.mjs
           node --check scripts/acceptance/mv3.mjs
+          node --check scripts/acceptance/mv3-timestamp.mjs
 
   backend:
     runs-on: ubuntu-latest
