@@ -40,7 +40,7 @@ import static org.junit.jupiter.api.Assertions.*;
 public class UrlImportProcessRecoveryTest {
     private static final long USER = 9000041L;
     private static final byte[] PAYLOAD = {11, 22, 33, 44, 55};
-    private static final String ENDPOINT = "http://127.0.0.1:9000";
+    private static final String ENDPOINT = System.getenv().getOrDefault("MINIO_ENDPOINT", "http://127.0.0.1:9000");
     @TempDir Path temporary;
     private final String host = "s3-process-" + UUID.randomUUID();
     private final List<Process> processes = new ArrayList<>();
@@ -64,11 +64,17 @@ public class UrlImportProcessRecoveryTest {
         try (var fixture = new Fixture(temporary, host)) {
             var before = fixture.store.read(id);
             assertEquals(owner.pid(), before.ledger.ownerPid);
+            ProcessIdentity.forPid(owner.pid()).ifPresent(identity -> {
+                assertEquals(identity.bootId(), before.ledger.ownerBootId);
+                assertEquals(identity.startTicks(), before.ledger.ownerStartTicks);
+            });
             assertFalse(before.ledger.treeStopped);
             assertTrue(Files.exists(fixture.store.directory(before).resolve("partial.bin")));
             fixture.cleanup.cleanupNow(id);
             var alive = fixture.store.read(id);
-            assertEquals("PHYSICAL_EXECUTION_UNSETTLED", alive.ledger.localReason);
+            assertEquals("PHYSICAL_EXECUTION_UNSETTLED", alive.ledger.localReason,
+                    "state=" + alive.state + ", deadline=" + alive.deadline + ", now=" + System.currentTimeMillis()
+                            + ", localNext=" + alive.ledger.localNext + ", claimUntil=" + alive.ledger.claimUntil);
             assertFalse(alive.ledger.localDone);
             assertNotNull(alive.slot);
             assertThrows(BusinessException.class, () -> fixture.store.begin(USER));
@@ -195,7 +201,14 @@ public class UrlImportProcessRecoveryTest {
         Path ready = temporary.resolve(mode + ".ready");
         long deadline = System.nanoTime() + Duration.ofSeconds(45).toNanos();
         while (!Files.exists(ready) && process.isAlive() && System.nanoTime() < deadline) Thread.sleep(50);
-        assertTrue(Files.exists(ready), "Child did not become ready; inspect " + temporary.resolve(mode + ".log"));
+        Path log = temporary.resolve(mode + ".log");
+        if (!Files.exists(ready) && Files.exists(log)) {
+            // JUnit 会回收临时目录；失败诊断必须在回收后仍可核查。
+            Path retained = Path.of("target", "process-recovery-failures", temporary.getFileName().toString());
+            Files.createDirectories(retained);
+            log = Files.copy(log, retained.resolve(mode + ".log"));
+        }
+        assertTrue(Files.exists(ready), "Child did not become ready; inspect " + log);
         return Files.readString(ready).strip();
     }
 
@@ -227,8 +240,8 @@ public class UrlImportProcessRecoveryTest {
                 Files.write(fixture.store.directory(row).resolve("partial.bin"), PAYLOAD);
                 if (mode.equals("prepare-tree")) {
                     fixture.store.fetchStarted(id);
-                    fixture.jdbc.update("UPDATE url_import_preparations SET deadline=? WHERE id=?",
-                            System.currentTimeMillis() - 1, id);
+                    // 明确构造过期夹具，避免跨 JVM 墙钟微小回拨让 1ms 截止重新变成未来。
+                    fixture.jdbc.update("UPDATE url_import_preparations SET deadline=? WHERE id=?", 0L, id);
                 } else {
                     fixture.store.objectStarted(id);
                     fixture.client.putObject(PutObjectArgs.builder().bucket(bucket()).object(row.objectKey)

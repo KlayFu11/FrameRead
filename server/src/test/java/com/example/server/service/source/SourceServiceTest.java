@@ -162,6 +162,89 @@ class SourceServiceTest {
     }
 
     @Test
+    void expandedBilibiliShortLinkSelectsTheConfirmedDefaultFirstPart() throws Exception {
+        java.util.List<String> requests = new java.util.ArrayList<>();
+        SourceHttp http = (uri, deadline) -> {
+            requests.add(uri.toString());
+            if (uri.getHost().equals("b23.tv")) {
+                return new SourceHttp.Reply(java.net.URI.create("https://www.bilibili.com/video/BV1xx411c7mD?t=7"), 200, new byte[0]);
+            }
+            assertEquals("https://api.bilibili.com/x/web-interface/view?bvid=BV1xx411c7mD", uri.toString());
+            return new SourceHttp.Reply(uri, 200,
+                    "{\"code\":0,\"data\":{\"bvid\":\"BV1xx411c7mD\",\"pages\":[{\"page\":1,\"cid\":101,\"part\":\"First part\",\"duration\":30},{\"page\":2,\"cid\":202}]}}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        };
+        SourceExecutor tool = new NeverRun() {
+            @Override public JsonNode inspect(String url, Path target, Instant deadline) {
+                assertEquals("https://www.bilibili.com/video/BV1xx411c7mD?p=1", url);
+                return json.createObjectNode().put("id", "BV1xx411c7mD_p1").put("cid", 101)
+                        .put("webpage_url", url);
+            }
+        };
+        ResolvedSource source = new SourceService(new SourceProperties(), http, tool).resolve(
+                "https://b23.tv/controlled-example", directory, Instant.now().plusSeconds(30));
+        assertEquals(java.util.List.of("https://b23.tv/controlled-example",
+                "https://api.bilibili.com/x/web-interface/view?bvid=BV1xx411c7mD"), requests);
+        assertEquals("BILIBILI", source.identity().sourceType());
+        assertEquals("BV1xx411c7mD", source.identity().videoId());
+        assertEquals(1, source.identity().part());
+        assertEquals("101", source.identity().memberId());
+        assertEquals("First part", source.identity().title());
+        assertEquals("https://www.bilibili.com/video/BV1xx411c7mD?p=1", source.downloadUrl());
+    }
+
+    @Test
+    void youtubeWatchAndShortsIgnoreListAndTimeForTheFullSelectedVideoDownload() throws Exception {
+        Path file = Files.write(directory.resolve("video.mp4"), new byte[]{1, 2, 3});
+        SourceExecutor tool = new NeverRun() {
+            @Override public JsonNode inspect(String url, Path target, Instant deadline) {
+                assertEquals("https://www.youtube.com/watch?v=BaW_jenozKc", url);
+                return json.createObjectNode().put("id", "BaW_jenozKc").put("duration", 100.0);
+            }
+            @Override public ToolDownload download(String url, Path target, Instant deadline) {
+                assertEquals("https://www.youtube.com/watch?v=BaW_jenozKc", url);
+                return new ToolDownload(file, json.createObjectNode().put("id", "BaW_jenozKc"));
+            }
+        };
+        SourceService service = new SourceService(new SourceProperties(), null, tool);
+        for (String input : java.util.List.of(
+                "https://www.youtube.com/watch?v=BaW_jenozKc&list=PLcontrolled&t=8&start=8&end=9",
+                "https://www.youtube.com/shorts/BaW_jenozKc?list=PLcontrolled&t=8&start=8&end=9")) {
+            ResolvedSource source = service.resolve(input, directory, Instant.now().plusSeconds(30));
+            assertEquals("BaW_jenozKc", source.identity().videoId());
+            assertEquals("BaW_jenozKc", source.identity().memberId());
+            assertEquals(100.0, source.identity().durationSeconds());
+            assertEquals(true, source.identity().inputRedacted());
+            assertEquals(file, service.download(source, directory, Instant.now().plusSeconds(30)).file());
+        }
+    }
+
+    @Test
+    void channelAndCollectionInputsAreRejectedBeforeAnyToolRuns() {
+        SourceService service = new SourceService(new SourceProperties(), null, new NeverRun());
+        for (String input : java.util.List.of("https://www.youtube.com/@controlled-channel",
+                "https://www.youtube.com/channel/UCcontrolled",
+                "https://www.bilibili.com/medialist/play/123?business=space_series")) {
+            SourceException failure = assertThrows(SourceException.class,
+                    () -> service.resolve(input, directory, Instant.now().plusSeconds(30)), input);
+            assertEquals("NOT_SINGLE_VIDEO", failure.reason(), input);
+            assertEquals("INPUT", failure.stage(), input);
+        }
+    }
+
+    @Test
+    void anUnexpandedBilibiliShortLinkIsRejectedBeforeAnyToolRuns() {
+        SourceHttp http = (uri, deadline) -> {
+            assertEquals("https://b23.tv/unexpanded-example", uri.toString());
+            return new SourceHttp.Reply(uri, 200, new byte[0]);
+        };
+        SourceException failure = assertThrows(SourceException.class,
+                () -> new SourceService(new SourceProperties(), http, new NeverRun()).resolve(
+                        "https://b23.tv/unexpanded-example", directory, Instant.now().plusSeconds(30)));
+        assertEquals("INVALID_SHORT_LINK_TARGET", failure.reason());
+        assertEquals("RESOLUTION", failure.stage());
+    }
+
+    @Test
     void aDownloadedFileCannotEscapeTheTaskDirectory() throws Exception {
         Path outside = Files.createTempFile("frameread-outside-", ".mp4");
         try {

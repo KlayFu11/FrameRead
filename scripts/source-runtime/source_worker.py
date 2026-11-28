@@ -1,3 +1,4 @@
+import errno
 import json
 import ipaddress
 import os
@@ -9,6 +10,20 @@ import time
 
 import yt_dlp
 from http_budget import BoundedYoutubeDL
+
+
+class MediaTooLargeError(ValueError):
+    pass
+
+
+def selected_size_exceeds(info, maximum):
+    selected = [info]
+    for key in ("requested_downloads", "requested_formats"):
+        entries = info.get(key)
+        if isinstance(entries, list):
+            selected.extend(item for item in entries if isinstance(item, dict))
+    # 候选 formats 和 filesize_approx 不代表已选择文件的确切体积。
+    return any(type(item.get("filesize")) is int and item["filesize"] > maximum for item in selected)
 
 
 def validate_video(path, deadline):
@@ -65,10 +80,22 @@ def probe():
             "measurements": measurements, "dnsDiagnostic": dns_diagnostic}
 
 
+def resolve_scratch(request):
+    scratch = pathlib.Path(request.get("scratchDirectory", "/work"))
+    if scratch == pathlib.Path("/work"):
+        return scratch
+    if (scratch == pathlib.Path("/task/work") and scratch.is_dir()
+            and not scratch.is_symlink() and scratch.stat().st_uid == os.getuid()
+            and not scratch.stat().st_mode & 0o077):
+        return scratch
+    raise ValueError("unsupported scratch directory")
+
+
 def main():
     request = json.loads(pathlib.Path("/work/request.json").read_text(encoding="utf-8"))
     mode = request["mode"]
     os.chdir("/work")
+    scratch = resolve_scratch(request)
     if mode == "probe":
         pathlib.Path("/work/worker-result.json").write_text(json.dumps(probe()), encoding="utf-8")
         return
@@ -90,8 +117,8 @@ def main():
         "max_filesize": request["finalMaxBytes"],
         "format": "bv*[vcodec^=avc1][ext=mp4][height<=1080]+ba[acodec^=mp4a][ext=m4a]/b[ext=mp4]/bestvideo+bestaudio/best",
         "merge_output_format": "mp4",
-        "outtmpl": "/work/video.%(ext)s",
-        "paths": {"home": "/work", "temp": "/work"},
+        "outtmpl": str(scratch / "video.%(ext)s"),
+        "paths": {"home": str(scratch), "temp": str(scratch)},
         "overwrites": True,
         "continuedl": False,
         "js_runtimes": {"node": {}},
@@ -102,7 +129,8 @@ def main():
         "writeautomaticsub": False,
         "listsubtitles": mode == "inspect-subtitles",
     }
-    result = {"ok": False, "reason": "MEDIA_DOWNLOAD_FAILED" if mode == "download" else "SOURCE_RESOLUTION_FAILED"}
+    default_reason = "MEDIA_DOWNLOAD_FAILED" if mode == "download" else "SOURCE_RESOLUTION_FAILED"
+    result = {"ok": False, "reason": default_reason}
     try:
         with BoundedYoutubeDL(options, http_seconds=request["httpSeconds"]) as downloader:
             info = downloader.extract_info(request["url"], download=False)
@@ -111,6 +139,8 @@ def main():
             else:
                 if mode == "download":
                     info = downloader.process_ie_result(info, download=True)
+                    if selected_size_exceeds(info, request["finalMaxBytes"]):
+                        raise MediaTooLargeError("selected source file exceeded permitted size")
                 # 常规导入仅交接身份，不带出下载地址、HTTP 头或工具完整信息。
                 metadata = {key: info.get(key) for key in ("id", "webpage_url", "extractor_key", "title", "duration", "cid", "is_live")}
                 if mode == "inspect-subtitles":
@@ -129,21 +159,29 @@ def main():
                     raise ValueError("metadata budget")
                 result = {"ok": True, "metadata": metadata}
                 if mode == "download":
-                    files = [item for item in pathlib.Path("/work").glob("video.*") if item.suffix.lower() in {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v"} and item.is_file() and not item.is_symlink()]
+                    files = [item for item in scratch.glob("video.*") if item.suffix.lower() in {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v"} and item.is_file() and not item.is_symlink()]
                     if len(files) != 1:
                         raise ValueError("ambiguous final file")
+                    if files[0].stat().st_size > request["finalMaxBytes"]:
+                        raise MediaTooLargeError("final source file exceeded permitted size")
                     if not validate_video(files[0], request["deadline"] / 1000):
                         result = {"ok": False, "reason": "UNSUPPORTED_MEDIA_FORMAT"}
                     else:
                         result["file"] = files[0].name
     except Exception as failure:
-        result["failureType"] = type(failure).__name__
+        reason = default_reason
+        actual = failure
         # 工具文案不是稳定协议，未知错误不猜测平台限制。
-        if isinstance(failure, yt_dlp.utils.DownloadError) and isinstance(getattr(failure, "exc_info", None), tuple):
+        if (isinstance(failure, yt_dlp.utils.DownloadError)
+                and isinstance(getattr(failure, "exc_info", None), tuple) and len(failure.exc_info) > 1):
             actual = failure.exc_info[1]
-            if isinstance(actual, yt_dlp.utils.UnsupportedError):
-                result["reason"] = "UNSUPPORTED_SOURCE"
-        result["ok"] = False
+        if mode == "download" and (isinstance(failure, MediaTooLargeError)
+                                   or isinstance(actual, OSError) and actual.errno == errno.EFBIG):
+            reason = "MEDIA_TOO_LARGE"
+        elif isinstance(actual, yt_dlp.utils.UnsupportedError):
+            reason = "UNSUPPORTED_SOURCE"
+        # metadata 已投影成功不代表文件交接成功，失败结果必须重新带上稳定 reason。
+        result = {"ok": False, "reason": reason, "failureType": type(failure).__name__}
     pathlib.Path("/work/worker-result.json").write_text(json.dumps(result, ensure_ascii=False, allow_nan=False), encoding="utf-8")
 
 

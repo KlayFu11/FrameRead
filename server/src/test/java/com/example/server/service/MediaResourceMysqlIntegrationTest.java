@@ -54,8 +54,8 @@ class MediaResourceMysqlIntegrationTest {
 
     @Test
     void realLateObjectAndVectorWritesAreReclaimedWithoutTouchingAnotherMedia() throws Exception {
-        String endpoint = "http://127.0.0.1:9000";
-        String qdrantUrl = "http://127.0.0.1:6333";
+        String endpoint = System.getenv().getOrDefault("MINIO_ENDPOINT", "http://127.0.0.1:9000");
+        String qdrantUrl = System.getenv().getOrDefault("QDRANT_URL", "http://127.0.0.1:6333");
         String bucket = System.getenv().getOrDefault("MINIO_BUCKET", "media");
         String qdrantKey = System.getenv().getOrDefault("QDRANT_API_KEY", "");
         String collection = "s1_resource_test_" + UUID.randomUUID().toString().replace("-", "");

@@ -47,8 +47,13 @@ public class UrlImportStore {
         String id = UUID.randomUUID().toString();
         long deadline = System.currentTimeMillis() + properties.getTotalMs();
         Ledger ledger = new Ledger();
-        ledger.ownerPid = ProcessHandle.current().pid();
-        ledger.ownerStarted = ProcessHandle.current().info().startInstant().orElseThrow().toEpochMilli();
+        ProcessHandle owner = ProcessHandle.current();
+        ledger.ownerPid = owner.pid();
+        ledger.ownerStarted = owner.info().startInstant().orElseThrow().toEpochMilli();
+        ProcessIdentity.forPid(owner.pid()).ifPresent(identity -> {
+            ledger.ownerBootId = identity.bootId();
+            ledger.ownerStartTicks = identity.startTicks();
+        });
         for (int slot = 0; slot < properties.getHostSlots(); slot++) {
             try {
                 jdbc.update("INSERT INTO url_import_preparations(id,user_id,host_id,owner_instance,active_user_id," +
@@ -253,6 +258,8 @@ public class UrlImportStore {
         public int localAttempts, objectAttempts;
         public long localNext, objectNext, claimUntil;
         public long ownerPid, ownerStarted;
+        public long ownerStartTicks;
+        public String ownerBootId;
         public String claim, localReason, objectReason;
     }
 }

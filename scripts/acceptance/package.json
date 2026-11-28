@@ -1,0 +1,7 @@
+{
+  "name": "frameread-acceptance",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "dependencies": { "playwright": "1.62.1" }
+}

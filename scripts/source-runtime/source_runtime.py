@@ -3,8 +3,8 @@ import json
 import os
 import pathlib
 import resource
-import shutil
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -14,6 +14,7 @@ import time
 SPECIAL = ["0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
            "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "192.168.0.0/16",
            "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4"]
+WORKER_UID = 65534
 
 
 def run(arguments, **kwargs):
@@ -100,6 +101,105 @@ def used_bytes():
     return total
 
 
+def chmod_preserving_owner(path, mode):
+    owner = path.stat()
+    if os.geteuid() == 0 and owner.st_uid != 0:
+        os.chown(path, 0, 0)
+        try:
+            os.chmod(path, mode)
+        finally:
+            os.chown(path, owner.st_uid, owner.st_gid)
+        return
+    os.chmod(path, mode)
+
+
+def allow_task_traversal(task=pathlib.Path("/task")):
+    if task.is_symlink() or not task.is_dir():
+        raise ValueError("invalid task directory")
+    original_mode = task.stat().st_mode & 0o777
+    # worker 只需要穿过任务根访问自己的 0700 scratch，任务根的 group/other 保持不可写。
+    traversal_mode = (original_mode & 0o700) | 0o511
+    if traversal_mode != original_mode:
+        chmod_preserving_owner(task, traversal_mode)
+    return original_mode
+
+
+def restore_task_mode(task, original_mode):
+    chmod_preserving_owner(task, original_mode)
+
+
+def prepare_task_scratch(task=pathlib.Path("/task"), worker_uid=WORKER_UID):
+    scratch = task / "work"
+    if task.is_symlink() or not task.is_dir() or scratch.is_symlink():
+        raise ValueError("invalid task directory")
+    try:
+        scratch.mkdir(mode=0o700)
+    except FileExistsError:
+        if not scratch.is_dir():
+            raise ValueError("task scratch directory is not a directory")
+        for child in scratch.iterdir():
+            if child.is_symlink() or not child.is_file():
+                raise ValueError("unexpected task scratch entry")
+            child.unlink()
+    chmod_preserving_owner(scratch, 0o700)
+    os.chown(scratch, worker_uid, worker_uid)
+    return scratch
+
+
+def restore_task_scratch(scratch, owner_uid, owner_gid):
+    if scratch.is_symlink() or not scratch.is_dir():
+        raise ValueError("invalid task scratch directory")
+
+    def restore(path):
+        entry = path.lstat()
+        if stat.S_ISLNK(entry.st_mode):
+            os.chown(path, owner_uid, owner_gid, follow_symlinks=False)
+            return
+        if stat.S_ISDIR(entry.st_mode):
+            with os.scandir(path) as children:
+                for child in children:
+                    restore(path / child.name)
+            chmod_preserving_owner(path, 0o700)
+            os.chown(path, owner_uid, owner_gid)
+            return
+        if not stat.S_ISREG(entry.st_mode):
+            raise ValueError("unexpected task scratch entry")
+        chmod_preserving_owner(path, 0o600)
+        os.chown(path, owner_uid, owner_gid)
+
+    restore(scratch)
+
+
+def publish_download(scratch, filename, maximum, task_maximum, task=pathlib.Path("/task")):
+    if filename not in {"video.mp4", "video.mov", "video.mkv", "video.avi", "video.webm", "video.m4v"}:
+        raise ValueError("invalid final file")
+    final = scratch / filename
+    if final.is_symlink() or not final.is_file() or final.stat().st_size == 0:
+        raise ValueError("missing final file")
+    if final.stat().st_size > maximum:
+        return {"ok": False, "reason": "MEDIA_TOO_LARGE"}
+    # 合并时可能同时存在近 2 GiB 的输入和输出。先清理 scratch 中的中间分轨，
+    # 再把最终文件同文件系统原子移动到任务根目录，避免复制峰值超过 6 GiB。
+    for child in scratch.iterdir():
+        if child == final:
+            continue
+        if child.is_symlink() or not child.is_file():
+            raise ValueError("unexpected scratch entry")
+        child.unlink()
+    target = task / filename
+    if target.is_symlink() or target.exists():
+        raise ValueError("final task file already exists")
+    owner = task.stat()
+    if used_bytes() > task_maximum:
+        raise ValueError("task budget")
+    os.replace(final, target)
+    chmod_preserving_owner(target, 0o600)
+    os.chown(target, owner.st_uid, owner.st_gid)
+    if target.is_symlink() or not target.is_file() or target.stat().st_size > maximum:
+        raise ValueError("invalid published file")
+    return {"ok": True, "file": filename}
+
+
 def tool_limits(request):
     resource.setrlimit(resource.RLIMIT_FSIZE, (request["finalMaxBytes"], request["finalMaxBytes"]))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -155,6 +255,10 @@ def main():
     result = {"ok": False, "reason": "SOURCE_FETCH_UNAVAILABLE"}
     process = None
     phase = "request"
+    task_mode = None
+    task_owner = None
+    scratch = None
+    task = pathlib.Path("/task")
     try:
         request_path = pathlib.Path("/task/source-request.json")
         if request_path.stat().st_size > 65536:
@@ -166,6 +270,11 @@ def main():
         configure(request)
         phase = "worker"
         os.chmod("/work", 0o777)
+        task_stat = task.stat()
+        task_owner = (task_stat.st_uid, task_stat.st_gid)
+        task_mode = allow_task_traversal(task)
+        scratch = prepare_task_scratch(task)
+        request["scratchDirectory"] = str(scratch)
         work_request = pathlib.Path("/work/request.json")
         work_request.write_text(json.dumps(request), encoding="utf-8")
         os.chmod(work_request, 0o644)
@@ -173,7 +282,8 @@ def main():
         exceeded = threading.Event()
         process = subprocess.Popen(["ip", "netns", "exec", "source", "setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", "--no-new-privs", "python", "/opt/source_worker.py"],
                                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                       env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/work", "TMPDIR": "/work", "LANG": "C.UTF-8"},
+                                       env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(scratch),
+                                            "TMPDIR": str(scratch), "LANG": "C.UTF-8"},
                                        start_new_session=True, preexec_fn=lambda: tool_limits(request))
         reader = threading.Thread(target=drain_log, args=(process, logfile, request["logMaxBytes"], exceeded), daemon=True)
         reader.start()
@@ -197,18 +307,12 @@ def main():
             result = json.loads(output.read_text(encoding="utf-8"))
         if result.get("ok") and request["mode"] == "download":
             filename = result.get("file", "")
-            if filename not in {"video.mp4", "video.mov", "video.mkv", "video.avi", "video.webm", "video.m4v"}:
-                raise ValueError("invalid final file")
-            final = pathlib.Path("/work") / filename
-            if not final.is_file() or final.is_symlink() or final.stat().st_size == 0:
-                raise ValueError("missing final file")
-            if final.stat().st_size > request["finalMaxBytes"]:
-                result = {"ok": False, "reason": "MEDIA_TOO_LARGE"}
+            published = publish_download(scratch, filename, request["finalMaxBytes"], request["taskMaxBytes"])
+            if published.get("ok"):
+                # 文件交接只更新路径；来源元数据仍由生产 worker 提供给业务接入层。
+                result.update(published)
             else:
-                # 源文件和导出复制合计受任务上限约束，不能只限制最终文件。
-                if used_bytes() + final.stat().st_size > request["taskMaxBytes"]:
-                    raise ValueError("task budget")
-                shutil.copyfile(final, pathlib.Path("/task") / filename, follow_symlinks=False)
+                result = published
         result["boundary"] = "netns-nftables-v1"
     except Exception as failure:
         # 只保留固定阶段和异常类型，原异常可能包含带签名的来源材料。
@@ -217,8 +321,19 @@ def main():
         if process is not None:
             try:
                 stop_group(process)
+                process = None
             except Exception:
                 # Docker PID namespace 的停止确认仍由宿主执行器核对，失败不得发布成功结果。
+                result = {"ok": False, "reason": "SOURCE_FETCH_UNAVAILABLE"}
+        if process is None and scratch is not None and task_owner is not None:
+            try:
+                restore_task_scratch(scratch, *task_owner)
+            except Exception:
+                result = {"ok": False, "reason": "SOURCE_FETCH_UNAVAILABLE"}
+        if process is None and task_mode is not None:
+            try:
+                restore_task_mode(task, task_mode)
+            except Exception:
                 result = {"ok": False, "reason": "SOURCE_FETCH_UNAVAILABLE"}
         pathlib.Path("/task/source-result.json").write_text(json.dumps(result, ensure_ascii=False, allow_nan=False), encoding="utf-8")
     return 0 if result.get("ok") else 1

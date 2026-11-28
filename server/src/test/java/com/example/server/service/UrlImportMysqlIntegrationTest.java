@@ -162,7 +162,7 @@ class UrlImportMysqlIntegrationTest {
     }
 
     @Test void realObjectAndDatabasePublishActualBytesAndRecoveredBindingNeverResurrectsDeletedMedia() throws Exception {
-        String endpoint = "http://127.0.0.1:9000";
+        String endpoint = System.getenv().getOrDefault("MINIO_ENDPOINT", "http://127.0.0.1:9000");
         String bucket = System.getenv().getOrDefault("MINIO_BUCKET", "media");
         MinioClient client = MinioClient.builder().endpoint(endpoint)
                 .credentials(System.getenv("MINIO_ACCESS_KEY"), System.getenv("MINIO_SECRET_KEY")).build();

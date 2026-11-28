@@ -9,15 +9,19 @@ import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.net.URI;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @Service
 public class SourceSubtitleService {
@@ -45,10 +49,21 @@ public class SourceSubtitleService {
             // 未确认容器结束时保留目录及容器标记，避免删除仍在使用的请求材料。
             if (executor.executionSettled(directory)) {
                 try {
-                    for (String name : List.of("source-request.json", "source-result.json", "executor-container")) {
-                        Files.deleteIfExists(directory.resolve(name));
-                    }
-                    Files.deleteIfExists(directory);
+                    // 不传 FOLLOW_LINKS，符号链接按文件删除，不进入其目标。
+                    Files.walkFileTree(directory, Set.of(), Integer.MAX_VALUE, new SimpleFileVisitor<>() {
+                        @Override
+                        public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
+                            Files.deleteIfExists(file);
+                            return FileVisitResult.CONTINUE;
+                        }
+
+                        @Override
+                        public FileVisitResult postVisitDirectory(Path current, IOException error) throws IOException {
+                            if (error != null) throw error;
+                            Files.deleteIfExists(current);
+                            return FileVisitResult.CONTINUE;
+                        }
+                    });
                 } catch (IOException ignored) { /* 临时材料清理失败不改变已确认的字幕结果。 */ }
             }
         }
@@ -104,7 +119,9 @@ public class SourceSubtitleService {
         if (!identity.videoId().equals(view.path("bvid").asText()) || !pages.isArray() || pages.size() < identity.part()) throw failure("NOT_SINGLE_VIDEO");
         JsonNode selected = pages.get(identity.part() - 1);
         if (selected.path("page").asInt() != identity.part() || !identity.memberId().equals(selected.path("cid").asText())) throw failure("NOT_SINGLE_VIDEO");
-        JsonNode player = getJson(URI.create("https://api.bilibili.com/x/player/wbi/v2?bvid=" + identity.videoId() + "&cid=" + identity.memberId()), deadline)
+        URI playerUri = URI.create("https://api.bilibili.com/x/player/wbi/v2?bvid=" + identity.videoId() + "&cid=" + identity.memberId());
+        checkDeadline(deadline);
+        JsonNode player = readJson(http.getBilibiliPlayer(playerUri, deadline), deadline)
                 .path("data");
         if ((player.hasNonNull("cid") && !identity.memberId().equals(player.path("cid").asText()))
                 || (player.hasNonNull("bvid") && !identity.videoId().equals(player.path("bvid").asText()))) throw failure("NOT_SINGLE_VIDEO");
@@ -128,6 +145,10 @@ public class SourceSubtitleService {
     private JsonNode getJson(URI uri, Instant deadline) {
         checkDeadline(deadline);
         SourceHttp.Reply reply = http.get(uri, deadline, properties.getMetadataMaxBytes());
+        return readJson(reply, deadline);
+    }
+
+    private JsonNode readJson(SourceHttp.Reply reply, Instant deadline) {
         checkDeadline(deadline);
         if (reply.status() != 200 || reply.body() == null || reply.body().length > properties.getMetadataMaxBytes()) throw failure("SUBTITLE_METADATA_INVALID");
         try {

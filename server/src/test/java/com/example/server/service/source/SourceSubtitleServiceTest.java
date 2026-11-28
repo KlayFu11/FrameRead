@@ -7,12 +7,15 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.ArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -96,6 +99,54 @@ class SourceSubtitleServiceTest {
         assertEquals("SOURCE_TIMEOUT", assertThrows(SourceException.class,
                 () -> service.fetch(new SubtitleCandidate("one", "en", "MANUAL", "vtt", "https://captions.example.com/one"),
                         Instant.now().minusMillis(1))).reason());
+    }
+
+    @Test
+    void invalidLocalCredentialsKeepTheExistingEmptySelectionFallback() {
+        var properties = new SourceProperties();
+        properties.setBilibiliCookieFile(directory.resolve("missing-cookie").toString());
+        var identity = new SourceIdentity("BILIBILI", "https://www.bilibili.com/video/BV1xx411c7mD?p=1",
+                "BILIBILI", "BV1xx411c7mD", 1, "101", null, null, null, false);
+        var controlled = new PublicSourceHttp(properties, new SourceNetworkPolicy(properties));
+        SourceHttp http = new SourceHttp() {
+            @Override public Reply get(URI uri, Instant deadline) {
+                assertEquals("/x/web-interface/view", uri.getPath());
+                return new Reply(uri, 200, "{\"code\":0,\"data\":{\"bvid\":\"BV1xx411c7mD\",\"pages\":[{\"page\":1,\"cid\":101}]}}".getBytes(StandardCharsets.UTF_8));
+            }
+            @Override public Reply getBilibiliPlayer(URI uri, Instant deadline) {
+                return controlled.getBilibiliPlayer(uri, deadline);
+            }
+        };
+        var selection = new com.example.server.service.SubtitleSelectionService(new SourceSubtitleService(properties, null, http), json);
+        var result = selection.select(identity, directory);
+        assertEquals("NONE", result.kind(), "the context builder retains responsibility for ASR fallback");
+        assertEquals("ENUMERATION_FAILED", result.attempts().getFirst().outcome());
+        assertEquals("BILIBILI_CREDENTIALS_INVALID", result.attempts().getFirst().reason());
+    }
+
+    @Test
+    void onlyReconfirmedBilibiliPlayerUsesTheCredentialCapableRequest() {
+        var identity = new SourceIdentity("BILIBILI", "https://www.bilibili.com/video/BV1xx411c7mD?p=1",
+                "BILIBILI", "BV1xx411c7mD", 1, "101", null, null, null, false);
+        var requests = new ArrayList<String>();
+        SourceHttp http = new SourceHttp() {
+            @Override public Reply get(URI uri, Instant deadline) {
+                requests.add("anonymous:" + uri.getPath());
+                String body = uri.getPath().endsWith("/view")
+                        ? "{\"code\":0,\"data\":{\"bvid\":\"BV1xx411c7mD\",\"pages\":[{\"page\":1,\"cid\":101}]}}"
+                        : "{\"body\":[]}";
+                return new Reply(uri, 200, body.getBytes(StandardCharsets.UTF_8));
+            }
+            public Reply getBilibiliPlayer(URI uri, Instant deadline) {
+                requests.add("player:" + uri.getPath());
+                assertEquals("bvid=BV1xx411c7mD&cid=101", uri.getQuery());
+                return new Reply(uri, 200, "{\"code\":0,\"data\":{\"subtitle\":{\"subtitles\":[{\"id_str\":\"one\",\"lan\":\"zh\",\"subtitle_url\":\"https://captions.example.com/one\"}]}}}".getBytes(StandardCharsets.UTF_8));
+            }
+        };
+        var service = new SourceSubtitleService(new SourceProperties(), null, http);
+        var candidates = service.list(identity, Instant.now().plusSeconds(10));
+        service.fetch(candidates.getFirst(), Instant.now().plusSeconds(10));
+        assertEquals(java.util.List.of("anonymous:/x/web-interface/view", "player:/x/player/wbi/v2", "anonymous:/one"), requests);
     }
 
     @Test
@@ -232,6 +283,74 @@ class SourceSubtitleServiceTest {
         var lateService = new SourceSubtitleService(new SourceProperties(), null, late);
         assertEquals("SOURCE_TIMEOUT", assertThrows(SourceException.class,
                 () -> lateService.fetch(new SubtitleCandidate("one", "en", "MANUAL", "vtt", "https://captions.example.com/one"), deadline)).reason());
+    }
+
+    @Test
+    void settledExecutionRemovesNestedScratchDirectory() throws Exception {
+        var metadata = json.readTree("{\"id\":\"abcdefghijk\",\"subtitles\":{}}");
+        AtomicReference<Path> scratch = new AtomicReference<>();
+        SourceExecutor executor = new SourceExecutor() {
+            @Override public JsonNode inspect(String url, Path path, Instant deadline) { throw new AssertionError("generic inspection not required"); }
+            @Override public JsonNode inspectSubtitles(String url, Path path, Instant deadline) {
+                scratch.set(path);
+                try {
+                    Files.createDirectories(path.resolve("work").resolve("nested"));
+                    Files.writeString(path.resolve("work").resolve("nested").resolve("source.json"), "nested");
+                    Files.writeString(path.resolve("executor-container"), "container");
+                } catch (IOException error) {
+                    throw new AssertionError(error);
+                }
+                return metadata;
+            }
+            @Override public ToolDownload download(String url, Path path, Instant deadline) { throw new AssertionError("video must not download"); }
+            @Override public boolean executionSettled(Path path) { return true; }
+        };
+
+        new SourceSubtitleService(new SourceProperties(), executor, null)
+                .list(youtube, Instant.now().plusSeconds(10));
+
+        assertNotNull(scratch.get());
+        assertFalse(Files.exists(scratch.get()), "a settled scratch tree should be removed recursively");
+    }
+
+    @Test
+    void unsettledExecutionPreservesNestedScratchAndContainerMarker() throws Exception {
+        var metadata = json.readTree("{\"id\":\"abcdefghijk\",\"subtitles\":{}}");
+        AtomicReference<Path> scratch = new AtomicReference<>();
+        SourceExecutor executor = new SourceExecutor() {
+            @Override public JsonNode inspect(String url, Path path, Instant deadline) { throw new AssertionError("generic inspection not required"); }
+            @Override public JsonNode inspectSubtitles(String url, Path path, Instant deadline) {
+                scratch.set(path);
+                try {
+                    Files.createDirectories(path.resolve("work").resolve("nested"));
+                    Files.writeString(path.resolve("work").resolve("nested").resolve("source.json"), "nested");
+                    Files.writeString(path.resolve("executor-container"), "container");
+                } catch (IOException error) {
+                    throw new AssertionError(error);
+                }
+                return metadata;
+            }
+            @Override public ToolDownload download(String url, Path path, Instant deadline) { throw new AssertionError("video must not download"); }
+            @Override public boolean executionSettled(Path path) { return false; }
+        };
+
+        try {
+            new SourceSubtitleService(new SourceProperties(), executor, null)
+                    .list(youtube, Instant.now().plusSeconds(10));
+
+            assertNotNull(scratch.get());
+            assertTrue(Files.isDirectory(scratch.get()));
+            assertTrue(Files.exists(scratch.get().resolve("work").resolve("nested").resolve("source.json")));
+            assertTrue(Files.exists(scratch.get().resolve("executor-container")));
+        } finally {
+            if (scratch.get() != null) {
+                Files.deleteIfExists(scratch.get().resolve("work").resolve("nested").resolve("source.json"));
+                Files.deleteIfExists(scratch.get().resolve("work").resolve("nested"));
+                Files.deleteIfExists(scratch.get().resolve("work"));
+                Files.deleteIfExists(scratch.get().resolve("executor-container"));
+                Files.deleteIfExists(scratch.get());
+            }
+        }
     }
 
     private SourceExecutor tool(JsonNode metadata) {

@@ -113,9 +113,16 @@ public class UrlImportCleanupService {
     }
 
     private static boolean ownerAlive(UrlImportStore.Ledger ledger) {
-        return ProcessHandle.of(ledger.ownerPid).filter(ProcessHandle::isAlive)
-                .flatMap(handle -> handle.info().startInstant())
-                .map(start -> start.toEpochMilli() == ledger.ownerStarted).orElse(false);
+        ProcessHandle owner = ProcessHandle.of(ledger.ownerPid).filter(ProcessHandle::isAlive).orElse(null);
+        if (owner == null) return false;
+        if (ledger.ownerBootId != null || ledger.ownerStartTicks != 0) {
+            // owner 仍被内核确认存活但身份读取暂时不可用时，必须暂停清理，不能删除活跃目录。
+            return ProcessIdentity.matchesOrUnavailable(ledger.ownerBootId, ledger.ownerStartTicks,
+                    ProcessIdentity.forPid(ledger.ownerPid));
+        }
+        // Windows 和旧 ledger 保留 epoch 回退；无法读取时也保守阻塞清理。
+        return owner.info().startInstant()
+                .map(start -> start.toEpochMilli() == ledger.ownerStarted).orElse(true);
     }
 
     private static String reason(Exception error, String fallback) {

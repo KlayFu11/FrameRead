@@ -1,6 +1,6 @@
 # S11 已确认业务实现与验收
 
-2026-11-27，分支 `wincodex/docs-s11-web-design-alignment`，基线 `11736a3`。消费 [S11 对齐](s11-alignment.md)、[局部契约](s11/spec.md)和[实施计划](s11/task_plan.md)。当前交付为已确认的 Q2 与生命周期业务改动；D1 缺失，S11 整体及 A3-21 未签收。
+2026-11-27，分支 `wincodex/docs-s11-web-design-alignment`，基线 `11736a3`。消费 [S11 对齐](s11-alignment.md)、[局部契约](s11/spec.md)和[实施计划](s11/task_plan.md)。当前交付为已确认的 Q2 与生命周期业务改动。后续用户已确认 D1/A3-21 后置，见[交付计划](delivery-plan.md)；D1 缺失不阻塞功能开发、测试和 S12 功能工程验收，A3-21 仍未通过。
 
 ## 实现
 

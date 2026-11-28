@@ -1,3 +1,4 @@
+import errno
 import http.server
 import json
 import os
@@ -7,7 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import source_worker
 from source_worker import validate_video
@@ -77,6 +78,116 @@ class SourceMetadataTest(unittest.TestCase):
         result = self.inspect({"id": "abcdefghijk", "subtitles": {
             "en": [{"ext": "vtt", "url": "https://captions.example.com/" + "x" * 1200000}]}}, "inspect-subtitles")
         self.assertFalse(result["ok"])
+
+    def test_download_options_use_task_scratch_while_result_stays_in_work(self):
+        request = {"mode": "inspect", "httpSeconds": 30, "finalMaxBytes": 2147483648,
+                   "metadataMaxBytes": 1048576, "url": "https://www.youtube.com/watch?v=abcdefghijk",
+                   "scratchDirectory": "/task/work"}
+        scratch = pathlib.Path("/task/work")
+        with patch.object(pathlib.Path, "read_text", return_value=json.dumps(request)), \
+                patch.object(pathlib.Path, "write_text") as write, \
+                patch.object(source_worker.os, "chdir"), \
+                patch.object(source_worker, "resolve_scratch", return_value=scratch), \
+                patch.object(source_worker, "BoundedYoutubeDL") as downloader:
+            tool = downloader.return_value.__enter__.return_value
+            tool.extract_info.return_value = {"id": "abcdefghijk", "title": "Public video"}
+            source_worker.main()
+            options = downloader.call_args.args[0]
+            self.assertEqual(options["outtmpl"], "/task/work/video.%(ext)s")
+            self.assertEqual(options["paths"], {"home": "/task/work", "temp": "/task/work"})
+            result = json.loads(write.call_args.args[0])
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["metadata"]["id"], "abcdefghijk")
+            self.assertEqual(result["metadata"]["title"], "Public video")
+
+
+class SourceDownloadFailureTest(unittest.TestCase):
+    def download(self, info=None, failure=None, files=(), validation_failure=None, valid=True):
+        request = {"mode": "download", "httpSeconds": 30, "finalMaxBytes": 2147483648,
+                   "metadataMaxBytes": 1048576, "url": "https://fixture.invalid/video",
+                   "deadline": int((time.time() + 30) * 1000)}
+        info = {"id": "download-fixture"} if info is None else info
+        with patch.object(pathlib.Path, "read_text", return_value=json.dumps(request)), \
+                patch.object(pathlib.Path, "write_text") as write, \
+                patch.object(pathlib.Path, "glob", return_value=list(files)), \
+                patch.object(source_worker.os, "chdir"), \
+                patch.object(source_worker, "validate_video", return_value=valid, side_effect=validation_failure), \
+                patch.object(source_worker, "BoundedYoutubeDL") as downloader:
+            tool = downloader.return_value.__enter__.return_value
+            tool.extract_info.return_value = {"id": "download-fixture"}
+            tool.process_ie_result.return_value = info
+            tool.process_ie_result.side_effect = failure
+            source_worker.main()
+        return json.loads(write.call_args.args[0])
+
+    def test_missing_final_file_after_metadata_keeps_download_failure_reason(self):
+        result = self.download()
+        self.assertFalse(result["ok"])
+        self.assertEqual(result.get("reason"), "MEDIA_DOWNLOAD_FAILED")
+        self.assertEqual(result["failureType"], "ValueError")
+
+    def test_exception_during_final_validation_keeps_download_failure_reason(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "video.mp4"
+            path.write_bytes(b"tiny fixture")
+            result = self.download(files=[path], validation_failure=RuntimeError("controlled validation failure"))
+        self.assertFalse(result["ok"])
+        self.assertEqual(result.get("reason"), "MEDIA_DOWNLOAD_FAILED")
+        self.assertNotIn("controlled validation failure", json.dumps(result))
+
+    def test_selected_known_size_over_limit_is_classified_without_a_final_file(self):
+        for info in ({"id": "download-fixture", "filesize": 2147483649},
+                     {"id": "download-fixture", "requested_downloads": [{"filesize": 2147483649}]},
+                     {"id": "download-fixture", "requested_formats": [{"filesize": 2147483649}]}):
+            with self.subTest(info=info):
+                result = self.download(info)
+                self.assertFalse(result["ok"])
+                self.assertEqual(result.get("reason"), "MEDIA_TOO_LARGE")
+
+    def test_unselected_or_estimated_sizes_do_not_turn_unknown_failure_into_size_rejection(self):
+        for info in ({"id": "download-fixture", "formats": [{"filesize": 2147483649}]},
+                     {"id": "download-fixture", "filesize_approx": 2147483649},
+                     {"id": "download-fixture", "filesize": "2147483649"}):
+            with self.subTest(info=info):
+                self.assertEqual(self.download(info).get("reason"), "MEDIA_DOWNLOAD_FAILED")
+
+    def test_exact_selected_limit_can_still_publish_a_valid_final_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "video.mp4"
+            path.write_bytes(b"tiny fixture")
+            result = self.download({"id": "download-fixture", "filesize": 2147483648}, files=[path])
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["file"], "video.mp4")
+
+    def test_actual_final_file_size_over_limit_has_a_size_reason(self):
+        path = Mock(spec=pathlib.Path)
+        path.suffix = ".mp4"
+        path.name = "video.mp4"
+        path.is_file.return_value = True
+        path.is_symlink.return_value = False
+        path.stat.return_value.st_size = 2147483649
+        result = self.download(files=[path])
+        self.assertFalse(result["ok"])
+        self.assertEqual(result.get("reason"), "MEDIA_TOO_LARGE")
+
+    def test_explicitly_unsupported_video_keeps_existing_format_reason(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "video.mp4"
+            path.write_bytes(b"tiny fixture")
+            result = self.download(files=[path], valid=False)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["reason"], "UNSUPPORTED_MEDIA_FORMAT")
+
+    def test_explicit_file_size_errno_is_distinct_from_other_download_errors(self):
+        too_large = OSError(errno.EFBIG, "controlled file size limit")
+        wrapped = source_worker.yt_dlp.utils.DownloadError("controlled wrapper", exc_info=(OSError, too_large, None))
+        for failure in (too_large, wrapped):
+            with self.subTest(failure=type(failure).__name__):
+                self.assertEqual(self.download(failure=failure).get("reason"), "MEDIA_TOO_LARGE")
+        for failure in (OSError(errno.ENOSPC, "controlled disk capacity"),
+                        RuntimeError("File is larger than max-filesize")):
+            with self.subTest(failure=type(failure).__name__):
+                self.assertEqual(self.download(failure=failure).get("reason"), "MEDIA_DOWNLOAD_FAILED")
 
 
 class SourceRangeDownloadTest(unittest.TestCase):
