@@ -148,9 +148,11 @@ def main():
         def extract_info(self, url, download=False, **kwargs):
             if download:
                 raise AssertionError("fixture extraction must remain metadata only")
-            if request["fixtureCase"] == "merge":
-                formats = [{"format_id": "video", "url": BASE + "/merge-video.mp4", "ext": "mp4",
-                            "vcodec": "avc1", "acodec": "none", "height": 16, "filesize": origin["videoBytes"]},
+            if request["fixtureCase"] in {"merge", "maximum-merge"}:
+                large = request["fixtureCase"] == "maximum-merge"
+                formats = [{"format_id": "video", "url": BASE + ("/maximum-video.mp4" if large else "/merge-video.mp4"), "ext": "mp4",
+                            "vcodec": "avc1", "acodec": "none", "height": 720 if large else 16,
+                            "filesize": origin["maximumBytes"] if large else origin["videoBytes"]},
                            {"format_id": "audio", "url": BASE + "/merge-audio.m4a", "ext": "m4a",
                             "vcodec": "none", "acodec": "mp4a", "filesize": origin["audioBytes"]}]
             else:
@@ -169,10 +171,15 @@ def main():
     worker.BoundedYoutubeDL = FixtureDownloader
     worker.main()
     result = json.loads(pathlib.Path("/work/worker-result.json").read_text(encoding="utf-8"))
+    scratch = pathlib.Path(request.get("scratchDirectory", "/work"))
     proof = {"workerResult": result, "postprocessors": events,
              "nativeSizeRejections": [event for downloader in downloaders for event in downloader.native_size_events],
-             "files": [file_proof(path) for path in pathlib.Path("/work").glob("video.*")
+             "files": [file_proof(path) for path in scratch.glob("video.*")
                                                if path.is_file() and not path.is_symlink()]}
+    if request["fixtureCase"] == "maximum-merge":
+        space = os.statvfs(scratch)
+        proof["workFreeBytes"] = space.f_bavail * space.f_frsize
+        proof["noSpaceDiagnostic"] = b"no space left on device" in pathlib.Path("/work/tool.log").read_bytes().lower()
     publish(pathlib.Path("/tmp/physical-worker-proof.json"), proof)
     # 给验收侧留出读取 tmpfs 证据的时间，容器退出后它们即不可访问。
     while not pathlib.Path("/tmp/physical-release").exists():

@@ -56,7 +56,7 @@ class Docker:
         return json.loads(self("inspect", name).stdout)[0]
 
 
-def collect(docker, name):
+def collect(docker, name, case):
     program = ("import pathlib,json; names=['physical-origin.json','physical-worker-proof.json',"
                "'physical-checkpoint.json','physical-after-limit.json','physical-origin-events.jsonl',"
                "'physical-origin-failure.json']; "
@@ -64,7 +64,16 @@ def collect(docker, name):
                "if (pathlib.Path('/tmp')/name).is_file()}; "
                "result['cgroup']={name:pathlib.Path('/sys/fs/cgroup',name).read_text() "
                "for name in ['memory.current','memory.peak','memory.events'] "
-               "if pathlib.Path('/sys/fs/cgroup',name).is_file()}; print(json.dumps(result))")
+               "if pathlib.Path('/sys/fs/cgroup',name).is_file()}; ")
+    if case == "maximum-merge":
+        program += ("import os; work=pathlib.Path('/task/work') if pathlib.Path('/task/work').is_dir() else pathlib.Path('/work'); space=os.statvfs(work); "
+                    "result['mergeSpace']={'freeBytes':space.f_bavail*space.f_frsize,"
+                    "'capacityBytes':space.f_blocks*space.f_frsize,"
+                    "'files':{f.name:f.stat().st_size for f in work.glob('video.*') if f.is_file()},"
+                    "'scratchPath':str(work),"
+                    "'noSpaceDiagnostic':(pathlib.Path('/work/tool.log')).is_file() and b'no space left on device' in pathlib.Path('/work/tool.log').read_bytes().lower(),"
+                    "'ffmpegRunning':any(f.read_text().strip()=='ffmpeg' for f in pathlib.Path('/proc').glob('[0-9]*/comm') if f.exists())}; ")
+    program += "print(json.dumps(result))"
     result = docker("exec", name, "python", "-c", program, check=False)
     return json.loads(result.stdout) if result.returncode == 0 else {}
 
@@ -146,6 +155,23 @@ def verify_result(case, directory, result, snapshot, checkpoint=None):
                    "allocatedBytes": stat.st_blocks * 512, "sha256": digest})
 
 
+def maximum_track(directory):
+    directory.mkdir()
+    seed = directory / "seed.mp4"
+    video = directory / "video.mp4"
+    ffmpeg = ["ffmpeg", "-nostdin", "-v", "error", "-n"]
+    subprocess.run(ffmpeg + ["-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=25", "-frames:v", "25",
+                             "-c:v", "libx264", "-threads", "2", "-preset", "ultrafast", "-qp", "0",
+                             "-g", "1", str(seed)], check=True, timeout=60)
+    # 复用有效压缩数据包，FFmpeg stream copy 会保留载荷；free box 填充在合并时会被丢掉。
+    subprocess.run(ffmpeg + ["-stream_loop", "-1", "-i", str(seed), "-c:v", "copy", "-fs",
+                             str(FINAL_MAX - 3 * 1024 ** 2), str(video)], check=True, timeout=300)
+    size = video.stat().st_size
+    if not FINAL_MAX - 6 * 1024 ** 2 < size < FINAL_MAX - 1024 ** 2 or video.stat().st_blocks * 512 < size:
+        raise AssertionError("generated H.264 track size or physical allocation is outside the near-limit window")
+    return {"bytes": size, "allocatedBytes": video.stat().st_blocks * 512, "sha256": digest_file(video)}
+
+
 def run_case(docker, image, case, directory, run_id, denied, timeout):
     directory.mkdir(mode=0o700)
     task_directory = directory / "task"
@@ -167,6 +193,10 @@ def run_case(docker, image, case, directory, run_id, denied, timeout):
     for mount in ("/run:rw,nosuid,nodev,size=16m", "/tmp:rw,nosuid,nodev,size=16m",
                   "/etc/netns:rw,nosuid,nodev,size=1m", "/work:rw,nosuid,nodev,size=4278190080"):
         command += ["--tmpfs", mount]
+    if case == "maximum-merge":
+        origin_directory = directory / "origin"
+        record["videoOrigin"] = maximum_track(origin_directory)
+        command += ["--mount", f"type=bind,source={origin_directory},target=/proof-input,readonly"]
     command += ["--mount", f"type=bind,source={task_directory},target=/task", image]
     snapshot = {}
     checkpoint = None
@@ -196,10 +226,14 @@ def run_case(docker, image, case, directory, run_id, denied, timeout):
             if not state["Running"]:
                 record["state"] = state
                 break
-            current = collect(docker, name)
+            current = collect(docker, name, case)
             if current:
                 snapshot = current
                 write_json(directory / "live-evidence.json", snapshot)
+                if "mergeSpace" in current:
+                    with (directory / "merge-space.jsonl").open("a", encoding="utf-8") as stream:
+                        stream.write(json.dumps({"elapsedSeconds": round(time.monotonic() - started, 3),
+                                                 **current["mergeSpace"]}) + "\n")
             gate = "physical-checkpoint.json" if case == "task" else "physical-worker-proof.json"
             if not released and gate in snapshot:
                 if case == "task":
@@ -214,10 +248,25 @@ def run_case(docker, image, case, directory, run_id, denied, timeout):
                 raise TimeoutError("physical case reached harness deadline")
             time.sleep(1)
         record["elapsedSeconds"] = round(time.monotonic() - started, 3)
-        if not released or record["state"].get("OOMKilled"):
-            raise AssertionError("fixture stopped before checkpoint or was OOM-killed")
         result = json.loads((task_directory / "source-result.json").read_text(encoding="utf-8"))
         record["result"] = result
+        if not released or record["state"].get("OOMKilled"):
+            raise AssertionError("fixture stopped before checkpoint or was OOM-killed")
+        if case == "maximum-merge":
+            proof = json.loads(snapshot["physical-worker-proof.json"])
+            record["maximumMerge"] = {key: proof[key] for key in ("postprocessors", "files", "noSpaceDiagnostic", "workFreeBytes")}
+            record["cgroup"] = snapshot.get("cgroup", {})
+            origin = record["videoOrigin"]
+            events = [json.loads(line) for line in snapshot["physical-origin-events.jsonl"].splitlines()]
+            record["maximumMerge"]["videoBytesWritten"] = sum(e["writtenBytes"] for e in events if e["path"] == "/maximum-video.mp4")
+            if record["maximumMerge"]["videoBytesWritten"] < origin["bytes"]:
+                raise AssertionError("near-limit track was not fully transferred")
+            if result.get("ok"):
+                target = task_directory / result["file"]
+                output_streams = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries",
+                    "stream=codec_type", "-of", "json", str(target)]))["streams"]
+                if not origin["bytes"] - 1024 ** 2 <= target.stat().st_size <= FINAL_MAX or {s["codec_type"] for s in output_streams} != {"video", "audio"}:
+                    raise AssertionError("near-limit merged output size/streams mismatch")
         if record["state"]["ExitCode"] != (0 if result.get("ok") else 1):
             raise AssertionError("container exit and source result disagree")
         verify_result(case, task_directory, result, snapshot, checkpoint)
@@ -259,7 +308,7 @@ def main():
     parser.add_argument("--image", default="frameread-source:s12-physical")
     parser.add_argument("--engine-id", required=True)
     parser.add_argument("--denied-network", action="append", default=[])
-    parser.add_argument("--case", choices=("progressive", "oversize", "merge", "task", "all"), default="all")
+    parser.add_argument("--case", choices=("progressive", "oversize", "merge", "maximum-merge", "task", "all"), default="all")
     parser.add_argument("--timeout", type=int, default=1800)
     args = parser.parse_args()
     output = args.output.resolve()
@@ -284,7 +333,7 @@ def main():
               "hostDiskFreeBytes": shutil.disk_usage(output).free, "cases": [], "allAssertionsPassed": False}
     write_json(output / "evidence.json", record)
     try:
-        for case in (("merge", "progressive", "oversize", "task") if args.case == "all" else (args.case,)):
+        for case in (("merge", "progressive", "oversize", "task", "maximum-merge") if args.case == "all" else (args.case,)):
             record["cases"].append(run_case(docker, image, case, output / case, run_id, args.denied_network, args.timeout))
             write_json(output / "evidence.json", record)
         record["allAssertionsPassed"] = True

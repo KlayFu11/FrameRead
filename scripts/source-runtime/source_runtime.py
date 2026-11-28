@@ -3,7 +3,6 @@ import json
 import os
 import pathlib
 import resource
-import shutil
 import signal
 import subprocess
 import sys
@@ -14,6 +13,7 @@ import time
 SPECIAL = ["0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
            "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "192.168.0.0/16",
            "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4"]
+WORKER_UID = 65534
 
 
 def run(arguments, **kwargs):
@@ -100,6 +100,48 @@ def used_bytes():
     return total
 
 
+def prepare_task_scratch(task=pathlib.Path("/task"), worker_uid=WORKER_UID):
+    scratch = task / "work"
+    if task.is_symlink() or not task.is_dir() or scratch.is_symlink():
+        raise ValueError("invalid task directory")
+    try:
+        scratch.mkdir(mode=0o700)
+    except FileExistsError:
+        if not scratch.is_dir() or any(scratch.iterdir()):
+            raise ValueError("task scratch directory is not fresh")
+    os.chown(scratch, worker_uid, worker_uid)
+    os.chmod(scratch, 0o700)
+    return scratch
+
+
+def publish_download(scratch, filename, maximum, task_maximum, task=pathlib.Path("/task")):
+    if pathlib.Path(filename).name != filename or pathlib.Path(filename).suffix.lower() not in {
+            ".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v"}:
+        raise ValueError("invalid final file")
+    final = scratch / filename
+    if final.is_symlink() or not final.is_file() or final.stat().st_size == 0:
+        raise ValueError("missing final file")
+    if final.stat().st_size > maximum:
+        return {"ok": False, "reason": "MEDIA_TOO_LARGE"}
+    # 合并时可能同时存在近 2 GiB 的输入和输出。先清理 scratch 中的中间分轨，
+    # 再把最终文件同文件系统原子移动到任务根目录，避免复制峰值超过 6 GiB。
+    for child in scratch.iterdir():
+        if child == final:
+            continue
+        if child.is_symlink() or not child.is_file():
+            raise ValueError("unexpected scratch entry")
+        child.unlink()
+    target = task / filename
+    if target.is_symlink() or target.exists():
+        raise ValueError("final task file already exists")
+    if used_bytes() > task_maximum:
+        raise ValueError("task budget")
+    os.replace(final, target)
+    if target.is_symlink() or not target.is_file() or target.stat().st_size > maximum:
+        raise ValueError("invalid published file")
+    return {"ok": True, "file": filename}
+
+
 def tool_limits(request):
     resource.setrlimit(resource.RLIMIT_FSIZE, (request["finalMaxBytes"], request["finalMaxBytes"]))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -166,6 +208,8 @@ def main():
         configure(request)
         phase = "worker"
         os.chmod("/work", 0o777)
+        scratch = prepare_task_scratch()
+        request["scratchDirectory"] = str(scratch)
         work_request = pathlib.Path("/work/request.json")
         work_request.write_text(json.dumps(request), encoding="utf-8")
         os.chmod(work_request, 0o644)
@@ -173,7 +217,8 @@ def main():
         exceeded = threading.Event()
         process = subprocess.Popen(["ip", "netns", "exec", "source", "setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", "--no-new-privs", "python", "/opt/source_worker.py"],
                                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                       env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/work", "TMPDIR": "/work", "LANG": "C.UTF-8"},
+                                       env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(scratch),
+                                            "TMPDIR": str(scratch), "LANG": "C.UTF-8"},
                                        start_new_session=True, preexec_fn=lambda: tool_limits(request))
         reader = threading.Thread(target=drain_log, args=(process, logfile, request["logMaxBytes"], exceeded), daemon=True)
         reader.start()
@@ -197,18 +242,7 @@ def main():
             result = json.loads(output.read_text(encoding="utf-8"))
         if result.get("ok") and request["mode"] == "download":
             filename = result.get("file", "")
-            if filename not in {"video.mp4", "video.mov", "video.mkv", "video.avi", "video.webm", "video.m4v"}:
-                raise ValueError("invalid final file")
-            final = pathlib.Path("/work") / filename
-            if not final.is_file() or final.is_symlink() or final.stat().st_size == 0:
-                raise ValueError("missing final file")
-            if final.stat().st_size > request["finalMaxBytes"]:
-                result = {"ok": False, "reason": "MEDIA_TOO_LARGE"}
-            else:
-                # 源文件和导出复制合计受任务上限约束，不能只限制最终文件。
-                if used_bytes() + final.stat().st_size > request["taskMaxBytes"]:
-                    raise ValueError("task budget")
-                shutil.copyfile(final, pathlib.Path("/task") / filename, follow_symlinks=False)
+            result = publish_download(scratch, filename, request["finalMaxBytes"], request["taskMaxBytes"])
         result["boundary"] = "netns-nftables-v1"
     except Exception as failure:
         # 只保留固定阶段和异常类型，原异常可能包含带签名的来源材料。

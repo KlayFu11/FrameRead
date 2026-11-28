@@ -79,6 +79,27 @@ class SourceMetadataTest(unittest.TestCase):
             "en": [{"ext": "vtt", "url": "https://captions.example.com/" + "x" * 1200000}]}}, "inspect-subtitles")
         self.assertFalse(result["ok"])
 
+    def test_download_options_use_task_scratch_while_result_stays_in_work(self):
+        request = {"mode": "inspect", "httpSeconds": 30, "finalMaxBytes": 2147483648,
+                   "metadataMaxBytes": 1048576, "url": "https://www.youtube.com/watch?v=abcdefghijk",
+                   "scratchDirectory": "/task/work"}
+        scratch = pathlib.Path("/task/work")
+        with patch.object(pathlib.Path, "read_text", return_value=json.dumps(request)), \
+                patch.object(pathlib.Path, "write_text") as write, \
+                patch.object(source_worker.os, "chdir"), \
+                patch.object(source_worker, "resolve_scratch", return_value=scratch), \
+                patch.object(source_worker, "BoundedYoutubeDL") as downloader:
+            tool = downloader.return_value.__enter__.return_value
+            tool.extract_info.return_value = {"id": "abcdefghijk", "title": "Public video"}
+            source_worker.main()
+            options = downloader.call_args.args[0]
+            self.assertEqual(options["outtmpl"], "/task/work/video.%(ext)s")
+            self.assertEqual(options["paths"], {"home": "/task/work", "temp": "/task/work"})
+            result = json.loads(write.call_args.args[0])
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["metadata"]["id"], "abcdefghijk")
+            self.assertEqual(result["metadata"]["title"], "Public video")
+
 
 class SourceDownloadFailureTest(unittest.TestCase):
     def download(self, info=None, failure=None, files=(), validation_failure=None, valid=True):

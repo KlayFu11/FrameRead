@@ -80,10 +80,22 @@ def probe():
             "measurements": measurements, "dnsDiagnostic": dns_diagnostic}
 
 
+def resolve_scratch(request):
+    scratch = pathlib.Path(request.get("scratchDirectory", "/work"))
+    if scratch == pathlib.Path("/work"):
+        return scratch
+    if (scratch == pathlib.Path("/task/work") and scratch.is_dir()
+            and not scratch.is_symlink() and scratch.stat().st_uid == os.getuid()
+            and not scratch.stat().st_mode & 0o077):
+        return scratch
+    raise ValueError("unsupported scratch directory")
+
+
 def main():
     request = json.loads(pathlib.Path("/work/request.json").read_text(encoding="utf-8"))
     mode = request["mode"]
     os.chdir("/work")
+    scratch = resolve_scratch(request)
     if mode == "probe":
         pathlib.Path("/work/worker-result.json").write_text(json.dumps(probe()), encoding="utf-8")
         return
@@ -105,8 +117,8 @@ def main():
         "max_filesize": request["finalMaxBytes"],
         "format": "bv*[vcodec^=avc1][ext=mp4][height<=1080]+ba[acodec^=mp4a][ext=m4a]/b[ext=mp4]/bestvideo+bestaudio/best",
         "merge_output_format": "mp4",
-        "outtmpl": "/work/video.%(ext)s",
-        "paths": {"home": "/work", "temp": "/work"},
+        "outtmpl": str(scratch / "video.%(ext)s"),
+        "paths": {"home": str(scratch), "temp": str(scratch)},
         "overwrites": True,
         "continuedl": False,
         "js_runtimes": {"node": {}},
@@ -147,7 +159,7 @@ def main():
                     raise ValueError("metadata budget")
                 result = {"ok": True, "metadata": metadata}
                 if mode == "download":
-                    files = [item for item in pathlib.Path("/work").glob("video.*") if item.suffix.lower() in {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v"} and item.is_file() and not item.is_symlink()]
+                    files = [item for item in scratch.glob("video.*") if item.suffix.lower() in {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v"} and item.is_file() and not item.is_symlink()]
                     if len(files) != 1:
                         raise ValueError("ambiguous final file")
                     if files[0].stat().st_size > request["finalMaxBytes"]:
