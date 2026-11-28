@@ -10,7 +10,7 @@ set -eu
 export DOCKER_HOST=unix:///var/run/docker.sock
 unset DOCKER_CONTEXT
 export DOCKER_CONFIG="$PWD/runtime/s12/docker-config"
-S12_EXPECTED_SOURCE_ID='sha256:0b5f9695b1d463500e5dd859cddb07d861b9a8a36dcc040a3873176f5f391d63'
+S12_EXPECTED_SOURCE_ID='sha256:66d07eafaa56443bbd01e157cd7474d56d83960227d76eaebd64e864955dfa41'
 test "$(docker image inspect frameread-source:s12 --format '{{.Id}}')" = "$S12_EXPECTED_SOURCE_ID"
 docker build --pull=false -f scripts/source-runtime/fixtures/physical.Dockerfile --build-arg SOURCE_RUNTIME_IMAGE=frameread-source:s12 -t frameread-source:s12-physical .
 test "$(docker image inspect frameread-source:s12 --format '{{.Id}}')" = "$S12_EXPECTED_SOURCE_ID"
@@ -23,7 +23,7 @@ python3 scripts/acceptance/physical.py runtime/s12/physical-RUN_ID --engine-id E
 
 五个用例可用 `--case` 单独执行：
 
-- `merge`：实际生产 worker 下载两个小轨道并经 yt-dlp `Merger` 调用生产 FFmpeg 包装器；核对完成 hook、ffprobe、工作区和导出文件摘要。这不是 2 GiB 合并证据。
+- `merge`：实际生产 worker 下载两个小轨道并经 yt-dlp `Merger` 调用生产 FFmpeg 包装器；核对完成 hook、ffprobe、工作区和导出文件摘要，以及交接结果保留业务层必需的来源 `metadata.id`。这不是 2 GiB 合并证据。
 - `maximum-merge`：生成接近 2 GiB、合并后仍保留的实际 H.264 数据包轨道，分轨全部下载并由生产 Merger 合并；核对实体分配、传输和输出摘要、音视频流及固定上限。原点内容为受控编码数据，不能据此推导真实长视频解码复杂度。
 - `progressive`：合法小 MP4 后接显式 `free` box，总长恰好 2 GiB。服务器逐块发送全部实体字节，下载器真实 Range 下载，ffprobe 核验实际视频流；核对 origin 生成内容、工作区与导出摘要，以及 `st_blocks` 物理分配。填充不模拟长视频编码复杂度。
 - `oversize`：声明 2 GiB + 1 的同类 MP4，受控原点以非 Range 响应提供完整 `Content-Length`。必须观察到固定 yt-dlp `HttpFD.real_download.download` 原生体积拒绝分支及其实际 `data_len`、`max_data_len` 和源码摘要，且不导出；普通连接失败或 `MEDIA_DOWNLOAD_FAILED` 本身不能计为门禁通过。不能把提前拒绝写成完整超限文件已经传输。原样保留实际 `reason`、`failureType` 和 origin 发送计数，不预设其一定为 `MEDIA_TOO_LARGE`。
