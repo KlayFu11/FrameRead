@@ -69,6 +69,19 @@ def serve():
                 total = len(body)
                 blocks = lambda offset, count: [body[offset:offset + count]]
                 content_type = "video/mp4" if parsed.path.endswith(".mp4") else "audio/mp4"
+            elif parsed.path == "/maximum-video.mp4":
+                media = pathlib.Path("/proof-input/video.mp4")
+                total = media.stat().st_size
+                def blocks(offset, count):
+                    with media.open("rb") as source:
+                        source.seek(offset)
+                        while count:
+                            block = source.read(min(count, 1024 * 1024))
+                            if not block:
+                                raise EOFError("truncated fixture")
+                            count -= len(block)
+                            yield block
+                content_type = "video/mp4"
             elif parsed.path == "/bytes":
                 total = int(query["size"][0])
                 initial = int(query.get("offset", ["0"])[0])
@@ -123,6 +136,8 @@ def serve():
     temporary = STATE.with_suffix(".tmp")
     temporary.write_text(json.dumps({"videoSeed": base64.b64encode(video).decode("ascii"),
                                      "audioBytes": len(audio), "videoBytes": len(video),
+                                     "maximumBytes": pathlib.Path("/proof-input/video.mp4").stat().st_size
+                                     if pathlib.Path("/proof-input/video.mp4").is_file() else None,
                                      "publicAddress": PUBLIC, "port": PORT}), encoding="utf-8")
     temporary.replace(STATE)
     server.serve_forever()

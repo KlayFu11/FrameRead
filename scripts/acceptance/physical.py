@@ -82,6 +82,10 @@ def verify_checkpoint(snapshot):
     checkpoint = json.loads(snapshot["physical-checkpoint.json"])
     if checkpoint["usedBytes"] != TASK_MAX or len(checkpoint["files"]) != 4:
         raise AssertionError("physical 6GiB checkpoint mismatch")
+    expected_paths = {"/work/physical-0.bin", "/work/physical-1.bin",
+                      "/task/work/physical-2.bin", "/task/work/physical-3.bin"}
+    if {item["path"] for item in checkpoint["files"]} != expected_paths:
+        raise AssertionError("physical task files escaped the dedicated scratch directory")
     origin = origin_module()
     for item in checkpoint["files"]:
         if item["allocatedBytes"] < item["bytes"] or not 0 < item["bytes"] <= FINAL_MAX:
@@ -101,7 +105,12 @@ def verify_result(case, directory, result, snapshot, checkpoint=None):
         if checkpoint is None:
             raise AssertionError("physical task checkpoint was not verified while alive")
         item = checkpoint["files"][-1]
-        target = directory / pathlib.Path(item["path"]).name
+        task_path = pathlib.PurePosixPath(item["path"])
+        try:
+            relative = task_path.relative_to("/task")
+        except ValueError as error:
+            raise AssertionError("physical task append path is outside the task mount") from error
+        target = directory / "task" / pathlib.Path(*relative.parts)
         if result.get("ok") or result.get("reason") != "SOURCE_FETCH_UNAVAILABLE":
             raise AssertionError(f"task monitor returned unexpected classification: {result}")
         if target.stat().st_size != item["bytes"] + 1:
@@ -362,9 +371,11 @@ def self_test():
                 pass
             else:
                 raise AssertionError("unproven size rejection was accepted")
+        (directory / "task/work").mkdir(parents=True)
+        (directory / "task/work/unused.bin").write_bytes(b"")
         try:
             verify_result("task", directory, {"ok": False, "reason": "SOURCE_TIMEOUT"}, {},
-                          {"files": [{"path": "/task/unused.bin", "bytes": 0}]})
+                          {"files": [{"path": "/task/work/unused.bin", "bytes": 0}]})
         except AssertionError:
             pass
         else:

@@ -56,6 +56,8 @@ Status: frozen，2026-11-22。用户已确认 [Q1～Q8 与整体设计](../s3-al
 | 重试 | 仅确认瞬态 HTTP/下载分片最多 3 次含首次；工具整体不自动重启；拒绝目标、错成员及明确限制不重试。 |
 | 资源 | 最终视频 2048MiB，任务全部中间文件/输出合计 6GiB；日志、单份解析元数据各 1MiB。 |
 
+任务目录的内部布局固定为 Java 所有的 `/task` bind mount、supervisor 使用的 `source-request.json`/`source-result.json`/日志引用，以及 worker 专用的私有 `/task/work` scratch。supervisor 仅在 worker 运行期间临时开放任务根的穿越权限，任务根保持不可写，worker 不得直接写入任务根；确认 worker 树停止后，supervisor 不跟随 symlink，将 scratch 及其后代恢复为任务根原 uid/gid 和私有可清理权限，再恢复任务根原权限。`/work` 为容器内 tmpfs，承载工具请求、日志和临时输出，不能作为宿主任务目录的替代写入位置。
+
 Java 专用客户端禁代理、自动跳转和跨跳连接复用；每跳批准 DNS 连接地址并保留 TLS 主机校验，拒绝非法协议、userinfo、私网/回环/链路/保留/部署网段。E1 工具必须走固定 Linux namespace/veth/nftables 受限入口，子下载器与 FFmpeg 同受约束；不允许回退宿主直接执行。入口持续约束进程树、真实网络及目录。缺边界按 `SOURCE_FETCH_UNAVAILABLE` fail closed。运行配置、工具版本与 Windows/WSL2 等价证据分别记录，脚本存在不等于 E1 通过。
 
 ## 4. 恢复与清理

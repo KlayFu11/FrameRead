@@ -78,7 +78,7 @@ def task_pressure(request):
     with BoundedYoutubeDL({"quiet": True, "proxy": "", "ignoreconfig": True},
                           http_seconds=request["httpSeconds"]) as downloader:
         for index, size in enumerate(sizes):
-            path = pathlib.Path("/work" if index < 2 else "/task") / f"physical-{index}.bin"
+            path = pathlib.Path("/work" if index < 2 else "/task/work") / f"physical-{index}.bin"
             digest = hashlib.sha256()
             offset = 0
             with path.open("wb") as output:
