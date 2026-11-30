@@ -13,17 +13,13 @@ body {
 
 button,
 input,
-textarea,
-select {
+textarea {
   font: inherit;
 }
 
 button:focus-visible,
 input:focus-visible,
-textarea:focus-visible,
-select:focus-visible,
-a:focus-visible,
-summary:focus-visible {
-  outline: 3px solid #1d6bd5;
-  outline-offset: 3px;
+textarea:focus-visible {
+  outline: 2px solid #c5f946;
+  outline-offset: 2px;
 }
