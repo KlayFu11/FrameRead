@@ -10,7 +10,7 @@ FrameRead 是一个完整的长视频理解与分析平台。开发以当前工�
 
 后端采用 Java 21、Spring Boot 和 LangChain4j。MySQL、MyBatis-Plus 与 Flyway 管理业务数据，Redis/Redisson 负责会话、缓存与协调，RocketMQ 投递分析，MinIO 保存资源，Qdrant 支持向量检索。前端使用 Vue 3 与 Vite，浏览器扩展基于 Manifest V3。Docker Compose 启动中间件，应用与媒体工具按部署契约配置和运行。
 
-产品范围、业务流程和验收以 [PRD V3](docs/prototype/PRD.v3.md) 为准。系统设计、模块接口、数据与运行契约以 [全局技术 SPEC](docs/prototype/SPEC.md) 为准。
+产品范围、业务流程和验收以 [PRD V3](docs/prototype/PRD.v3.md) 为准。系统设计、模块接口、数据与运行契约以 [全局技术 SPEC](docs/prototype/SPEC.md) 为准。视觉设计与后续新增功能模块的界面规范以 [DESIGN.md](DESIGN.md) 为唯一权威。
 
 ## 目录结构
 
@@ -33,6 +33,7 @@ FrameRead/
 │       └── test/java/              # 后端测试，与被测包对应
 ├── client/src/                     # Vue 工作区、API/SSE、播放器、报告与测试
 ├── extension/                      # MV3 侧栏、后台脚本、lib/ 与 tests/
+├── DESIGN.md                       # 项目唯一视觉设计规范（新增功能模块界面统一参照）
 ├── docker-compose.yml              # 中间件编排
 ├── .env.example                    # 环境配置样例
 ├── rocketmq/                       # Broker 配置
@@ -40,6 +41,7 @@ FrameRead/
 ├── .github/workflows/              # CI
 ├── docs/
 │   ├── prototype/                  # 产品需求、全局技术规格和验收索引
+│   ├── frontend/                   # 前端视觉与动效方案离线对比演示归档
 │   ├── adr/                        # 架构决策
 │   ├── agents/                     # 任务跟踪与领域文档约定
 │   ├── research/                   # 工程核查与独立调研
@@ -168,6 +170,7 @@ Web 与扩展通过 HTTP/SSE 访问后端。`controller` 与 `consumer` 调用 `
 | --- | --- | --- |
 | 确认产品能力、业务旅程或验收标准 | [PRD V3](docs/prototype/PRD.v3.md) | 产品范围、用户操作、异常行为与 A3 验收。 |
 | 设计或审查 API、数据、媒体处理、分析和异步恢复 | [全局技术 SPEC](docs/prototype/SPEC.md) · [ADR](docs/adr/) | 模块职责、事务和运行契约，按主题查架构决策。 |
+| 设计、优化或新增前端功能模块界面 | [视觉设计规范](DESIGN.md) · [风格对比归档](docs/frontend/style-explorer.html) | 项目唯一视觉设计规范（色板、字体、品牌与组件约束），后续新增功能模块统一参照。 |
 | 对齐模块、选择交付阶段、编写规格、拆分或实现 Ticket | [模块地图](.scratch/frameread-v1/map.md) · [正式交付计划](.scratch/frameread-v1/delivery-plan.md) · [Issue tracker](docs/agents/issue-tracker.md) · [Triage labels](docs/agents/triage-labels.md) | 模块归属、正式阶段与依赖、切片文件和流转状态。 |
 | 确认领域术语或编写 ADR | [术语表](GLOSSARY.md) · [Domain docs](docs/agents/domain.md) | 业务词汇及领域文档约定。 |
 | 核实工程实现或规划验证 | [架构审查](docs/research/FrameRead_Architecture_Audit.md) · [实施依据](docs/research/FrameRead_Feasibility_Analysis.md) · [评审模板](docs/research/FrameRead_Review_Prompt.md) | 静态证据、验证重点和审查入口。 |

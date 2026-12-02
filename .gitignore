@@ -1,6 +1,7 @@
 # Local editor and agent history
 .history/
 .workbuddy/
+.oil-ui/
 
 # Local reference source
 /reference-project/

@@ -29,7 +29,7 @@ D1 排期与 S12 最终证据更新至 2026-11-29。S0～S10 行内保留所属�
 | --- | --- | --- |
 | Decision Ticket 01 | [派发待确认投影](issues/01-analysis-dispatch-pending-projection.md#answer) 已于 2026-11-24 经用户确认解决；只消除该项设计阻塞，不表示 C-A 整体冻结。 | [S6 实现与运行验收](s6-execution.md)已通过本机真实依赖验收；C-A 公共面按 S6 规格落地，S7/S8 不得改变已定状态所有权。 |
 | S5 复核与 G-R | 306 项原后端证据及 S6 两项边界修复保留。2026-11-27 已补真实 Ark、1120 秒视频纯 OCR、混合检索、报告、追问与实际 Web 定位，见 [Ark 补证](s10/ark-verification.md)。 | 真实模型/视频子项已有所述范围证据；完整 G-R 按 S5 原矩阵核对，双平台 fresh 字幕另归完整 A3-09，不新增真实 ASR 门禁。 |
-| D1 前端体验优化输入 | 用户已确认在全部产品开发和测试完成后，根据实际使用体验提供优化文档；明确待办见 [Task 02 / D1](issues/02-d1-frontend-optimization-input.md)。 | 功能开发、测试、S11 已确认业务面的交付及 S12 功能工程验收均可推进。A3-21 后置独立验收，不标为已通过。 |
+| D1 前端体验优化输入 | 2026-11-30 已统一定立视觉设计规范 [DESIGN.md](../../DESIGN.md)（曜石冰蓝），2026-12-02 补齐主界面动效与交互手感规范（帧尘微澜 + 局部柔光/中缝光流/四角取景折角 + Archivo 宽体标语）。D1 视觉与动效规范统一收敛至根目录 DESIGN.md；离线对比演示归档于 [style-explorer.html](../../docs/frontend/style-explorer.html) 与 `docs/frontend/motion-*.html`。完整范围继续由 [Task 02 / D1](issues/02-d1-frontend-optimization-input.md)跟踪。 | 本轮实施曜石冰蓝深色主题、开源字体、品牌文案与主界面轻量交互动效落地。功能工程结论保持原范围；A3-21 后置独立验收，未执行，不标为已通过。 |
 | E1 下载执行边界 | 最终镜像的 5 组受控网络、权限、进程树、期限与资源检查及 Java→Docker 通过，公网实际获取通过，拒绝网段保持生效。6 GiB 为稀疏计量与缩小预算，未做全量物理传输。 | 本机 Windows Docker Linux 边界已验证；独立 Linux 部署按用户要求留到最终阶段，不增加当前 S3 门禁。 |
 | G-S 平台运行 | 通用 MP4、YouTube watch/Shorts/youtu.be/附 list 单视频、Bili BV/av/b23 与缺省/指定 P 均实际保存，来源及对象摘要一致；Bili 各 P 和 list 样本另核对实际文件时长。Web/真实 MV3、8 媒体重启与删除回收通过，G-S 已通过本机验收。 | 来源能力可被后续双平台材料阶段消费；字幕和分析不由 S3 的通过推定完成。本次未自动启动下一阶段。 |
 | E0 与 G-* 运行能力 | S0 Windows 主链、S1 G-M、S2 上传、S3 本机 G-S 和 S4 本机 G-V 已通过；真实 Ark Embedding 及纯 OCR 长视频已补证。S4 双平台字幕正例仍不齐，完整 G-R/G-A/G-I 按各自门禁签收。 | G-V 可供后续已冻结公共面消费；不得把本地材料或 OCR 补证当作双平台字幕和后续 G-* 全部通过。 |
