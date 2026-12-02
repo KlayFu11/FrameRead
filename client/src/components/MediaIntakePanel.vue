@@ -17,10 +17,15 @@ defineEmits(['file-change', 'drag-enter', 'drag-over', 'drag-leave', 'drop',
   <div>
     <input type="file" id="file-input" hidden accept=".mp4,.mov,.mkv,.avi,.webm,.m4v"
            @change="$emit('file-change', $event)" />
-    <div class="upload-magnet" :class="{ processing: uploading, 'is-dragover': isDragOver }"
+    <div class="upload-magnet motion-surface" :class="{ processing: uploading, 'is-dragover': isDragOver }"
          @dragenter.prevent="$emit('drag-enter')" @dragover.prevent="$emit('drag-over')"
          @dragleave.prevent="$emit('drag-leave')" @drop.prevent="$emit('drop', $event)">
+      <span class="corner-bracket cb-tl" aria-hidden="true"></span>
+      <span class="corner-bracket cb-tr" aria-hidden="true"></span>
+      <span class="corner-bracket cb-bl" aria-hidden="true"></span>
+      <span class="corner-bracket cb-br" aria-hidden="true"></span>
       <div v-if="!uploading" class="split-container">
+        <div class="seam-beam" aria-hidden="true"></div>
         <label for="file-input" class="skew-pane pane-local">
           <div class="pane-content unskew">
             <div class="magnet-icon">
@@ -34,11 +39,11 @@ defineEmits(['file-change', 'drag-enter', 'drag-over', 'drag-leave', 'drop',
         <div class="skew-pane pane-url">
           <div class="pane-content unskew">
             <div class="magnet-icon">
-              <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1 4-10z"/></svg>
+              <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
             </div>
             <span class="magnet-title">WEB LINK</span>
             <span class="magnet-desc">B站 / YouTube / 抖音</span>
-            <div class="url-input-box" @click.stop>
+            <div class="url-input-box" data-motion-pure="true" @click.stop>
               <input :value="videoUrl" type="text" inputmode="url" autocomplete="off" spellcheck="false"
                      placeholder="粘贴视频链接..." aria-label="视频链接" :disabled="uploading"
                      @input="$emit('update:videoUrl', $event.target.value)" @keyup.enter="$emit('import-url')" />
