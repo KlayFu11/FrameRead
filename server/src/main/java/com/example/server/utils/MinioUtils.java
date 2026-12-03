@@ -32,15 +32,26 @@ public class MinioUtils {
 
     private final MinioClient minioClient;
     private final MinioClient boundedMinioClient;
+    private final MinioClient presignMinioClient;
     private final String bucketName;
     private final String endpoint;
 
+    public MinioUtils(MinioClient minioClient,
+                      MinioClient boundedMinioClient,
+                      String bucketName,
+                      String endpoint) {
+        this(minioClient, boundedMinioClient, minioClient, bucketName, endpoint);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
     public MinioUtils(@Qualifier("minioClient") MinioClient minioClient,
                       @Qualifier("boundedMinioClient") MinioClient boundedMinioClient,
+                      @Qualifier("presignMinioClient") MinioClient presignMinioClient,
                       @Value("${minio.bucketName}") String bucketName,
                       @Value("${minio.endpoint}") String endpoint) {
         this.minioClient = minioClient;
         this.boundedMinioClient = boundedMinioClient;
+        this.presignMinioClient = presignMinioClient == null ? minioClient : presignMinioClient;
         this.bucketName = bucketName;
         this.endpoint = endpoint.replaceAll("/+$", "");
     }
@@ -216,9 +227,18 @@ public class MinioUtils {
     }
 
     public String readableSource(String source) {
+        return presignSource(minioClient, source);
+    }
+
+    /** 为浏览器直连播放签发预签名地址；配置 minio.public-endpoint 时使用对外可访问地址。 */
+    public String publicReadableSource(String source) {
+        return presignSource(presignMinioClient, source);
+    }
+
+    private String presignSource(MinioClient client, String source) {
         if (source == null || !source.startsWith(endpoint + "/" + bucketName + "/")) return source;
         try {
-            return minioClient.getPresignedObjectUrl(GetPresignedObjectUrlArgs.builder()
+            return client.getPresignedObjectUrl(GetPresignedObjectUrlArgs.builder()
                     .method(Method.GET)
                     .bucket(bucketName)
                     .object(objectName(source))

@@ -14,7 +14,16 @@ FrameRead 是基于 Java 21、Spring Boot 和 Vue 3 的长视频理解与分析�
 | `docker-compose.yml`、`rocketmq/`、`.env.example` | 中间件编排、Broker 配置和环境样例 |
 | `scripts/`、`.github/workflows/` | 启动脚本和 CI |
 
-MySQL、MyBatis-Plus 和 Flyway 管理业务数据与 Checkpoint。Redis/Redisson 提供会话、缓存和协调，RocketMQ 投递异步分析，MinIO 保存媒体资源，Qdrant 支持证据检索。应用与 FFmpeg、OCR 和下载工具运行在宿主机，中间件由 Compose 启动。Windows 原生启动见[本地运行说明](docs/deployment/windows-local.md)，Bash 入口为 `scripts/dev-up.sh`；链接获取的部署条件与验证依据见 [SPEC 的运行说明](docs/prototype/SPEC.md#spec-verification)。
+MySQL、MyBatis-Plus 和 Flyway 管理业务数据与 Checkpoint。Redis/Redisson 提供会话、缓存和协调，RocketMQ 投递异步分析，MinIO 保存媒体资源，Qdrant 支持证据检索。
+
+### 启动方式
+
+- **Docker 全容器一键启动（推荐体验）**：复制 `.env.example` 为 `.env`，替换示例密码并填入模型凭证后执行：
+  ```bash
+  docker compose -f docker-compose.yml -f docker-compose.app.yml --env-file .env up -d --build
+  ```
+  构建完成后打开 `http://127.0.0.1:5173/` 即可使用（后端 API 映射至 `http://127.0.0.1:9090`）。
+- **宿主机开发启动**：应用与 FFmpeg、OCR 运行在宿主机，中间件由基础 `docker-compose.yml` 启动。Windows 原生启动见[本地运行说明](docs/deployment/windows-local.md)，Bash 入口为 `scripts/dev-up.sh`；链接获取的部署条件与验证依据见 [SPEC 的运行说明](docs/prototype/SPEC.md#spec-verification)。
 
 ## 项目文档
 

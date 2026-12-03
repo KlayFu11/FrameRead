@@ -45,6 +45,21 @@ public class MinioConfig {
     }
 
     @Bean
+    public MinioClient presignMinioClient(
+            @Value("${minio.endpoint}") String endpoint,
+            @Value("${minio.public-endpoint:}") String publicEndpoint,
+            @Value("${minio.accessKey}") String accessKey,
+            @Value("${minio.secretKey}") String secretKey) {
+        String target = (publicEndpoint == null || publicEndpoint.isBlank()) ? endpoint : publicEndpoint;
+        // 显式指定默认 region，使预签名计算纯本地离线完成，容器内无需反向连接宿主机公网地址。
+        return MinioClient.builder()
+                .endpoint(target)
+                .credentials(accessKey, secretKey)
+                .region("us-east-1")
+                .build();
+    }
+
+    @Bean
     public MinioClient boundedMinioClient(
             @Value("${minio.endpoint}") String endpoint,
             @Value("${minio.accessKey}") String accessKey,

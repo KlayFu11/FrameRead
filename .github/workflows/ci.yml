@@ -40,6 +40,7 @@ jobs:
         run: |
           bash -n scripts/dev-up.sh
           docker compose --env-file .env.example config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.app.yml --env-file .env.example config --quiet
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

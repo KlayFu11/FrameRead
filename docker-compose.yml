@@ -72,6 +72,7 @@ services:
       NAMESRV_ADDR: rmqnamesrv:9876
       BROKER_ID: 0
       BROKER_ROLE: ASYNC_MASTER
+      RMQ_BROKER_IP1: ${RMQ_BROKER_IP1:-127.0.0.1}
       RMQ_BROKER_PORT: ${RMQ_BROKER_PORT:-10911}
       RMQ_BROKER_VIP_PORT: ${RMQ_BROKER_VIP_PORT:-10909}
       JAVA_OPT_EXT: -server -Xms256m -Xmx256m -Xmn128m
@@ -85,7 +86,7 @@ services:
       - |
         test "$$RMQ_BROKER_VIP_PORT" -eq "$$((RMQ_BROKER_PORT - 2))" || { echo 'Broker VIP port must equal listenPort minus two' >&2; exit 1; }
         cp /home/rocketmq/broker.conf /tmp/frameread-broker.conf
-        printf '\nlistenPort = %s\n' "$$RMQ_BROKER_PORT" >> /tmp/frameread-broker.conf
+        printf '\nbrokerIP1 = %s\nlistenPort = %s\n' "$$RMQ_BROKER_IP1" "$$RMQ_BROKER_PORT" >> /tmp/frameread-broker.conf
         exec sh mqbroker -n rmqnamesrv:9876 -c /tmp/frameread-broker.conf
     depends_on:
       - rmqnamesrv
