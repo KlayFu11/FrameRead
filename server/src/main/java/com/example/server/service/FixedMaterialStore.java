@@ -147,9 +147,18 @@ public class FixedMaterialStore {
     }
 
     public FixedMediaMaterials read(Long mediaId) {
-        // 真源读取不得落入调用方旧事务的快照，也不消费 Redis 授权缓存。
+        return readInternal(mediaId, true);
+    }
+
+    /** 读取已发布固定材料但跳过无关关键帧全量下载哈希，用于单帧查询等高频只读路径。 */
+    public FixedMediaMaterials readWithoutFrameAudit(Long mediaId) {
+        return readInternal(mediaId, false);
+    }
+
+    private FixedMediaMaterials readInternal(Long mediaId, boolean verifyAllFrames) {
+        // 真源读取不得落入调用方旧事务的快照，也不消费 Redis 授权缓存；只读查询无需排他行锁。
         Manifest manifest = transactions.execute(status -> {
-            MediaFile row = requireActive(mediaId);
+            MediaFile row = requireActiveRead(mediaId);
             if (row.getFixedMaterialsFingerprint() == null) {
                 if (checkpoints.findPayload(mediaId, MANIFEST) != null) throw materialsUnavailable();
                 return null;
@@ -186,7 +195,9 @@ public class FixedMaterialStore {
                 throw materialsUnavailable("MATERIAL_PAYLOAD_FINGERPRINT_MISMATCH");
             }
             validateContext(mediaId, result);
-            verifyAvailableFrames(result);
+            if (verifyAllFrames) {
+                verifyAvailableFrames(result);
+            }
             lifecycle.requireActive(mediaId);
             return result;
         } catch (BusinessException failure) {
@@ -492,6 +503,12 @@ public class FixedMaterialStore {
 
     private com.example.server.entity.MediaFile requireActive(Long id) {
         var row = media.lockById(id);
+        if (row == null || Boolean.TRUE.equals(row.getDeleted())) throw unavailable("MEDIA_UNAVAILABLE");
+        return row;
+    }
+
+    private com.example.server.entity.MediaFile requireActiveRead(Long id) {
+        var row = media.selectById(id);
         if (row == null || Boolean.TRUE.equals(row.getDeleted())) throw unavailable("MEDIA_UNAVAILABLE");
         return row;
     }

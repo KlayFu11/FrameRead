@@ -106,8 +106,24 @@ public final class AgentExecutionBudget {
         state.account.tokens += estimatedTokens;
         state.account.cost += estimatedCost;
         if (!known) state.account.unknownUsages++;
-        state.listener.onUsage(normalized, estimatedTokens, estimatedCost, known);
-        settlePending(state, normalized, outcome, estimatedTokens, estimatedCost, diagnostic);
+        RuntimeException usageFailure = null;
+        try {
+            state.listener.onUsage(normalized, estimatedTokens, estimatedCost, known);
+        } catch (RuntimeException error) {
+            usageFailure = error;
+        }
+        try {
+            settlePending(state, normalized, outcome, estimatedTokens, estimatedCost, diagnostic);
+        } catch (RuntimeException settleFailure) {
+            if (usageFailure != null) {
+                usageFailure.addSuppressed(settleFailure);
+                throw usageFailure;
+            }
+            throw settleFailure;
+        }
+        if (usageFailure != null) {
+            throw usageFailure;
+        }
         if (state.account.tokens > state.maxTokens || state.account.cost > state.maxCost
                 || (!known && state.maxCost < Double.POSITIVE_INFINITY)) {
             throw new BudgetExceededException(!known && state.maxCost < Double.POSITIVE_INFINITY

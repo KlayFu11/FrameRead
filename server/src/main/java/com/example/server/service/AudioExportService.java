@@ -14,6 +14,8 @@ public class AudioExportService {
     private static final long CONVERSION_TIMEOUT_MINUTES = 15;
 
     private final MediaService mediaService;
+    @org.springframework.beans.factory.annotation.Value("${tool.ffmpeg.dir:}")
+    private String ffmpegDir = "";
 
     public AudioExportService(MediaService mediaService) {
         this.mediaService = mediaService;
@@ -31,7 +33,7 @@ public class AudioExportService {
         try {
             outputPath = Files.createTempFile("dovideo-audio-", ".mp3");
             process = new ProcessBuilder(
-                    "ffmpeg", "-y", "-i", inputPath,
+                    com.example.server.utils.FfmpegExecutable.resolve(ffmpegDir), "-y", "-i", inputPath,
                     "-vn", "-acodec", "libmp3lame", "-q:a", "2", outputPath.toString())
                     .redirectErrorStream(true)
                     .redirectOutput(ProcessBuilder.Redirect.DISCARD)

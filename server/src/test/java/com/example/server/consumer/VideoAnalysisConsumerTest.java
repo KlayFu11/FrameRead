@@ -150,4 +150,17 @@ class VideoAnalysisConsumerTest {
         verify(work).release(execution);
         verifyNoInteractions(failed);
     }
+
+    @Test
+    void wrappedMaterialCoordinationFailureRequestsRedeliveryInsteadOfDeadLettering() {
+        when(work.claim(eq(message), any())).thenReturn(execution);
+        doThrow(new IllegalStateException("AI analysis failed",
+                new FixedMaterialStore.MaterialCoordinationException("RETRIEVAL_ACCOUNTING_UNAVAILABLE")))
+                .when(ai).asyncAnalyze(7L, "goal", AnalysisMode.GENERAL, execution);
+
+        assertThrows(FixedMaterialStore.MaterialCoordinationException.class, () -> consumer.onMessage(message));
+        verify(work, never()).fail(any(), anyBoolean(), anyBoolean(), any());
+        verify(work).release(execution);
+        verifyNoInteractions(failed, mq);
+    }
 }

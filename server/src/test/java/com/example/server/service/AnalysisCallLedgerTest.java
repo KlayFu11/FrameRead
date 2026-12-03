@@ -72,4 +72,36 @@ class AnalysisCallLedgerTest {
         assertThrows(NoSuchElementException.class, () -> ledger.settleLate("call-2", 1, 0.1));
         verify(mapper, never()).settleIfOpen(eq("call-2"), anyString(), anyLong(), anyDouble(), anyString(), any());
     }
+
+    @Test
+    void budgetListenerUsageFailureStillSettlesThePendingCallLedger() {
+        java.util.concurrent.atomic.AtomicReference<String> settledCall = new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicLong settledTokens = new java.util.concurrent.atomic.AtomicLong();
+        AgentExecutionBudget.BudgetListener listener = new AgentExecutionBudget.BudgetListener() {
+            @Override
+            public String onCallRegistered(String category) {
+                return "call-budget-1";
+            }
+
+            @Override
+            public void onUsage(String category, long tokens, double cost, boolean known) {
+                throw new AgentExecutionBudget.BudgetExceededException("exceeded");
+            }
+
+            @Override
+            public void onCallSettled(String callId, String outcome, long tokens, double cost, String diagnostic) {
+                settledCall.set(callId);
+                settledTokens.set(tokens);
+            }
+        };
+
+        try (var ignored = AgentExecutionBudget.open(10_000L, 10L, 100L, 0D, listener)) {
+            AgentExecutionBudget.recordCall("model");
+            assertThrows(AgentExecutionBudget.BudgetExceededException.class,
+                    () -> AgentExecutionBudget.recordUsage("model", 150L, 0D, true));
+        }
+
+        assertEquals("call-budget-1", settledCall.get());
+        assertEquals(150L, settledTokens.get());
+    }
 }

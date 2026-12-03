@@ -107,6 +107,37 @@ class SummaryProjectionServiceTest {
         verify(media).markSummaryRetry(eq(7L), eq(5L), isNull(), contains("SUMMARY_PROJECTION_FAILED"), eq(8));
     }
 
+    @Test
+    void terminalNonCompletedWorkInvalidatesPendingCandidateInsteadOfHotLooping() {
+        when(lifecycle.lockActive(7L)).thenReturn(row(7L, 5L, 4L, 5L, 0));
+        AnalysisWorkService.Work failed = new AnalysisWorkService.Work();
+        failed.goal = "goal";
+        failed.stage = TaskStage.DEAD_LETTERED;
+        failed.completionSequence = 5L;
+        when(work.load(anyLong(), anyString())).thenReturn(failed);
+
+        service().syncOne(7L, 5L);
+
+        verify(media).invalidateSummaryPending(7L, "work:v2:GENERAL:hash", "SUMMARY_WORK_NOT_COMPLETED");
+        verify(media, never()).applySummary(anyLong(), anyLong(), anyString());
+    }
+
+    @Test
+    void activeRevisionWorkSchedulesBackoffRetryInsteadOfStarvingScanBatch() {
+        when(lifecycle.lockActive(7L)).thenReturn(row(7L, 5L, 4L, 5L, 0));
+        when(media.lockById(7L)).thenReturn(row(7L, 5L, 4L, 5L, 0));
+        AnalysisWorkService.Work revising = new AnalysisWorkService.Work();
+        revising.goal = "goal";
+        revising.stage = TaskStage.DISPATCH_PENDING;
+        revising.completionSequence = 5L;
+        when(work.load(anyLong(), anyString())).thenReturn(revising);
+
+        service().syncOne(7L, 5L);
+
+        verify(media).markSummaryRetry(eq(7L), eq(5L), notNull(), contains("SUMMARY_PROJECTION_FAILED"), eq(8));
+        verify(media, never()).applySummary(anyLong(), anyLong(), anyString());
+    }
+
     private SummaryProjectionService service() {
         return new SummaryProjectionService(media, checkpoints, json, mediaService, lifecycle, work,
                 transactions, clock, 32);

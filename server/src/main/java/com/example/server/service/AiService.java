@@ -208,7 +208,8 @@ public class AiService {
         } catch (Exception e) {
             if (e instanceof AgentExecutionBudget.DeadlineExceededException deadline)
                 throw new AgentLoopService.BudgetExceededException(deadline.getMessage(), deadline);
-            if (e instanceof FixedMaterialStore.MaterialCoordinationException coordination) throw coordination;
+            FixedMaterialStore.MaterialCoordinationException coordination = findMaterialCoordination(e);
+            if (coordination != null) throw coordination;
             if (!durableExecution) {
                 try {
                     checkpointService.saveFailure(mediaId, userGoal, resolvedMode, currentStage, e);
@@ -376,9 +377,18 @@ public class AiService {
      * 明确缺失返回重新导入提示，依赖故障返回暂不可用，二者不伪装成同一种失败。
      */
     public VideoContext requireMaterialContext(Long mediaId) {
+        return requireMaterialContext(mediaId, true);
+    }
+
+    /** 读取单张证据帧时仅核验材料清单与上下文，避免每次看图全量重算所有关键帧摘要。 */
+    public VideoContext requireMaterialContextForFrame(Long mediaId) {
+        return requireMaterialContext(mediaId, false);
+    }
+
+    private VideoContext requireMaterialContext(Long mediaId, boolean verifyAllFrames) {
         FixedMediaMaterials fixed;
         try {
-            fixed = materials.read(mediaId);
+            fixed = verifyAllFrames ? materials.read(mediaId) : materials.readWithoutFrameAudit(mediaId);
         } catch (com.example.server.exception.BusinessException confirmed) {
             if (transientMaterialFailure(confirmed)) throw materialCheckUnavailable(mediaId, confirmed);
             throw materialsMissing(mediaId);
@@ -394,6 +404,16 @@ public class AiService {
         }
         if (legacy == null) throw materialsMissing(mediaId);
         return legacy;
+    }
+
+    private FixedMaterialStore.MaterialCoordinationException findMaterialCoordination(Throwable error) {
+        for (int depth = 0; error != null && depth < 16; depth++, error = error.getCause()) {
+            if (error instanceof FixedMaterialStore.MaterialCoordinationException coordination) {
+                return coordination;
+            }
+            if (error.getCause() == error) break;
+        }
+        return null;
     }
 
     /**

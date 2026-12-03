@@ -139,6 +139,11 @@ public class VideoAnalysisConsumer implements RocketMQListener<MessageExt> {
         } catch (FixedMaterialStore.MaterialCoordinationException error) {
             if (!work.completed(execution)) throw error;
         } catch (Exception error) {
+            FixedMaterialStore.MaterialCoordinationException coordination = findMaterialCoordination(error);
+            if (coordination != null) {
+                if (!work.completed(execution)) throw coordination;
+                return;
+            }
             if (work.completed(execution)) {
                 log.warn("analysis_after_completion_failed mediaId={} admissionId={}", id, execution.admissionId(), error);
                 return;
@@ -204,6 +209,16 @@ public class VideoAnalysisConsumer implements RocketMQListener<MessageExt> {
             log.error("failed_analysis_dead_letter_failed mediaId={}", message.getMediaId(), dispatchError);
             if (!recorded) throw dispatchError;
         }
+    }
+
+    private FixedMaterialStore.MaterialCoordinationException findMaterialCoordination(Throwable error) {
+        for (int depth = 0; error != null && depth < 16; depth++, error = error.getCause()) {
+            if (error instanceof FixedMaterialStore.MaterialCoordinationException coordination) {
+                return coordination;
+            }
+            if (error.getCause() == error) break;
+        }
+        return null;
     }
 
     private boolean permanent(Throwable error) {

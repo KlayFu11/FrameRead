@@ -29,6 +29,7 @@ public class SegmentedTranscriptionService {
     private final AgentTelemetry telemetry;
     @Value("${ai.asr.url:}") private String asrUrl = "";
     @Value("${ai.asr.model:}") private String asrModel = "";
+    @Value("${tool.ffmpeg.dir:}") private String ffmpegDir = "";
 
     public SegmentedTranscriptionService(AliyunAsrUtils aliyunAsrUtils, AgentTelemetry telemetry) {
         this.aliyunAsrUtils = aliyunAsrUtils;
@@ -119,7 +120,7 @@ public class SegmentedTranscriptionService {
 
     void runFfmpeg(String videoPath, Path outputPattern) throws Exception {
         Process process = new ProcessBuilder(
-                "ffmpeg", "-y", "-i", videoPath,
+                com.example.server.utils.FfmpegExecutable.resolve(ffmpegDir), "-y", "-i", videoPath,
                 "-vn", "-acodec", "pcm_s16le", "-ac", "1", "-ar", "16000",
                 "-f", "segment", "-segment_time", "60", "-reset_timestamps", "1",
                 outputPattern.toString())

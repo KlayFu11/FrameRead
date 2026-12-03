@@ -42,7 +42,7 @@ defineEmits(['file-change', 'drag-enter', 'drag-over', 'drag-leave', 'drop',
               <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
             </div>
             <span class="magnet-title">WEB LINK</span>
-            <span class="magnet-desc">B站 / YouTube / 抖音</span>
+            <span class="magnet-desc">B站 / YouTube / 公开视频链接</span>
             <div class="url-input-box" data-motion-pure="true" @click.stop>
               <input :value="videoUrl" type="text" inputmode="url" autocomplete="off" spellcheck="false"
                      placeholder="粘贴视频链接..." aria-label="视频链接" :disabled="uploading"

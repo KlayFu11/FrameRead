@@ -141,7 +141,14 @@ public class SummaryProjectionService {
                     media.invalidateSummaryPending(mediaId, scope, "WORK_REPLACED");
                     return null;
                 }
-                if (current.stage != com.example.server.dto.TaskStage.COMPLETED) return null;
+                if (current.stage != com.example.server.dto.TaskStage.COMPLETED) {
+                    if (current.stage != null && current.stage.terminal()) {
+                        media.invalidateSummaryPending(mediaId, scope, "SUMMARY_WORK_NOT_COMPLETED");
+                        return null;
+                    }
+                    // 修订等非终态进行中时按退避延迟重试，避免 scanDue 每 5 秒热循环导致批量饥饿。
+                    throw new IllegalStateException("SUMMARY_WAIT_WORK_" + current.stage);
+                }
                 String resultKey = "goal:" + scope.substring(AnalysisWorkService.PREFIX.length()) + ":result";
                 String payload = checkpoints.findPayload(mediaId, resultKey);
                 AgentState state;
@@ -150,7 +157,10 @@ public class SummaryProjectionService {
                 } catch (Exception invalid) {
                     throw new IllegalStateException("摘要结果 Checkpoint 无法读取", invalid);
                 }
-                if (state == null || state.result() == null || !Objects.equals(current.goal, state.goal())) return null;
+                if (state == null || state.result() == null || !Objects.equals(current.goal, state.goal())) {
+                    media.invalidateSummaryPending(mediaId, scope, "SUMMARY_RESULT_INVALID");
+                    return null;
+                }
                 String markdown = state.result().toMarkdown();
                 if (markdown == null || markdown.isBlank()) throw new IllegalStateException("摘要结果为空");
                 if (media.applySummary(mediaId, sequence, markdown) != 1) return null;

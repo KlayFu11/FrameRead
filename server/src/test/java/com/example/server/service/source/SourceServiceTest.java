@@ -208,7 +208,9 @@ class SourceServiceTest {
         SourceService service = new SourceService(new SourceProperties(), null, tool);
         for (String input : java.util.List.of(
                 "https://www.youtube.com/watch?v=BaW_jenozKc&list=PLcontrolled&t=8&start=8&end=9",
-                "https://www.youtube.com/shorts/BaW_jenozKc?list=PLcontrolled&t=8&start=8&end=9")) {
+                "https://www.youtube.com/shorts/BaW_jenozKc?list=PLcontrolled&t=8&start=8&end=9",
+                "https://www.youtube.com/embed/BaW_jenozKc?start=8",
+                "https://www.youtube.com/live/BaW_jenozKc?feature=share")) {
             ResolvedSource source = service.resolve(input, directory, Instant.now().plusSeconds(30));
             assertEquals("BaW_jenozKc", source.identity().videoId());
             assertEquals("BaW_jenozKc", source.identity().memberId());

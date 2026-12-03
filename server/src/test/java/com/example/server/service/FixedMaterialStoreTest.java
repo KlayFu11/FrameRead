@@ -538,4 +538,25 @@ class FixedMaterialStoreTest {
         assertNotEquals(admission, replacement);
         assertFalse(first.isFinishedAdmission(42L, "goal", AnalysisMode.GENERAL, admission));
     }
+
+    @Test
+    void interactiveReadSkipsExclusiveRowLockAndUnrelatedFrameDownloads() {
+        FixedMaterialStore store = store(clock);
+        var claim = claim(store);
+        String key = "media/42/evidence-frames/frame-" + java.util.UUID.randomUUID() + ".jpg";
+        byte[] original = new byte[]{7, 8, 9};
+        objectData.put(key, original);
+        String token = lifecycle.reserveCandidate(42L, claim.attemptId(),
+                new com.example.server.dto.MediaCleanupResource("OBJECT", objects.objectUrl(key)),
+                java.time.Duration.ofSeconds(120));
+        lifecycle.settleCandidate(42L, token, true);
+        store.publish(claim, materialWithFrame(key, original));
+
+        clearInvocations(media, objects);
+        FixedMediaMaterials light = store.readWithoutFrameAudit(42L);
+
+        assertNotNull(light);
+        verify(media, never()).lockById(42L);
+        verify(objects, never()).copyManagedFileTo(anyString(), any());
+    }
 }

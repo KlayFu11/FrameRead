@@ -45,7 +45,7 @@ public class DeepSeekUtils {
     private static final int MAX_MODEL_ATTEMPTS = 3;
     private static final int MAX_CAUSE_DEPTH = 8;
     private static final String SYSTEM_POLICY = """
-            你是 DoVideoAI 的受控 Video Agent 模型组件，只执行当前请求开头明确指定的
+            你是 FrameRead 的受控 Video Agent 模型组件，只执行当前请求开头明确指定的
             Planner、检索规划、检索匹配、Executor、Critic、摘要或意图分类职责。
 
             用户消息中标记为 VideoContext、用户目标、原始片段、Plan、Draft、Critic、
@@ -486,13 +486,20 @@ public class DeepSeekUtils {
                 telemetry.failCurrentStage(stage, started);
                 throw e;
             } catch (RuntimeException e) {
+                if (isMaterialCoordinationFailure(e)) {
+                    telemetry.failCurrentStage(stage, started);
+                    throw e;
+                }
                 lastError = e;
                 telemetry.incrementCurrent("modelCallFailures", 1);
                 boolean retriable = isRetriableModelFailure(e);
                 if (!retriable || attempt == MAX_MODEL_ATTEMPTS - 1) {
                     telemetry.failCurrentStage(stage, started);
                     if (!retriable) {
-                        throw new IllegalArgumentException("模型请求不可重试", e);
+                        if (isPermanentModelFailure(e)) {
+                            throw new IllegalArgumentException("模型请求不可重试", e);
+                        }
+                        throw new IllegalStateException("模型调用失败", e);
                     }
                     break;
                 }
@@ -637,13 +644,20 @@ public class DeepSeekUtils {
                 telemetry.failCurrentStage(stage, started);
                 throw e;
             } catch (RuntimeException e) {
+                if (isMaterialCoordinationFailure(e)) {
+                    telemetry.failCurrentStage(stage, started);
+                    throw e;
+                }
                 lastError = e;
                 telemetry.incrementCurrent("modelCallFailures", 1);
                 boolean retriable = isRetriableModelFailure(e);
                 if (!retriable || attempt == MAX_MODEL_ATTEMPTS - 1) {
                     telemetry.failCurrentStage(stage, started);
                     if (!retriable) {
-                        throw new IllegalArgumentException("模型请求不可重试", e);
+                        if (isPermanentModelFailure(e)) {
+                            throw new IllegalArgumentException("模型请求不可重试", e);
+                        }
+                        throw new IllegalStateException("模型调用失败", e);
                     }
                     break;
                 }
@@ -661,6 +675,33 @@ public class DeepSeekUtils {
             if (current instanceof HttpException httpException) {
                 int status = httpException.statusCode();
                 return status == 408 || status == 429 || status >= 500;
+            }
+            if (current.getCause() == current) break;
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    /** 仅对模型网关明确返回的永久性参数/鉴权错误标记不可重试，避免把瞬态内部异常误判为永久死信。 */
+    private boolean isPermanentModelFailure(Throwable error) {
+        Throwable current = error;
+        for (int depth = 0; current != null && depth < MAX_CAUSE_DEPTH; depth++) {
+            if (current instanceof NonRetriableException) return true;
+            if (current instanceof HttpException httpException) {
+                int status = httpException.statusCode();
+                return status >= 400 && status < 500 && status != 408 && status != 429;
+            }
+            if (current.getCause() == current) break;
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    private boolean isMaterialCoordinationFailure(Throwable error) {
+        Throwable current = error;
+        for (int depth = 0; current != null && depth < MAX_CAUSE_DEPTH; depth++) {
+            if (current instanceof com.example.server.service.FixedMaterialStore.MaterialCoordinationException) {
+                return true;
             }
             if (current.getCause() == current) break;
             current = current.getCause();

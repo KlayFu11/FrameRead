@@ -87,9 +87,11 @@ public class SourceService {
     private ResolvedSource youtube(URI uri, String input, Path directory, Instant deadline, Instant sourceDeadline) {
         String path = uri.getPath();
         String id;
-        if (uri.getHost().equalsIgnoreCase("youtu.be")) id = path.startsWith("/") ? path.substring(1) : "";
+        if (uri.getHost().equalsIgnoreCase("youtu.be")) id = stripTrailingSlash(path.startsWith("/") ? path.substring(1) : "");
         else if (path.equals("/watch")) id = query(uri).get("v");
-        else if (path.startsWith("/shorts/")) id = path.substring(8);
+        else if (path.startsWith("/shorts/")) id = stripTrailingSlash(path.substring(8));
+        else if (path.startsWith("/embed/")) id = stripTrailingSlash(path.substring(7));
+        else if (path.startsWith("/live/")) id = stripTrailingSlash(path.substring(6));
         else throw failure("NOT_SINGLE_VIDEO", "INPUT", "链接必须明确选择一个视频");
         if (id == null || !YOUTUBE_ID.matcher(id).matches()) throw failure("NOT_SINGLE_VIDEO", "INPUT", "链接必须明确选择一个视频");
         String canonical = "https://www.youtube.com/watch?v=" + id;
@@ -99,6 +101,10 @@ public class SourceService {
                 text(metadata, "title", 512), duration(metadata.get("duration")), canonical, !input.equals(canonical));
         verify(identity, metadata, id, "RESOLUTION");
         return new ResolvedSource(identity, canonical, id, sourceDeadline);
+    }
+
+    private static String stripTrailingSlash(String value) {
+        return value != null && value.endsWith("/") ? value.substring(0, value.length() - 1) : value;
     }
 
     private ResolvedSource bilibili(URI uri, String input, Path directory, Instant deadline, Instant sourceDeadline) {

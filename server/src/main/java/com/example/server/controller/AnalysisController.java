@@ -154,7 +154,7 @@ public class AnalysisController {
     public ResponseEntity<byte[]> evidenceFrame(@RequestParam Long id, @RequestParam String frame,
             @RequestAttribute(AuthService.REQUEST_USER_ID) Long userId) {
         mediaService.requireOwnedMedia(id, userId);
-        var context = aiService.requireMaterialContext(id);
+        var context = aiService.requireMaterialContextForFrame(id);
         return ResponseEntity.ok().contentType(MediaType.IMAGE_JPEG)
                 .cacheControl(org.springframework.http.CacheControl.noStore())
                 .body(mediaService.readEvidenceFrame(id, context, frame));
@@ -332,7 +332,7 @@ public class AnalysisController {
             case DUPLICATE -> ResponseEntity.status(409).body(Result.error(
                     ErrorCode.CONFLICT, "相同视频和分析目标正在处理中", scope, "ANALYSIS_ACTIVE"));
             case UNKNOWN -> ResponseEntity.status(500).body(Result.error(
-                    ErrorCode.INTERNAL_ERROR, "派发待确认，请回查任务状态", "ANALYSIS_DISPATCH_UNKNOWN"));
+                    ErrorCode.INTERNAL_ERROR, "派发待确认，请回查任务状态", scope, "ANALYSIS_DISPATCH_UNKNOWN"));
             case FAILED -> throw new BusinessException(ErrorCode.INTERNAL_ERROR, "任务提交失败");
         };
     }

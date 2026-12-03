@@ -1284,8 +1284,8 @@ const handleAuth = async () => {
     if (requestVersion === authRequestVersion) authLoading.value = false
   }
 }
-/** 退出与登录失效走同一套清理，避免两处漏掉不同的字段。 */
-const resetSessionState = () => {
+/** 退出与登录失效走同一套清理，避免两处漏掉不同的字段；响应跨标签页 storage 事件时不反向删除共享存储。 */
+const resetSessionState = ({ clearSharedStorage = true } = {}) => {
   sourceRequestVersion += 1
   sourceOverviewMediaId = null
   unavailableMedia.clear()
@@ -1295,7 +1295,9 @@ const resetSessionState = () => {
   importReviewVersion += 1
   const previousJournal = importJournal
   importJournal = null
-  previousJournal?.clear()
+  if (clearSharedStorage) {
+    previousJournal?.clear()
+  }
   importClues.value = []
   reviewingImport.value = null
   importCandidates.value = []
@@ -1314,7 +1316,9 @@ const resetSessionState = () => {
   currentUser.value = null
   list.value = []
   searchQuery.value = ''
-  localStorage.removeItem('user')
+  if (clearSharedStorage) {
+    localStorage.removeItem('user')
+  }
 }
 
 const logout = () => {
@@ -1334,9 +1338,13 @@ const handleAuthExpired = () => {
 
 const handleSessionStorage = event => {
   if (event.key !== 'authToken' && event.key !== 'user') return
-  resetSessionState()
-  showMsg('账号会话已变化，请重新登录后继续核对。', true)
-  openAuthModal()
+  // 仅清理本标签页内存态，绝不反向改写 localStorage，防止多标签页登录触发互踢风暴。
+  const hadSession = Boolean(currentUser.value)
+  resetSessionState({ clearSharedStorage: false })
+  if (hadSession) {
+    showMsg('账号会话已变化，请重新登录后继续核对。', true)
+    openAuthModal()
+  }
 }
 
 const handleOnline = () => {

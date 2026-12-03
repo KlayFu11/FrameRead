@@ -47,6 +47,7 @@ public class VideoContextService {
     private final FixedMaterialReuseService reuse;
     private final FixedMaterialStore materials;
     @Value("${materials.reuse.source-wait-ms:5000}") private long reuseSourceWaitMs = 5_000;
+    @Value("${tool.ffmpeg.dir:}") private String ffmpegDir = "";
 
     @Autowired
     public VideoContextService(SegmentedTranscriptionService transcriptionService, OcrUtils ocrUtils,
@@ -335,7 +336,7 @@ public class VideoContextService {
         checkWork(guard);
         Files.createDirectories(frameDir);
         List<Long> timestamps = new ArrayList<>();
-        runCommand(List.of("ffmpeg", "-y", "-i", videoPath,
+        runCommand(List.of(com.example.server.utils.FfmpegExecutable.resolve(ffmpegDir), "-y", "-i", videoPath,
                 "-vf", "select=eq(n\\,0)+gt(scene\\,0.35)+gte(t-prev_selected_t\\,30),showinfo",
                 "-fps_mode", "vfr", frameDir.resolve("frame_%06d.jpg").toString()), timestamps);
         List<Path> files;

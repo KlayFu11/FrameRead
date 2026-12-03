@@ -636,3 +636,26 @@ test('a deleted media cleanup cannot restore the ready view after the account ch
   assert.equal(element('login-view').hidden, false)
   assert.equal(element('ready-view').hidden, true)
 })
+
+test('logout revokes the backend session before clearing the local token', async () => {
+  const elements = new Map()
+  const element = id => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id) }
+  globalThis.document = { getElementById: element, createElement: () => new Element() }
+  const stored = { authToken: 'active-token', sourceImportUser: { id: 7 } }
+  const calls = []
+  globalThis.chrome = { storage: { local: {
+    get: async key => ({ [key]: stored[key] }),
+    set: async values => { Object.assign(stored, values) },
+    remove: async key => { delete stored[key] }
+  }, onChanged: { addListener: () => {} } }, tabs: { query: async () => [] } }
+  globalThis.fetch = async (url, options = {}) => {
+    calls.push([options.method || 'GET', new URL(url).pathname, options.headers?.get?.('Authorization') ?? options.headers?.Authorization])
+    return Response.json({ code: 0, message: 'ok', data: null })
+  }
+  await import('../sidepanel.js?logout-revokes-session')
+  await flush()
+  await element('logout-btn').handlers.get('click')()
+  assert.deepEqual(calls, [['POST', '/user/logout', 'Bearer active-token']])
+  assert.equal(stored.authToken, undefined)
+  assert.equal(element('login-view').hidden, false)
+})

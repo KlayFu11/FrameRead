@@ -954,6 +954,7 @@ async function init() {
   els.logoutBtn.addEventListener('click', async () => {
     operationVersion += 1
     stopStream()
+    await apiRequest('/user/logout', { method: 'POST' }).catch(() => {})
     await clearToken()
     setBusy(false)
     showView('login')
