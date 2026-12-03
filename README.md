@@ -22,7 +22,7 @@ MySQL、MyBatis-Plus 和 Flyway 管理业务数据与 Checkpoint。Redis/Redisso
   ```bash
   docker compose -f docker-compose.yml -f docker-compose.app.yml --env-file .env up -d --build
   ```
-  构建完成后打开 `http://127.0.0.1:5173/` 即可使用（后端 API 映射至 `http://127.0.0.1:9090`）。
+  该命令会自动构建后端、前端与受限外链下载镜像（`frameread-source:2026.10.26`）；完成后打开 `http://127.0.0.1:5173/` 即可同时体验本地视频上传与公开视频链接导入（后端 API 映射至 `http://127.0.0.1:9090`）。
 - **宿主机开发启动**：应用与 FFmpeg、OCR 运行在宿主机，中间件由基础 `docker-compose.yml` 启动。Windows 原生启动见[本地运行说明](docs/deployment/windows-local.md)，Bash 入口为 `scripts/dev-up.sh`；链接获取的部署条件与验证依据见 [SPEC 的运行说明](docs/prototype/SPEC.md#spec-verification)。
 
 ## 项目文档

@@ -13,6 +13,8 @@ import java.util.List;
 public class SourceProperties {
     private String runtimeImage = "";
     private String dockerExecutable = "docker";
+    private String taskVolume = "";
+    private String taskVolumeMount = "";
     private String bilibiliCookieFile = "";
     private List<String> deniedNetworks = new ArrayList<>();
     private List<String> dnsServers = new ArrayList<>(List.of("1.1.1.1", "1.0.0.1"));
@@ -37,6 +39,11 @@ public class SourceProperties {
                 httpAttempts < 1 || httpAttempts > 3 || maxRedirects < 0 || maxRedirects > 10 ||
                 dockerExecutable == null || dockerExecutable.isBlank() || deniedNetworks == null || dnsServers == null || dnsServers.isEmpty()) {
             throw new IllegalArgumentException("Invalid frameread.source deadlines, limits or runtime");
+        }
+        boolean hasVolume = taskVolume != null && !taskVolume.isBlank();
+        boolean hasMount = taskVolumeMount != null && !taskVolumeMount.isBlank();
+        if (hasVolume != hasMount || (hasVolume && !taskVolume.trim().matches("[A-Za-z0-9][A-Za-z0-9_.-]*"))) {
+            throw new IllegalArgumentException("Invalid frameread.source task volume mapping");
         }
     }
 }

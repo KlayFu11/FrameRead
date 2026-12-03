@@ -42,8 +42,15 @@ public class SourceSubtitleService {
         checkDeadline(deadline);
         if ("BILIBILI".equals(identity.sourceType())) return bilibili(identity, earlier(deadline, Instant.now().plusSeconds(120)));
         Path directory;
-        try { directory = Files.createTempDirectory("frameread-subtitles-"); }
-        catch (IOException error) { throw failure("SOURCE_FETCH_UNAVAILABLE"); }
+        try {
+            if (properties.getTaskVolumeMount() != null && !properties.getTaskVolumeMount().isBlank()) {
+                Path root = Path.of(properties.getTaskVolumeMount(), "subtitles");
+                Files.createDirectories(root);
+                directory = Files.createTempDirectory(root, "frameread-subtitles-");
+            } else {
+                directory = Files.createTempDirectory("frameread-subtitles-");
+            }
+        } catch (IOException error) { throw failure("SOURCE_FETCH_UNAVAILABLE"); }
         try { return list(identity, directory, deadline); }
         finally {
             // 未确认容器结束时保留目录及容器标记，避免删除仍在使用的请求材料。

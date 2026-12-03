@@ -33,6 +33,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
            curl \
            ca-certificates)
 
+COPY --from=docker:27-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=builder /build/app.jar /app/app.jar
 
 ENV SERVER_ADDRESS=0.0.0.0 \

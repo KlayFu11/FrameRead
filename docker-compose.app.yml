@@ -2,6 +2,14 @@
 #   docker compose -f docker-compose.yml -f docker-compose.app.yml --env-file .env up -d --build
 # 基础 docker-compose.yml 仍保持仅启动中间件，不影响既有宿主机开发与 S12 脚本。
 services:
+  source-runtime:
+    image: ${SOURCE_RUNTIME_IMAGE:-frameread-source:2026.10.26}
+    build:
+      context: .
+      dockerfile: scripts/source-runtime/Dockerfile
+    entrypoint: ["true"]
+    restart: "no"
+
   rmq-perms:
     image: apache/rocketmq:5.3.4
     user: "0:0"
@@ -73,8 +81,18 @@ services:
       ROCKETMQ_NAME_SERVER: rmqnamesrv:9876
       FFMPEG_DIR: ""
       OCR_COMMAND: tesseract
+      SOURCE_RUNTIME_IMAGE: ${SOURCE_RUNTIME_IMAGE:-frameread-source:2026.10.26}
+      SOURCE_DOCKER_EXECUTABLE: docker
+      SOURCE_TEMP_DIRECTORY: /var/lib/frameread/source-tasks/url-imports
+      SOURCE_TASK_VOLUME: ${SOURCE_TASK_VOLUME:-frameread-source-tasks}
+      SOURCE_TASK_VOLUME_MOUNT: /var/lib/frameread/source-tasks
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - source-tasks:/var/lib/frameread/source-tasks
     depends_on:
+      source-runtime:
+        condition: service_completed_successfully
       mysql:
         condition: service_healthy
       redis:
@@ -97,3 +115,7 @@ services:
       server:
         condition: service_healthy
     restart: unless-stopped
+
+volumes:
+  source-tasks:
+    name: ${SOURCE_TASK_VOLUME:-frameread-source-tasks}

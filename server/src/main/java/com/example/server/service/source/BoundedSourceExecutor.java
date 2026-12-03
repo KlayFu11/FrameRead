@@ -91,7 +91,7 @@ public class BoundedSourceExecutor implements SourceExecutor {
                     "--tmpfs", "/run:rw,nosuid,nodev,size=16m", "--tmpfs", "/tmp:rw,nosuid,nodev,size=16m",
                     "--tmpfs", "/etc/netns:rw,nosuid,nodev,size=1m",
                     "--tmpfs", "/work:rw,nosuid,nodev,size=" + (properties.getTaskMaxBytes() - properties.getFinalMaxBytes() - 16_777_216L),
-                    "--mount", "type=bind,source=" + real + ",target=/task", properties.getRuntimeImage()));
+                    "--mount", taskMount(real, stage), properties.getRuntimeImage()));
             Files.writeString(real.resolve("executor-container"), name, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
             creationAttempted = true;
             CommandResult creation = command(create, earlier(deadline, Instant.now().plusSeconds(20)));
@@ -137,6 +137,27 @@ public class BoundedSourceExecutor implements SourceExecutor {
                 } catch (IOException | SourceException ignored) { /* 已停止的容器不再运行，残余引用保留供维护核对。 */ }
             }
         }
+    }
+
+    /** 容器化部署时通过 Named Volume 子路径共享任务目录，兼容 Windows/macOS/Linux 并保留 POSIX 权限语义。 */
+    String taskMount(Path real, String stage) throws IOException {
+        String volume = properties.getTaskVolume();
+        if (volume == null || volume.isBlank()) {
+            return "type=bind,source=" + real + ",target=/task";
+        }
+        String mount = properties.getTaskVolumeMount();
+        if (mount == null || mount.isBlank() || !volume.trim().matches("[A-Za-z0-9][A-Za-z0-9_.-]*")) {
+            throw unavailable(stage);
+        }
+        Path mountRoot = Path.of(mount).toRealPath();
+        if (!real.startsWith(mountRoot) || real.equals(mountRoot)) {
+            throw unavailable(stage);
+        }
+        String subpath = mountRoot.relativize(real).toString().replace('\\', '/');
+        if (subpath.isBlank() || subpath.startsWith("/") || subpath.contains("..") || subpath.contains(",")) {
+            throw unavailable(stage);
+        }
+        return "type=volume,source=" + volume.trim() + ",target=/task,volume-subpath=" + subpath;
     }
 
     private String readSmall(Path path, int maximum) throws IOException {
