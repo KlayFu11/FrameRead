@@ -31,7 +31,7 @@ public class AudioExportService {
         Path outputPath = null;
         Process process = null;
         try {
-            outputPath = Files.createTempFile("dovideo-audio-", ".mp3");
+            outputPath = Files.createTempFile("frameread-audio-", ".mp3");
             process = new ProcessBuilder(
                     com.example.server.utils.FfmpegExecutable.resolve(ffmpegDir), "-y", "-i", inputPath,
                     "-vn", "-acodec", "libmp3lame", "-q:a", "2", outputPath.toString())

@@ -1254,7 +1254,7 @@ function formatDuration(value) {
 }
 
 function goalDraftKey(mediaId) {
-  return `dovideo:goal:${mediaId}`
+  return `frameread:goal:${mediaId}`
 }
 
 function loadGoalDraft(mediaId) {
@@ -1275,7 +1275,7 @@ function saveGoalDraft(mediaId, goal) {
 }
 
 function modeDraftKey(mediaId) {
-  return `dovideo:mode:${mediaId}`
+  return `frameread:mode:${mediaId}`
 }
 
 function loadModeDraft(mediaId) {

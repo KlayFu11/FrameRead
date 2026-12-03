@@ -58,6 +58,10 @@ public class MediaFile {
     private String coverUrl;
 
     private LocalDateTime uploadTime;
+    @JsonIgnore
+    private LocalDateTime createdAt;
+    @JsonIgnore
+    private LocalDateTime updatedAt;
 
     @TableLogic
     @JsonIgnore

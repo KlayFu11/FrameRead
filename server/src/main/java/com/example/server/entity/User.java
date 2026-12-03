@@ -7,6 +7,8 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.Data;
 import lombok.ToString;
 
+import java.time.LocalDateTime;
+
 @Data
 @TableName("users")
 public class User {
@@ -25,5 +27,17 @@ public class User {
     private String avatar;
 
     private String role;
+
+    @JsonIgnore
+    private Boolean deleted;
+
+    @JsonIgnore
+    private LocalDateTime createdAt;
+
+    @JsonIgnore
+    private LocalDateTime updatedAt;
+
+    @JsonIgnore
+    private Long version;
 
 }

@@ -33,4 +33,8 @@ public class FailedAnalysisTask {
     private LocalDateTime notifiedAt;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private Boolean deleted;
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private Long version;
 }

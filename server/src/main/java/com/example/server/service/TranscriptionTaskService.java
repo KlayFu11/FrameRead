@@ -63,8 +63,7 @@ public class TranscriptionTaskService {
             MediaFile update = new MediaFile();
             update.setId(mediaId);
             update.setTranscriptText(transcript);
-            // Analysis can finish while ASR is running. Update only the transcript so an older
-            // MediaFile snapshot cannot overwrite the newly saved AI result or other fields.
+            // ASR 执行期间分析可能已经完成，因此仅局部更新 transcriptText，避免旧 MediaFile 快照覆盖已落库的 AI 结果。
             if (lifecycle.withActiveMedia(mediaId, () -> mediaFileMapper.updateById(update)) == 0) return;
             mediaService.invalidateUserList(mediaFile.getUserId());
             setState(mediaId, TaskStatus.State.COMPLETED, Duration.ofDays(7));

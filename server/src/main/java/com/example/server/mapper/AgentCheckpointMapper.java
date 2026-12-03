@@ -37,7 +37,8 @@ public interface AgentCheckpointMapper {
     @Insert("""
             INSERT INTO agent_checkpoints(media_id, checkpoint_key, stage, payload)
             VALUES(#{mediaId}, #{checkpointKey}, #{stage}, #{payload})
-            ON DUPLICATE KEY UPDATE stage = VALUES(stage), payload = VALUES(payload), updated_at = CURRENT_TIMESTAMP(3)
+            ON DUPLICATE KEY UPDATE stage = VALUES(stage), payload = VALUES(payload),
+                updated_at = CURRENT_TIMESTAMP(3), version = version + 1
             """)
     void upsert(@Param("mediaId") Long mediaId,
                 @Param("checkpointKey") String checkpointKey,
@@ -48,7 +49,7 @@ public interface AgentCheckpointMapper {
             INSERT INTO agent_checkpoints(media_id, checkpoint_key, stage, payload, due_at)
             VALUES(#{mediaId}, #{checkpointKey}, #{stage}, #{payload}, #{dueAt})
             ON DUPLICATE KEY UPDATE stage = VALUES(stage), payload = VALUES(payload),
-                due_at = VALUES(due_at), updated_at = CURRENT_TIMESTAMP(3)
+                due_at = VALUES(due_at), updated_at = CURRENT_TIMESTAMP(3), version = version + 1
             """)
     void upsertDue(@Param("mediaId") Long mediaId,
                    @Param("checkpointKey") String checkpointKey,

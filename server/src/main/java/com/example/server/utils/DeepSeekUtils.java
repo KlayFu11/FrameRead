@@ -104,8 +104,7 @@ public class DeepSeekUtils {
                 .baseUrl(baseUrl)
                 .apiKey(apiKey)
                 .modelName(modelName)
-                // Long-video evidence prompts can take longer than the SDK default timeout.
-                // Retry policy is handled by chat() below to avoid nested retries.
+                // 长视频证据提示词耗时较长，需高于 SDK 默认超时；重试策略由下方 chat() 统一控制，避免嵌套重试。
                 .timeout(Duration.ofSeconds(timeoutSeconds))
                 .maxRetries(0)
                 .build();

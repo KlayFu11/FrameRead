@@ -197,8 +197,7 @@ public class AgentCheckpointRepository {
             String payload = checkpointMapper.findPayload(mediaId, checkpointName);
             if (payload == null) return null;
             T value = reader.read(payload);
-            // A plan/result row records when that particular value was written, not the
-            // current workflow stage. Rehydrating an older field must not rewind progress.
+            // plan/result 记录的是该字段写入时的阶段，而非当前流程进度；回填旧缓存不得倒推主阶段。
             afterCommit(() -> cacheField(mediaId, redisKey, field, payload, null));
             return value;
         } catch (Exception e) {
