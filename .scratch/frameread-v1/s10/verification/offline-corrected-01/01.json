@@ -1,0 +1,134 @@
+{
+  "name" : "课程视频-ASR与OCR互补",
+  "context" : {
+    "source" : "offline://binary-tree-course",
+    "userGoal" : "生成二叉树前序遍历学习笔记，给出步骤和证据",
+    "segments" : [ {
+      "startMs" : 120000,
+      "endMs" : 180000,
+      "transcript" : "前序遍历先访问根节点，然后递归访问左子树，最后访问右子树。",
+      "ocrTexts" : [ "前序遍历：根节点、左子树、右子树" ],
+      "evidenceFrames" : [ "frame_000125.jpg" ]
+    } ],
+    "binding" : null
+  },
+  "state" : {
+    "goal" : "生成二叉树前序遍历学习笔记，给出步骤和证据",
+    "plan" : {
+      "understoodGoal" : "生成一份二叉树前序遍历学习笔记，包含遍历步骤，并用片段中的 ASR、OCR 原文和时间戳作为证据。",
+      "tasks" : [ "识别片段内 ASR 关于前序遍历访问顺序的完整描述，并记录对应的片段起止时间。", "提取 OCR 文字中的前序遍历顺序标注，并记录其所属片段。", "将 ASR 与 OCR 中一致的信息整理为“根节点、左子树、右子树”的三步学习笔记。", "为学习笔记中的步骤绑定同一片段内可逐字引用的 ASR 或 OCR 原文证据，并标注片段内时间戳。" ]
+    },
+    "result" : {
+      "title" : "二叉树前序遍历学习笔记",
+      "conclusions" : [ "前序遍历的访问顺序是：先访问根节点，然后递归访问左子树，最后访问右子树。", "可把前序遍历步骤整理为三步：根节点、左子树、右子树。", "片段中的 OCR 标注“前序遍历：根节点、左子树、右子树”与上述三步顺序一致。", "转写文本所在片段的时间范围为 120000–180000ms。", "OCR 标注所在片段的时间范围为 120000–180000ms。" ],
+      "evidence" : [ {
+        "timestampMs" : 120000,
+        "source" : "LEGACY_UNKNOWN",
+        "content" : "前序遍历先访问根节点，然后递归访问左子树，最后访问右子树。",
+        "claim" : "前序遍历的访问顺序是：先访问根节点，然后递归访问左子树，最后访问右子树。"
+      }, {
+        "timestampMs" : 120000,
+        "source" : "OCR",
+        "content" : "前序遍历：根节点、左子树、右子树",
+        "claim" : "可把前序遍历步骤整理为三步：根节点、左子树、右子树。"
+      }, {
+        "timestampMs" : 120000,
+        "source" : "OCR",
+        "content" : "前序遍历：根节点、左子树、右子树",
+        "claim" : "片段中的 OCR 标注“前序遍历：根节点、左子树、右子树”与上述三步顺序一致。"
+      }, {
+        "timestampMs" : 120000,
+        "source" : "LEGACY_UNKNOWN",
+        "content" : "前序遍历先访问根节点，然后递归访问左子树，最后访问右子树。",
+        "claim" : "转写文本所在片段的时间范围为 120000–180000ms。"
+      }, {
+        "timestampMs" : 120000,
+        "source" : "OCR",
+        "content" : "前序遍历：根节点、左子树、右子树",
+        "claim" : "OCR 标注所在片段的时间范围为 120000–180000ms。"
+      } ],
+      "suggestions" : [ "片段 binding 缺失，转写文本来源只能标为 LEGACY_UNKNOWN；若需严格标注 ASR 或平台字幕，应补充 binding。", "OCR 仅有片段级时间信息，无法提供逐帧或逐词时间戳。", "可结合更多片段补充左子树和右子树递归过程的示例。" ],
+      "sections" : [ ]
+    },
+    "critique" : {
+      "passed" : true,
+      "feedback" : [ ],
+      "missingRequirements" : [ ],
+      "unsupportedClaims" : [ ],
+      "requiredTimestamps" : [ ]
+    },
+    "round" : 1
+  },
+  "metrics" : {
+    "structuredValid" : true,
+    "timestampCoverageRate" : 1.0,
+    "evidenceSupportRate" : 1.0,
+    "claimEvidenceSupportRate" : 1.0,
+    "criticPassed" : true
+  },
+  "keywordCoverage" : 1.0,
+  "success" : true,
+  "failureClass" : null,
+  "evidenceChecks" : [ {
+    "timestampCovered" : true,
+    "supported" : true,
+    "evidence" : {
+      "timestampMs" : 120000,
+      "source" : "LEGACY_UNKNOWN",
+      "content" : "前序遍历先访问根节点，然后递归访问左子树，最后访问右子树。",
+      "claim" : "前序遍历的访问顺序是：先访问根节点，然后递归访问左子树，最后访问右子树。"
+    }
+  }, {
+    "timestampCovered" : true,
+    "supported" : true,
+    "evidence" : {
+      "timestampMs" : 120000,
+      "source" : "OCR",
+      "content" : "前序遍历：根节点、左子树、右子树",
+      "claim" : "可把前序遍历步骤整理为三步：根节点、左子树、右子树。"
+    }
+  }, {
+    "timestampCovered" : true,
+    "supported" : true,
+    "evidence" : {
+      "timestampMs" : 120000,
+      "source" : "OCR",
+      "content" : "前序遍历：根节点、左子树、右子树",
+      "claim" : "片段中的 OCR 标注“前序遍历：根节点、左子树、右子树”与上述三步顺序一致。"
+    }
+  }, {
+    "timestampCovered" : true,
+    "supported" : true,
+    "evidence" : {
+      "timestampMs" : 120000,
+      "source" : "LEGACY_UNKNOWN",
+      "content" : "前序遍历先访问根节点，然后递归访问左子树，最后访问右子树。",
+      "claim" : "转写文本所在片段的时间范围为 120000–180000ms。"
+    }
+  }, {
+    "timestampCovered" : true,
+    "supported" : true,
+    "evidence" : {
+      "timestampMs" : 120000,
+      "source" : "OCR",
+      "content" : "前序遍历：根节点、左子树、右子树",
+      "claim" : "OCR 标注所在片段的时间范围为 120000–180000ms。"
+    }
+  } ],
+  "claimChecks" : [ {
+    "supported" : true,
+    "claim" : "前序遍历的访问顺序是：先访问根节点，然后递归访问左子树，最后访问右子树。"
+  }, {
+    "supported" : true,
+    "claim" : "可把前序遍历步骤整理为三步：根节点、左子树、右子树。"
+  }, {
+    "supported" : true,
+    "claim" : "片段中的 OCR 标注“前序遍历：根节点、左子树、右子树”与上述三步顺序一致。"
+  }, {
+    "supported" : true,
+    "claim" : "转写文本所在片段的时间范围为 120000–180000ms。"
+  }, {
+    "supported" : true,
+    "claim" : "OCR 标注所在片段的时间范围为 120000–180000ms。"
+  } ]
+}

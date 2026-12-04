@@ -1,0 +1,229 @@
+{
+  "name" : "课程视频-ASR与OCR互补",
+  "context" : {
+    "source" : "offline://binary-tree-course",
+    "userGoal" : "生成二叉树前序遍历学习笔记，给出步骤和证据",
+    "segments" : [ {
+      "startMs" : 120000,
+      "endMs" : 180000,
+      "transcript" : "前序遍历先访问根节点，然后递归访问左子树，最后访问右子树。",
+      "ocrTexts" : [ "前序遍历：根节点、左子树、右子树" ],
+      "evidenceFrames" : [ "frame_000125.jpg" ]
+    } ],
+    "binding" : null
+  },
+  "state" : {
+    "goal" : "生成二叉树前序遍历学习笔记，给出步骤和证据",
+    "plan" : {
+      "understoodGoal" : "仅基于 VideoContext 中 offline://binary-tree-course 的 120000ms–180000ms 唯一片段，利用其 transcript、ocrTexts 和 evidenceFrames，生成包含定义、有序步骤列表、时间戳与证据引用的二叉树前序遍历学习笔记；不虚构各步骤的独立时间戳，明确 frame_000125.jpg 只是片段内证据帧，并说明证据仅覆盖该片段范围。",
+      "tasks" : [ "提取并记录唯一片段的时间范围 120000ms–180000ms，以及 transcript、ocrTexts、evidenceFrames 原文；证据来源只使用 offline://binary-tree-course 中提供的 transcript、ocrTexts 和 evidenceFrames 字段，不使用 LEGACY_UNKNOWN 等未提供来源。", "将 ASR 的“前序遍历先访问根节点，然后递归访问左子树，最后访问右子树”与 OCR 的“前序遍历：根节点、左子树、右子树”逐项对照，核验两者表达一致，并把该访问顺序作为笔记中的“定义”，绑定到 120000ms–180000ms 片段及对应 transcript/ocrTexts 引用。", "按“定义、步骤列表、时间戳与证据引用”三部分构建学习笔记；步骤列表依次列出“访问根节点”“递归遍历左子树”“递归遍历右子树”，并说明每一步均只能标注片段整体范围 120000ms–180000ms，引用 frame_000125.jpg 时明确其为片段内证据帧，不将其推定为独立的 125000ms 时间戳。", "复核笔记中每条结论：仅保留可由 transcript、ocrTexts 或 evidenceFrames 核验的表述，并逐条绑定 120000ms–180000ms 时间证据；删除或标注无法核验的 125000ms、LEGACY_UNKNOWN 等信息，同时说明本笔记仅覆盖该单一片段，未覆盖代码实现或示例树演示。" ]
+    },
+    "result" : {
+      "title" : "二叉树前序遍历学习笔记（定义、步骤、时间戳与证据；片段 120000ms–180000ms）",
+      "conclusions" : [ "定义：前序遍历先访问根节点，然后递归访问左子树，最后递归访问右子树；该定义在片段 120000ms–180000ms 的 transcript 与 ocrTexts 中表达一致。", "步骤列表（每一步均只能标注片段整体范围 120000ms–180000ms，不能推定独立时间戳；片段内证据帧为 frame_000125.jpg）：1. 访问根节点；2. 递归遍历左子树；3. 递归遍历右子树。", "时间戳与证据引用：本笔记仅覆盖 offline://binary-tree-course 的 120000ms–180000ms 单一片段；证据引用包括 transcript、ocrTexts 与片段内证据帧 frame_000125.jpg。", "范围限制：本笔记仅依据该单一片段生成，未覆盖代码实现或示例树演示，相关内容在现有证据中无法核验。" ],
+      "evidence" : [ {
+        "timestampMs" : 120000,
+        "source" : "LEGACY_UNKNOWN",
+        "content" : "前序遍历先访问根节点，然后递归访问左子树，最后访问右子树。",
+        "claim" : "定义：前序遍历先访问根节点，然后递归访问左子树，最后递归访问右子树；该定义在片段 120000ms–180000ms 的 transcript 与 ocrTexts 中表达一致。"
+      }, {
+        "timestampMs" : 120000,
+        "source" : "LEGACY_UNKNOWN",
+        "content" : "前序遍历：根节点、左子树、右子树",
+        "claim" : "定义：前序遍历先访问根节点，然后递归访问左子树，最后递归访问右子树；该定义在片段 120000ms–180000ms 的 transcript 与 ocrTexts 中表达一致。"
+      }, {
+        "timestampMs" : 120000,
+        "source" : "LEGACY_UNKNOWN",
+        "content" : "前序遍历先访问根节点，然后递归访问左子树，最后访问右子树。",
+        "claim" : "步骤列表（每一步均只能标注片段整体范围 120000ms–180000ms，不能推定独立时间戳；片段内证据帧为 frame_000125.jpg）：1. 访问根节点；2. 递归遍历左子树；3. 递归遍历右子树。"
+      }, {
+        "timestampMs" : 120000,
+        "source" : "LEGACY_UNKNOWN",
+        "content" : "前序遍历：根节点、左子树、右子树",
+        "claim" : "步骤列表（每一步均只能标注片段整体范围 120000ms–180000ms，不能推定独立时间戳；片段内证据帧为 frame_000125.jpg）：1. 访问根节点；2. 递归遍历左子树；3. 递归遍历右子树。"
+      }, {
+        "timestampMs" : 120000,
+        "source" : "LEGACY_UNKNOWN",
+        "content" : "frame_000125.jpg",
+        "claim" : "步骤列表（每一步均只能标注片段整体范围 120000ms–180000ms，不能推定独立时间戳；片段内证据帧为 frame_000125.jpg）：1. 访问根节点；2. 递归遍历左子树；3. 递归遍历右子树。"
+      }, {
+        "timestampMs" : 120000,
+        "source" : "LEGACY_UNKNOWN",
+        "content" : "startMs=120000, endMs=180000",
+        "claim" : "时间戳与证据引用：本笔记仅覆盖 offline://binary-tree-course 的 120000ms–180000ms 单一片段；证据引用包括 transcript、ocrTexts 与片段内证据帧 frame_000125.jpg。"
+      }, {
+        "timestampMs" : 120000,
+        "source" : "LEGACY_UNKNOWN",
+        "content" : "前序遍历先访问根节点，然后递归访问左子树，最后访问右子树。",
+        "claim" : "时间戳与证据引用：本笔记仅覆盖 offline://binary-tree-course 的 120000ms–180000ms 单一片段；证据引用包括 transcript、ocrTexts 与片段内证据帧 frame_000125.jpg。"
+      }, {
+        "timestampMs" : 120000,
+        "source" : "LEGACY_UNKNOWN",
+        "content" : "前序遍历：根节点、左子树、右子树",
+        "claim" : "时间戳与证据引用：本笔记仅覆盖 offline://binary-tree-course 的 120000ms–180000ms 单一片段；证据引用包括 transcript、ocrTexts 与片段内证据帧 frame_000125.jpg。"
+      }, {
+        "timestampMs" : 120000,
+        "source" : "LEGACY_UNKNOWN",
+        "content" : "frame_000125.jpg",
+        "claim" : "时间戳与证据引用：本笔记仅覆盖 offline://binary-tree-course 的 120000ms–180000ms 单一片段；证据引用包括 transcript、ocrTexts 与片段内证据帧 frame_000125.jpg。"
+      }, {
+        "timestampMs" : 120000,
+        "source" : "LEGACY_UNKNOWN",
+        "content" : "前序遍历先访问根节点，然后递归访问左子树，最后访问右子树。",
+        "claim" : "范围限制：本笔记仅依据该单一片段生成，未覆盖代码实现或示例树演示，相关内容在现有证据中无法核验。"
+      }, {
+        "timestampMs" : 120000,
+        "source" : "LEGACY_UNKNOWN",
+        "content" : "前序遍历：根节点、左子树、右子树",
+        "claim" : "范围限制：本笔记仅依据该单一片段生成，未覆盖代码实现或示例树演示，相关内容在现有证据中无法核验。"
+      }, {
+        "timestampMs" : 120000,
+        "source" : "LEGACY_UNKNOWN",
+        "content" : "frame_000125.jpg",
+        "claim" : "范围限制：本笔记仅依据该单一片段生成，未覆盖代码实现或示例树演示，相关内容在现有证据中无法核验。"
+      } ],
+      "suggestions" : [ "补充 VideoContext.binding.textSourceKind；当前 binding 缺失，文本来源只能按规则标为 LEGACY_UNKNOWN，不能推断为 ASR 或字幕。", "如需为“访问根节点”“递归遍历左子树”“递归遍历右子树”分别给出独立起止时间戳，需提供各步骤对应的独立转写、OCR 或证据帧时间；现有材料仅支持整体片段 120000ms–180000ms。", "frame_000125.jpg 仅作为该片段内证据帧引用，不据此推定 125000ms 时间戳。", "如需覆盖代码实现或示例树演示，请补充相应片段或文本证据。" ],
+      "sections" : [ ]
+    },
+    "critique" : {
+      "passed" : false,
+      "feedback" : [ "将 evidence 中所有 source=\"LEGACY_UNKNOWN\" 改为 VideoContext 可核验的实际来源字段：transcript 原文标为 transcript，OCR 原文标为 ocrTexts，frame_000125.jpg 标为 evidenceFrames；不要使用 LEGACY_UNKNOWN。", "若保留 startMs=120000, endMs=180000 的证据条目，应将来源绑定到 offline://binary-tree-course 的 segment 元数据，或删除该条并在结论/时间戳中保留片段范围，不能标为 LEGACY_UNKNOWN。", "删除或改写 suggestions 中“文本来源只能按规则标为 LEGACY_UNKNOWN”的表述；当前 VideoContext 已能区分 transcript、ocrTexts 与 evidenceFrames 字段。", "将“范围限制”结论改写为“当前 VideoContext 仅提供该单一片段，未提供代码实现或示例树演示”，使其与当前上下文结构一致，避免用 transcript/OCR/frame 证据直接证明未覆盖内容。", "为每条结论重新检索并绑定可核验的时间戳证据" ],
+      "missingRequirements" : [ "未满足“证据来源只使用 offline://binary-tree-course 中 transcript、ocrTexts、evidenceFrames，不使用 LEGACY_UNKNOWN”的任务；Draft 的 evidence.source 全部为 LEGACY_UNKNOWN。", "未满足“复核笔记时删除或标注无法核验的 LEGACY_UNKNOWN 等信息”的任务；Draft 反而在多条证据和 suggestions 中保留并依赖 LEGACY_UNKNOWN。", "未清楚记录每条原文对应的具体来源字段；transcript、ocrTexts、evidenceFrames 均被合并到同一不可核验来源下。" ],
+      "unsupportedClaims" : [ "证据无法在原始 ASR/OCR 中核验: 120000", "证据无法在原始 ASR/OCR 中核验: 120000", "证据无法在原始 ASR/OCR 中核验: 120000", "证据无法在原始 ASR/OCR 中核验: 120000" ],
+      "requiredTimestamps" : [ 120000 ]
+    },
+    "round" : 2
+  },
+  "metrics" : {
+    "structuredValid" : true,
+    "timestampCoverageRate" : 1.0,
+    "evidenceSupportRate" : 0.6666666666666666,
+    "claimEvidenceSupportRate" : 1.0,
+    "criticPassed" : false
+  },
+  "keywordCoverage" : 1.0,
+  "success" : true,
+  "failureClass" : null,
+  "evidenceChecks" : [ {
+    "timestampCovered" : true,
+    "supported" : true,
+    "evidence" : {
+      "timestampMs" : 120000,
+      "source" : "LEGACY_UNKNOWN",
+      "content" : "前序遍历先访问根节点，然后递归访问左子树，最后访问右子树。",
+      "claim" : "定义：前序遍历先访问根节点，然后递归访问左子树，最后递归访问右子树；该定义在片段 120000ms–180000ms 的 transcript 与 ocrTexts 中表达一致。"
+    }
+  }, {
+    "timestampCovered" : true,
+    "supported" : true,
+    "evidence" : {
+      "timestampMs" : 120000,
+      "source" : "LEGACY_UNKNOWN",
+      "content" : "前序遍历：根节点、左子树、右子树",
+      "claim" : "定义：前序遍历先访问根节点，然后递归访问左子树，最后递归访问右子树；该定义在片段 120000ms–180000ms 的 transcript 与 ocrTexts 中表达一致。"
+    }
+  }, {
+    "timestampCovered" : true,
+    "supported" : true,
+    "evidence" : {
+      "timestampMs" : 120000,
+      "source" : "LEGACY_UNKNOWN",
+      "content" : "前序遍历先访问根节点，然后递归访问左子树，最后访问右子树。",
+      "claim" : "步骤列表（每一步均只能标注片段整体范围 120000ms–180000ms，不能推定独立时间戳；片段内证据帧为 frame_000125.jpg）：1. 访问根节点；2. 递归遍历左子树；3. 递归遍历右子树。"
+    }
+  }, {
+    "timestampCovered" : true,
+    "supported" : true,
+    "evidence" : {
+      "timestampMs" : 120000,
+      "source" : "LEGACY_UNKNOWN",
+      "content" : "前序遍历：根节点、左子树、右子树",
+      "claim" : "步骤列表（每一步均只能标注片段整体范围 120000ms–180000ms，不能推定独立时间戳；片段内证据帧为 frame_000125.jpg）：1. 访问根节点；2. 递归遍历左子树；3. 递归遍历右子树。"
+    }
+  }, {
+    "timestampCovered" : true,
+    "supported" : false,
+    "evidence" : {
+      "timestampMs" : 120000,
+      "source" : "LEGACY_UNKNOWN",
+      "content" : "frame_000125.jpg",
+      "claim" : "步骤列表（每一步均只能标注片段整体范围 120000ms–180000ms，不能推定独立时间戳；片段内证据帧为 frame_000125.jpg）：1. 访问根节点；2. 递归遍历左子树；3. 递归遍历右子树。"
+    }
+  }, {
+    "timestampCovered" : true,
+    "supported" : false,
+    "evidence" : {
+      "timestampMs" : 120000,
+      "source" : "LEGACY_UNKNOWN",
+      "content" : "startMs=120000, endMs=180000",
+      "claim" : "时间戳与证据引用：本笔记仅覆盖 offline://binary-tree-course 的 120000ms–180000ms 单一片段；证据引用包括 transcript、ocrTexts 与片段内证据帧 frame_000125.jpg。"
+    }
+  }, {
+    "timestampCovered" : true,
+    "supported" : true,
+    "evidence" : {
+      "timestampMs" : 120000,
+      "source" : "LEGACY_UNKNOWN",
+      "content" : "前序遍历先访问根节点，然后递归访问左子树，最后访问右子树。",
+      "claim" : "时间戳与证据引用：本笔记仅覆盖 offline://binary-tree-course 的 120000ms–180000ms 单一片段；证据引用包括 transcript、ocrTexts 与片段内证据帧 frame_000125.jpg。"
+    }
+  }, {
+    "timestampCovered" : true,
+    "supported" : true,
+    "evidence" : {
+      "timestampMs" : 120000,
+      "source" : "LEGACY_UNKNOWN",
+      "content" : "前序遍历：根节点、左子树、右子树",
+      "claim" : "时间戳与证据引用：本笔记仅覆盖 offline://binary-tree-course 的 120000ms–180000ms 单一片段；证据引用包括 transcript、ocrTexts 与片段内证据帧 frame_000125.jpg。"
+    }
+  }, {
+    "timestampCovered" : true,
+    "supported" : false,
+    "evidence" : {
+      "timestampMs" : 120000,
+      "source" : "LEGACY_UNKNOWN",
+      "content" : "frame_000125.jpg",
+      "claim" : "时间戳与证据引用：本笔记仅覆盖 offline://binary-tree-course 的 120000ms–180000ms 单一片段；证据引用包括 transcript、ocrTexts 与片段内证据帧 frame_000125.jpg。"
+    }
+  }, {
+    "timestampCovered" : true,
+    "supported" : true,
+    "evidence" : {
+      "timestampMs" : 120000,
+      "source" : "LEGACY_UNKNOWN",
+      "content" : "前序遍历先访问根节点，然后递归访问左子树，最后访问右子树。",
+      "claim" : "范围限制：本笔记仅依据该单一片段生成，未覆盖代码实现或示例树演示，相关内容在现有证据中无法核验。"
+    }
+  }, {
+    "timestampCovered" : true,
+    "supported" : true,
+    "evidence" : {
+      "timestampMs" : 120000,
+      "source" : "LEGACY_UNKNOWN",
+      "content" : "前序遍历：根节点、左子树、右子树",
+      "claim" : "范围限制：本笔记仅依据该单一片段生成，未覆盖代码实现或示例树演示，相关内容在现有证据中无法核验。"
+    }
+  }, {
+    "timestampCovered" : true,
+    "supported" : false,
+    "evidence" : {
+      "timestampMs" : 120000,
+      "source" : "LEGACY_UNKNOWN",
+      "content" : "frame_000125.jpg",
+      "claim" : "范围限制：本笔记仅依据该单一片段生成，未覆盖代码实现或示例树演示，相关内容在现有证据中无法核验。"
+    }
+  } ],
+  "claimChecks" : [ {
+    "supported" : true,
+    "claim" : "定义：前序遍历先访问根节点，然后递归访问左子树，最后递归访问右子树；该定义在片段 120000ms–180000ms 的 transcript 与 ocrTexts 中表达一致。"
+  }, {
+    "supported" : true,
+    "claim" : "步骤列表（每一步均只能标注片段整体范围 120000ms–180000ms，不能推定独立时间戳；片段内证据帧为 frame_000125.jpg）：1. 访问根节点；2. 递归遍历左子树；3. 递归遍历右子树。"
+  }, {
+    "supported" : true,
+    "claim" : "时间戳与证据引用：本笔记仅覆盖 offline://binary-tree-course 的 120000ms–180000ms 单一片段；证据引用包括 transcript、ocrTexts 与片段内证据帧 frame_000125.jpg。"
+  }, {
+    "supported" : true,
+    "claim" : "范围限制：本笔记仅依据该单一片段生成，未覆盖代码实现或示例树演示，相关内容在现有证据中无法核验。"
+  } ]
+}

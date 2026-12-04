@@ -1,0 +1,19 @@
+{
+  "backend": [
+    "[WARNING] Tests run: 443, Failures: 0, Errors: 0, Skipped: 2",
+    "[INFO] BUILD SUCCESS",
+    "[INFO] Total time:  03:23 min"
+  ],
+  "containerSupplement": [
+    "[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 40.35 s -- in com.example.server.service.source.BoundedSourceRuntimeTest",
+    "[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 3.092 s -- in com.example.server.service.source.SourceSubtitleRuntimeTest",
+    "[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0",
+    "[INFO] BUILD SUCCESS"
+  ],
+  "backendLogSha256": "aa22f9df71176855141b95e8a5b30440755075c1cd27af200eae3d2a29c37fb6",
+  "containerLogSha256": "e90e78be23e3563189662a394bc7681de28ce07477a78f4d1a62509c6009d9b3",
+  "browserLifecycle": "browser-lifecycle-evidence.json",
+  "realTimestamp": "real-timestamp.json",
+  "clientRegression": "Existing Web60/build and MV3 84 checks retained; client source unchanged in this continuation",
+  "isolation": "First full run with two live service schedulers failed three database assertions; both dedicated instances stopped, isolated full run passed; final reviewed code full run also passed"
+}

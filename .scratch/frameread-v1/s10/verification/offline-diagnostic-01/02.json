@@ -1,0 +1,134 @@
+{
+  "name" : "会议视频-纯语音待办",
+  "context" : {
+    "source" : "offline://project-meeting",
+    "userGoal" : "整理会议结论、负责人和截止时间",
+    "segments" : [ {
+      "startMs" : 0,
+      "endMs" : 60000,
+      "transcript" : "会议决定在七月二十五日前完成灰度发布，负责人是张明。",
+      "ocrTexts" : [ ],
+      "evidenceFrames" : [ ]
+    } ],
+    "binding" : null
+  },
+  "state" : {
+    "goal" : "整理会议结论、负责人和截止时间",
+    "plan" : {
+      "understoodGoal" : "基于 offline://project-meeting 中 segments[0] 的 transcript 与时间戳证据，整理会议结论事项、负责人和截止时间；同时明确 transcript 的 ASR 身份未绑定、无法确认，OCR 与证据帧为空，并标注具体年份等缺失字段。",
+      "tasks" : [ "在 segments[0].transcript 中定位决议语句原文，并记录该语句所在 segment 的可核验起止时间戳 0–60000ms；因缺少逐词或语句级时间戳，需明确标注该时间范围为 segment 级，不能虚构语句级起止时间。", "从该决议语句中提取具体事项为“完成灰度发布”，截止时间为“七月二十五日”，并将二者建立对应关系。", "从该决议语句中提取负责人为“张明”，并与“完成灰度发布”事项建立对应关系。", "核对 segments[0].ocrTexts 与 evidenceFrames：二者均为空，binding 为 null；来源字段为 offline://project-meeting，当前仅有 segments[0].transcript 文本，无法确认其是否为 ASR，结论应标注为仅依赖该 transcript 且 ASR 身份未绑定。", "汇总为“结论事项—负责人—截止时间—证据时间戳—来源”清单，并逐项标注：证据时间戳为 segment 级 0–60000ms，来源为 offline://project-meeting 的 segments[0].transcript，未提及字段为“具体年份”。" ]
+    },
+    "result" : {
+      "title" : "project-meeting segments[0] 会议决议事项、负责人与截止时间整理",
+      "conclusions" : [ "在 offline://project-meeting 的 segments[0]（可核验起止时间戳为 0–60000ms）中定位到决议原文：“会议决定在七月二十五日前完成灰度发布，负责人是张明。”；该 0–60000ms 仅为 segment 级时间范围，缺少逐词或语句级时间戳，不能虚构语句级起止时间。", "从该决议语句可提取：事项为“完成灰度发布”，截止时间为“七月二十五日”，二者在原文中直接对应。", "从该决议语句可提取：负责人为“张明”，并与“完成灰度发布”事项在原文中直接对应。", "segments[0].ocrTexts 与 evidenceFrames 均为空，binding 为 null；当前仅有该 segment 的 transcript 文本，无法确认其绑定来源或是否为 ASR。", "汇总清单：结论事项=完成灰度发布；负责人=张明；截止时间=七月二十五日；证据时间戳=segment 级 0–60000ms；来源路径=offline://project-meeting 的 segments[0].transcript；未提及字段=具体年份。" ],
+      "evidence" : [ {
+        "timestampMs" : 0,
+        "source" : "LEGACY_UNKNOWN",
+        "content" : "VideoContext：source=offline://project-meeting；segments[0].startMs=0；segments[0].endMs=60000；segments[0].transcript=会议决定在七月二十五日前完成灰度发布，负责人是张明。",
+        "claim" : "在 offline://project-meeting 的 segments[0]（可核验起止时间戳为 0–60000ms）中定位到决议原文：“会议决定在七月二十五日前完成灰度发布，负责人是张明。”；该 0–60000ms 仅为 segment 级时间范围，缺少逐词或语句级时间戳，不能虚构语句级起止时间。"
+      }, {
+        "timestampMs" : 0,
+        "source" : "LEGACY_UNKNOWN",
+        "content" : "segments[0].transcript 原文：会议决定在七月二十五日前完成灰度发布，负责人是张明。",
+        "claim" : "从该决议语句可提取：事项为“完成灰度发布”，截止时间为“七月二十五日”，二者在原文中直接对应。"
+      }, {
+        "timestampMs" : 0,
+        "source" : "LEGACY_UNKNOWN",
+        "content" : "segments[0].transcript 原文：会议决定在七月二十五日前完成灰度发布，负责人是张明。",
+        "claim" : "从该决议语句可提取：负责人为“张明”，并与“完成灰度发布”事项在原文中直接对应。"
+      }, {
+        "timestampMs" : 0,
+        "source" : "LEGACY_UNKNOWN",
+        "content" : "VideoContext：segments[0].ocrTexts=[]；segments[0].evidenceFrames=[]；binding=null；source=offline://project-meeting；仅有 segments[0].transcript 文本。",
+        "claim" : "segments[0].ocrTexts 与 evidenceFrames 均为空，binding 为 null；当前仅有该 segment 的 transcript 文本，无法确认其绑定来源或是否为 ASR。"
+      }, {
+        "timestampMs" : 0,
+        "source" : "LEGACY_UNKNOWN",
+        "content" : "VideoContext 原始片段汇总依据：source=offline://project-meeting；startMs=0；endMs=60000；transcript=会议决定在七月二十五日前完成灰度发布，负责人是张明。；ocrTexts=[]；evidenceFrames=[]；binding=null；transcript 中未出现具体年份。",
+        "claim" : "汇总清单：结论事项=完成灰度发布；负责人=张明；截止时间=七月二十五日；证据时间戳=segment 级 0–60000ms；来源路径=offline://project-meeting 的 segments[0].transcript；未提及字段=具体年份。"
+      } ],
+      "suggestions" : [ "补充 segments[0] 的逐语句或逐词时间戳，以便将决议语句从 0–60000ms 的 segment 级范围细化为语句级起止时间。", "补充并绑定 transcript 的文本来源；在 binding 缺失且文本来源身份未知时，当前只能按 LEGACY_UNKNOWN 标记，不能推断为 ASR 或字幕。", "确认“七月二十五日”的具体年份，并补充会议日期或决议编号，以消除年份缺失。", "如条件允许，补充 ocrTexts 或 evidenceFrames，用于交叉核验负责人“张明”和截止时间“七月二十五日”。", "确认“张明”的完整身份或部门，以及“灰度发布”的范围和验收口径，便于后续跟踪。" ],
+      "sections" : [ ]
+    },
+    "critique" : {
+      "passed" : false,
+      "feedback" : [ "将 evidence 数组中所有 source 从 LEGACY_UNKNOWN 改为 VideoContext 可核验的来源，例如 offline://project-meeting 或 offline://project-meeting#segments[0].transcript。", "将结论4中“无法确认其绑定来源或是否为 ASR”改写为“binding 为 null；来源为 offline://project-meeting 的 segments[0].transcript，当前仅有该 transcript 文本，无法确认其 ASR 身份”，避免否定已知来源。", "将 suggestions 中“当前只能按 LEGACY_UNKNOWN 标记”改为“来源为 offline://project-meeting，ASR 身份未绑定”。", "为每条结论重新检索并绑定可核验的时间戳证据" ],
+      "missingRequirements" : [ ],
+      "unsupportedClaims" : [ "“当前仅有该 segment 的 transcript 文本，无法确认其绑定来源或是否为 ASR”中“无法确认其绑定来源”缺乏支持；VideoContext 已明确 source=offline://project-meeting，仅是 binding=null 且 ASR 身份未绑定。", "在 offline://project-meeting 的 segments[0]（可核验起止时间戳为 0–60000ms）中定位到决议原文：“会议决定在七月二十五日前完成灰度发布，负责人是张明。”；该 0–60000ms 仅为 segment 级时间范围，缺少逐词或语句级时间戳，不能虚构语句级起止时间。", "从该决议语句可提取：事项为“完成灰度发布”，截止时间为“七月二十五日”，二者在原文中直接对应。", "从该决议语句可提取：负责人为“张明”，并与“完成灰度发布”事项在原文中直接对应。", "segments[0].ocrTexts 与 evidenceFrames 均为空，binding 为 null；当前仅有该 segment 的 transcript 文本，无法确认其绑定来源或是否为 ASR。", "汇总清单：结论事项=完成灰度发布；负责人=张明；截止时间=七月二十五日；证据时间戳=segment 级 0–60000ms；来源路径=offline://project-meeting 的 segments[0].transcript；未提及字段=具体年份。", "证据无法在原始 ASR/OCR 中核验: 0", "证据无法在原始 ASR/OCR 中核验: 0", "证据无法在原始 ASR/OCR 中核验: 0", "证据无法在原始 ASR/OCR 中核验: 0", "证据无法在原始 ASR/OCR 中核验: 0" ],
+      "requiredTimestamps" : [ 0 ]
+    },
+    "round" : 2
+  },
+  "metrics" : {
+    "structuredValid" : true,
+    "timestampCoverageRate" : 1.0,
+    "evidenceSupportRate" : 0.0,
+    "claimEvidenceSupportRate" : 0.0,
+    "criticPassed" : false
+  },
+  "keywordCoverage" : 1.0,
+  "success" : false,
+  "failureClass" : null,
+  "evidenceChecks" : [ {
+    "timestampCovered" : true,
+    "supported" : false,
+    "evidence" : {
+      "timestampMs" : 0,
+      "source" : "LEGACY_UNKNOWN",
+      "content" : "VideoContext：source=offline://project-meeting；segments[0].startMs=0；segments[0].endMs=60000；segments[0].transcript=会议决定在七月二十五日前完成灰度发布，负责人是张明。",
+      "claim" : "在 offline://project-meeting 的 segments[0]（可核验起止时间戳为 0–60000ms）中定位到决议原文：“会议决定在七月二十五日前完成灰度发布，负责人是张明。”；该 0–60000ms 仅为 segment 级时间范围，缺少逐词或语句级时间戳，不能虚构语句级起止时间。"
+    }
+  }, {
+    "timestampCovered" : true,
+    "supported" : false,
+    "evidence" : {
+      "timestampMs" : 0,
+      "source" : "LEGACY_UNKNOWN",
+      "content" : "segments[0].transcript 原文：会议决定在七月二十五日前完成灰度发布，负责人是张明。",
+      "claim" : "从该决议语句可提取：事项为“完成灰度发布”，截止时间为“七月二十五日”，二者在原文中直接对应。"
+    }
+  }, {
+    "timestampCovered" : true,
+    "supported" : false,
+    "evidence" : {
+      "timestampMs" : 0,
+      "source" : "LEGACY_UNKNOWN",
+      "content" : "segments[0].transcript 原文：会议决定在七月二十五日前完成灰度发布，负责人是张明。",
+      "claim" : "从该决议语句可提取：负责人为“张明”，并与“完成灰度发布”事项在原文中直接对应。"
+    }
+  }, {
+    "timestampCovered" : true,
+    "supported" : false,
+    "evidence" : {
+      "timestampMs" : 0,
+      "source" : "LEGACY_UNKNOWN",
+      "content" : "VideoContext：segments[0].ocrTexts=[]；segments[0].evidenceFrames=[]；binding=null；source=offline://project-meeting；仅有 segments[0].transcript 文本。",
+      "claim" : "segments[0].ocrTexts 与 evidenceFrames 均为空，binding 为 null；当前仅有该 segment 的 transcript 文本，无法确认其绑定来源或是否为 ASR。"
+    }
+  }, {
+    "timestampCovered" : true,
+    "supported" : false,
+    "evidence" : {
+      "timestampMs" : 0,
+      "source" : "LEGACY_UNKNOWN",
+      "content" : "VideoContext 原始片段汇总依据：source=offline://project-meeting；startMs=0；endMs=60000；transcript=会议决定在七月二十五日前完成灰度发布，负责人是张明。；ocrTexts=[]；evidenceFrames=[]；binding=null；transcript 中未出现具体年份。",
+      "claim" : "汇总清单：结论事项=完成灰度发布；负责人=张明；截止时间=七月二十五日；证据时间戳=segment 级 0–60000ms；来源路径=offline://project-meeting 的 segments[0].transcript；未提及字段=具体年份。"
+    }
+  } ],
+  "claimChecks" : [ {
+    "supported" : false,
+    "claim" : "在 offline://project-meeting 的 segments[0]（可核验起止时间戳为 0–60000ms）中定位到决议原文：“会议决定在七月二十五日前完成灰度发布，负责人是张明。”；该 0–60000ms 仅为 segment 级时间范围，缺少逐词或语句级时间戳，不能虚构语句级起止时间。"
+  }, {
+    "supported" : false,
+    "claim" : "从该决议语句可提取：事项为“完成灰度发布”，截止时间为“七月二十五日”，二者在原文中直接对应。"
+  }, {
+    "supported" : false,
+    "claim" : "从该决议语句可提取：负责人为“张明”，并与“完成灰度发布”事项在原文中直接对应。"
+  }, {
+    "supported" : false,
+    "claim" : "segments[0].ocrTexts 与 evidenceFrames 均为空，binding 为 null；当前仅有该 segment 的 transcript 文本，无法确认其绑定来源或是否为 ASR。"
+  }, {
+    "supported" : false,
+    "claim" : "汇总清单：结论事项=完成灰度发布；负责人=张明；截止时间=七月二十五日；证据时间戳=segment 级 0–60000ms；来源路径=offline://project-meeting 的 segments[0].transcript；未提及字段=具体年份。"
+  } ]
+}

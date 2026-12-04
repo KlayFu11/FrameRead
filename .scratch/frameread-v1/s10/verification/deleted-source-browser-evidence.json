@@ -1,0 +1,108 @@
+{
+  "passed": true,
+  "sourceMediaId": 1795,
+  "webTarget": 1798,
+  "extensionTarget": 1796,
+  "posts": 0,
+  "calls": [
+    {
+      "method": "GET",
+      "path": "/media/list",
+      "id": null,
+      "goal": null,
+      "mode": null
+    },
+    {
+      "method": "GET",
+      "path": "/media/playback",
+      "id": "1798",
+      "goal": null,
+      "mode": null
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/analysis-scopes",
+      "id": "1798",
+      "goal": null,
+      "mode": null
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/analysis-status",
+      "id": "1798",
+      "goal": "S10 dual client timed evidence acceptance",
+      "mode": "GENERAL"
+    },
+    {
+      "method": "GET",
+      "path": "/media/url-imports/82f8d053-1e6a-4f9a-9f3a-546f585fae32/original",
+      "id": null,
+      "goal": null,
+      "mode": null
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/agent-plan",
+      "id": "1798",
+      "goal": "S10 dual client timed evidence acceptance",
+      "mode": "GENERAL"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/agent-trace",
+      "id": "1798",
+      "goal": "S10 dual client timed evidence acceptance",
+      "mode": "GENERAL"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/agent-evaluation",
+      "id": "1798",
+      "goal": "S10 dual client timed evidence acceptance",
+      "mode": "GENERAL"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/analysis-status",
+      "id": "1798",
+      "goal": "S10 dual client timed evidence acceptance",
+      "mode": "GENERAL"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/agent-plan",
+      "id": "1798",
+      "goal": "S10 dual client timed evidence acceptance",
+      "mode": "GENERAL"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/agent-trace",
+      "id": "1798",
+      "goal": "S10 dual client timed evidence acceptance",
+      "mode": "GENERAL"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/agent-evaluation",
+      "id": "1798",
+      "goal": "S10 dual client timed evidence acceptance",
+      "mode": "GENERAL"
+    },
+    {
+      "method": "GET",
+      "path": "/media/source",
+      "id": "1796",
+      "goal": null,
+      "mode": null
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/analysis-status",
+      "id": "1796",
+      "goal": "S10 dual client timed evidence acceptance",
+      "mode": "GENERAL"
+    }
+  ],
+  "errors": []
+}

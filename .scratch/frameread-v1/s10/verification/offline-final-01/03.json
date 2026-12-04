@@ -1,0 +1,131 @@
+{
+  "name" : "操作录屏-纯画面步骤",
+  "context" : {
+    "source" : "offline://frontend-build",
+    "userGoal" : "提取画面中的构建命令和输出目录",
+    "segments" : [ {
+      "startMs" : 30000,
+      "endMs" : 60000,
+      "transcript" : "",
+      "ocrTexts" : [ "npm run build", "Build completed: dist/" ],
+      "evidenceFrames" : [ "frame_000035.jpg" ]
+    } ],
+    "binding" : null
+  },
+  "state" : {
+    "goal" : "提取画面中的构建命令和输出目录",
+    "plan" : {
+      "understoodGoal" : "从视频画面（OCR 文字）中提取构建命令，以及构建输出的目标目录，并可结合片段时码说明其出现位置。",
+      "tasks" : [ "按时间顺序定位画面中出现构建相关文字的片段，记录各片段的 startMs 与 endMs 时码范围。", "逐字提取画面中出现的构建命令文本，并标注其所在片段。", "从构建完成提示中逐字提取输出目录名称，并标注其所在片段。", "对照构建命令与输出目录文字，判断二者是否出现在同一片段、是否构成同一次构建的一致信息；若 ASR 为空则说明该结论仅依据 OCR。" ]
+    },
+    "result" : {
+      "title" : "构建命令与输出目录提取",
+      "conclusions" : [ "构建相关画面文字出现在第 30000 毫秒至第 60000 毫秒（30秒至60秒）的同一片段中。", "画面中的构建命令文本为“npm run build”。", "构建完成提示中的输出目录名称为“dist/”。", "构建命令与输出目录出现在同一片段，构成同一次构建的一致信息；该片段 ASR 为空，判断仅依据 OCR 文字。" ],
+      "evidence" : [ {
+        "timestampMs" : 45000,
+        "source" : "OCR",
+        "content" : "npm run build",
+        "claim" : "构建相关画面文字出现在第 30000 毫秒至第 60000 毫秒（30秒至60秒）的同一片段中。"
+      }, {
+        "timestampMs" : 45000,
+        "source" : "OCR",
+        "content" : "npm run build",
+        "claim" : "画面中的构建命令文本为“npm run build”。"
+      }, {
+        "timestampMs" : 45000,
+        "source" : "OCR",
+        "content" : "Build completed: dist/",
+        "claim" : "构建完成提示中的输出目录名称为“dist/”。"
+      }, {
+        "timestampMs" : 45000,
+        "source" : "OCR",
+        "content" : "npm run build",
+        "claim" : "构建命令与输出目录出现在同一片段，构成同一次构建的一致信息；该片段 ASR 为空，判断仅依据 OCR 文字。"
+      }, {
+        "timestampMs" : 45000,
+        "source" : "OCR",
+        "content" : "Build completed: dist/",
+        "claim" : "构建命令与输出目录出现在同一片段，构成同一次构建的一致信息；该片段 ASR 为空，判断仅依据 OCR 文字。"
+      } ],
+      "suggestions" : [ "该片段仅有 OCR 文字、ASR 为空，构建命令与输出目录的对应关系仅依据画面文字，建议结合终端日志或更长片段复核。", "片段时码范围为第 30000 毫秒至第 60000 毫秒（30秒至60秒），不能据此推断逐帧或逐词精度。" ],
+      "sections" : [ ]
+    },
+    "critique" : {
+      "passed" : true,
+      "feedback" : [ ],
+      "missingRequirements" : [ ],
+      "unsupportedClaims" : [ ],
+      "requiredTimestamps" : [ ]
+    },
+    "round" : 1
+  },
+  "metrics" : {
+    "structuredValid" : true,
+    "timestampCoverageRate" : 1.0,
+    "evidenceSupportRate" : 1.0,
+    "claimEvidenceSupportRate" : 1.0,
+    "criticPassed" : true
+  },
+  "keywordCoverage" : 1.0,
+  "success" : true,
+  "failureClass" : null,
+  "evidenceChecks" : [ {
+    "supported" : true,
+    "timestampCovered" : true,
+    "evidence" : {
+      "timestampMs" : 45000,
+      "source" : "OCR",
+      "content" : "npm run build",
+      "claim" : "构建相关画面文字出现在第 30000 毫秒至第 60000 毫秒（30秒至60秒）的同一片段中。"
+    }
+  }, {
+    "supported" : true,
+    "timestampCovered" : true,
+    "evidence" : {
+      "timestampMs" : 45000,
+      "source" : "OCR",
+      "content" : "npm run build",
+      "claim" : "画面中的构建命令文本为“npm run build”。"
+    }
+  }, {
+    "supported" : true,
+    "timestampCovered" : true,
+    "evidence" : {
+      "timestampMs" : 45000,
+      "source" : "OCR",
+      "content" : "Build completed: dist/",
+      "claim" : "构建完成提示中的输出目录名称为“dist/”。"
+    }
+  }, {
+    "supported" : true,
+    "timestampCovered" : true,
+    "evidence" : {
+      "timestampMs" : 45000,
+      "source" : "OCR",
+      "content" : "npm run build",
+      "claim" : "构建命令与输出目录出现在同一片段，构成同一次构建的一致信息；该片段 ASR 为空，判断仅依据 OCR 文字。"
+    }
+  }, {
+    "supported" : true,
+    "timestampCovered" : true,
+    "evidence" : {
+      "timestampMs" : 45000,
+      "source" : "OCR",
+      "content" : "Build completed: dist/",
+      "claim" : "构建命令与输出目录出现在同一片段，构成同一次构建的一致信息；该片段 ASR 为空，判断仅依据 OCR 文字。"
+    }
+  } ],
+  "claimChecks" : [ {
+    "supported" : true,
+    "claim" : "构建相关画面文字出现在第 30000 毫秒至第 60000 毫秒（30秒至60秒）的同一片段中。"
+  }, {
+    "supported" : true,
+    "claim" : "画面中的构建命令文本为“npm run build”。"
+  }, {
+    "supported" : true,
+    "claim" : "构建完成提示中的输出目录名称为“dist/”。"
+  }, {
+    "supported" : true,
+    "claim" : "构建命令与输出目录出现在同一片段，构成同一次构建的一致信息；该片段 ASR 为空，判断仅依据 OCR 文字。"
+  } ]
+}

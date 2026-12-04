@@ -1,0 +1,117 @@
+{
+  "name" : "课程视频-ASR与OCR互补",
+  "context" : {
+    "source" : "offline://binary-tree-course",
+    "userGoal" : "生成二叉树前序遍历学习笔记，给出步骤和证据",
+    "segments" : [ {
+      "startMs" : 120000,
+      "endMs" : 180000,
+      "transcript" : "前序遍历先访问根节点，然后递归访问左子树，最后访问右子树。",
+      "ocrTexts" : [ "前序遍历：根节点、左子树、右子树" ],
+      "evidenceFrames" : [ "frame_000125.jpg" ]
+    } ],
+    "binding" : null
+  },
+  "state" : {
+    "goal" : "生成二叉树前序遍历学习笔记，给出步骤和证据",
+    "plan" : {
+      "understoodGoal" : "根据给定片段中的 OCR、转录和时间戳，生成二叉树前序遍历学习笔记；三个步骤“根节点、左子树、右子树”的名称与顺序分别用 OCR 证据支撑。因缺少 ASR binding，转录只能标为 LEGACY_UNKNOWN，不能作为 ASR 证据，也不能单独证明 OCR 与转录一致。",
+      "tasks" : [ "从 120000–180000 毫秒片段的 OCR 文本中逐字提取“前序遍历：根节点、左子树、右子树”，核对三个组成项及其出现顺序。", "把学习笔记写成三个可核验步骤：“第一步：根节点”“第二步：左子树”“第三步：右子树”，并分别引用上述 OCR 文本作为证据，结论只陈述 OCR 能直接支持的节点名称与顺序。", "从转录中提取“前序遍历先访问根节点，然后递归访问左子树，最后访问右子树。”作为操作说明，但明确标为 LEGACY_UNKNOWN 补充信息，不标为 ASR，也不据此声称 OCR 与转录一致。", "检查每个步骤的证据绑定：OCR 仅支撑“根节点、左子树、右子树”的名称和顺序；删除或改写仅引用转录却支撑“OCR 与转录顺序一致”的重复项。", "在 120000–180000 毫秒内汇总学习笔记，为每个步骤标注片段内时间戳及证据类型（OCR；操作说明为 LEGACY_UNKNOWN），并注明缺少 ASR binding 的限制。" ]
+    },
+    "result" : {
+      "title" : "二叉树前序遍历学习笔记（OCR 步骤 + LEGACY_UNKNOWN 转录补充）",
+      "conclusions" : [ "学习笔记（120000–180000 毫秒片段，OCR，125000 毫秒）：第一步：根节点。", "学习笔记（120000–180000 毫秒片段，OCR，125000 毫秒）：第二步：左子树。", "学习笔记（120000–180000 毫秒片段，OCR，125000 毫秒）：第三步：右子树。", "补充操作说明（LEGACY_UNKNOWN，不是 ASR，130000 毫秒）：转录为“前序遍历先访问根节点，然后递归访问左子树，最后访问右子树。”仅作未知来源补充信息。" ],
+      "evidence" : [ {
+        "timestampMs" : 125000,
+        "source" : "OCR",
+        "content" : "前序遍历：根节点、左子树、右子树",
+        "claim" : "学习笔记（120000–180000 毫秒片段，OCR，125000 毫秒）：第一步：根节点。"
+      }, {
+        "timestampMs" : 125000,
+        "source" : "OCR",
+        "content" : "前序遍历：根节点、左子树、右子树",
+        "claim" : "学习笔记（120000–180000 毫秒片段，OCR，125000 毫秒）：第二步：左子树。"
+      }, {
+        "timestampMs" : 125000,
+        "source" : "OCR",
+        "content" : "前序遍历：根节点、左子树、右子树",
+        "claim" : "学习笔记（120000–180000 毫秒片段，OCR，125000 毫秒）：第三步：右子树。"
+      }, {
+        "timestampMs" : 130000,
+        "source" : "LEGACY_UNKNOWN",
+        "content" : "前序遍历先访问根节点，然后递归访问左子树，最后访问右子树。",
+        "claim" : "补充操作说明（LEGACY_UNKNOWN，不是 ASR，130000 毫秒）：转录为“前序遍历先访问根节点，然后递归访问左子树，最后访问右子树。”仅作未知来源补充信息。"
+      } ],
+      "suggestions" : [ "当前片段缺少 ASR 或平台字幕 binding，转录只能标为 LEGACY_UNKNOWN；如需将操作说明作为 ASR 或字幕证据，应补充相应 binding。", "OCR 仅直接支撑“根节点、左子树、右子树”的名称与列出顺序，不据此声称 OCR 与转录一致。", "若用于教学，可将三个 OCR 步骤与 LEGACY_UNKNOWN 操作说明分栏展示，避免把未知来源转录误标为 ASR。" ],
+      "sections" : [ ]
+    },
+    "critique" : {
+      "passed" : false,
+      "feedback" : [ "将三条 OCR 证据的 timestampMs 从 125000 改为 VideoContext 明确给出的片段起始 120000，或只标注 120000–180000 片段范围；125000 仅出现在帧文件名中，不能作为可核验的片段内时间。", "将 LEGACY_UNKNOWN 转录证据的 timestampMs 从 130000 改为 120000 或片段范围；VideoContext 只提供整段 120000–180000 的 transcript，未给出 130000 的精确时间。", "将结论中的“不是 ASR”改为“未获 ASR binding，标为 LEGACY_UNKNOWN，不能作为 ASR 证据”，避免断言实际来源不是 ASR。" ],
+      "missingRequirements" : [ ],
+      "unsupportedClaims" : [ "学习笔记（120000–180000 毫秒片段，OCR，125000 毫秒）中的 125000 毫秒无法由 VideoContext 核验。", "补充操作说明（LEGACY_UNKNOWN，不是 ASR，130000 毫秒）中的 130000 毫秒无法由 VideoContext 核验；binding 缺失只能支持“不能标为 ASR 证据”，不能证明实际来源不是 ASR。" ],
+      "requiredTimestamps" : [ ]
+    },
+    "round" : 2
+  },
+  "metrics" : {
+    "structuredValid" : true,
+    "timestampCoverageRate" : 1.0,
+    "evidenceSupportRate" : 1.0,
+    "claimEvidenceSupportRate" : 1.0,
+    "criticPassed" : false
+  },
+  "keywordCoverage" : 1.0,
+  "success" : true,
+  "failureClass" : null,
+  "evidenceChecks" : [ {
+    "supported" : true,
+    "timestampCovered" : true,
+    "evidence" : {
+      "timestampMs" : 125000,
+      "source" : "OCR",
+      "content" : "前序遍历：根节点、左子树、右子树",
+      "claim" : "学习笔记（120000–180000 毫秒片段，OCR，125000 毫秒）：第一步：根节点。"
+    }
+  }, {
+    "supported" : true,
+    "timestampCovered" : true,
+    "evidence" : {
+      "timestampMs" : 125000,
+      "source" : "OCR",
+      "content" : "前序遍历：根节点、左子树、右子树",
+      "claim" : "学习笔记（120000–180000 毫秒片段，OCR，125000 毫秒）：第二步：左子树。"
+    }
+  }, {
+    "supported" : true,
+    "timestampCovered" : true,
+    "evidence" : {
+      "timestampMs" : 125000,
+      "source" : "OCR",
+      "content" : "前序遍历：根节点、左子树、右子树",
+      "claim" : "学习笔记（120000–180000 毫秒片段，OCR，125000 毫秒）：第三步：右子树。"
+    }
+  }, {
+    "supported" : true,
+    "timestampCovered" : true,
+    "evidence" : {
+      "timestampMs" : 130000,
+      "source" : "LEGACY_UNKNOWN",
+      "content" : "前序遍历先访问根节点，然后递归访问左子树，最后访问右子树。",
+      "claim" : "补充操作说明（LEGACY_UNKNOWN，不是 ASR，130000 毫秒）：转录为“前序遍历先访问根节点，然后递归访问左子树，最后访问右子树。”仅作未知来源补充信息。"
+    }
+  } ],
+  "claimChecks" : [ {
+    "supported" : true,
+    "claim" : "学习笔记（120000–180000 毫秒片段，OCR，125000 毫秒）：第一步：根节点。"
+  }, {
+    "supported" : true,
+    "claim" : "学习笔记（120000–180000 毫秒片段，OCR，125000 毫秒）：第二步：左子树。"
+  }, {
+    "supported" : true,
+    "claim" : "学习笔记（120000–180000 毫秒片段，OCR，125000 毫秒）：第三步：右子树。"
+  }, {
+    "supported" : true,
+    "claim" : "补充操作说明（LEGACY_UNKNOWN，不是 ASR，130000 毫秒）：转录为“前序遍历先访问根节点，然后递归访问左子树，最后访问右子树。”仅作未知来源补充信息。"
+  } ]
+}

@@ -1,0 +1,272 @@
+{
+  "passed": true,
+  "browser": "156.0.8078.4",
+  "results": [
+    {
+      "scenario": "refresh preserves selected actual scope",
+      "scope": "GENERAL:S10 alternate selected scope acceptance",
+      "reads": [
+        {
+          "method": "GET",
+          "path": "/media/list",
+          "id": null,
+          "goal": null,
+          "mode": null
+        },
+        {
+          "method": "GET",
+          "path": "/media/playback",
+          "id": "1733",
+          "goal": null,
+          "mode": null
+        },
+        {
+          "method": "GET",
+          "path": "/analysis/analysis-scopes",
+          "id": "1733",
+          "goal": null,
+          "mode": null
+        },
+        {
+          "method": "GET",
+          "path": "/media/e2f31994-3677-47eb-8690-96eaec55b396.mp4",
+          "id": null,
+          "goal": null,
+          "mode": null
+        },
+        {
+          "method": "GET",
+          "path": "/analysis/analysis-status",
+          "id": "1733",
+          "goal": "S10 alternate selected scope acceptance",
+          "mode": "GENERAL"
+        },
+        {
+          "method": "GET",
+          "path": "/analysis/agent-plan",
+          "id": "1733",
+          "goal": "S10 alternate selected scope acceptance",
+          "mode": "GENERAL"
+        },
+        {
+          "method": "GET",
+          "path": "/analysis/agent-trace",
+          "id": "1733",
+          "goal": "S10 alternate selected scope acceptance",
+          "mode": "GENERAL"
+        },
+        {
+          "method": "GET",
+          "path": "/analysis/agent-evaluation",
+          "id": "1733",
+          "goal": "S10 alternate selected scope acceptance",
+          "mode": "GENERAL"
+        }
+      ]
+    },
+    {
+      "scenario": "target report timestamp seeks authorized target player",
+      "beforeSeek": 2.004794,
+      "seconds": 0,
+      "currentTime": 0.015152,
+      "duration": 55.033333
+    },
+    {
+      "scenario": "follow-up remains separate from official report and Markdown export",
+      "download": "s0-api-first-55s.md"
+    },
+    {
+      "scenario": "MP3 exported through actual card control",
+      "filename": "s0-api-first-55s.mp3"
+    },
+    {
+      "scenario": "independent transcript reads and TXT exports",
+      "filename": "s0-api-first-55s.txt"
+    }
+  ],
+  "calls": [
+    {
+      "method": "GET",
+      "path": "/media/list",
+      "id": null,
+      "goal": null,
+      "mode": null
+    },
+    {
+      "method": "GET",
+      "path": "/media/playback",
+      "id": "1733",
+      "goal": null,
+      "mode": null
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/analysis-scopes",
+      "id": "1733",
+      "goal": null,
+      "mode": null
+    },
+    {
+      "method": "GET",
+      "path": "/media/e2f31994-3677-47eb-8690-96eaec55b396.mp4",
+      "id": null,
+      "goal": null,
+      "mode": null
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/analysis-status",
+      "id": "1733",
+      "goal": "S10 explicit revised plan acceptance",
+      "mode": "GENERAL"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/agent-plan",
+      "id": "1733",
+      "goal": "S10 explicit revised plan acceptance",
+      "mode": "GENERAL"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/agent-trace",
+      "id": "1733",
+      "goal": "S10 explicit revised plan acceptance",
+      "mode": "GENERAL"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/agent-evaluation",
+      "id": "1733",
+      "goal": "S10 explicit revised plan acceptance",
+      "mode": "GENERAL"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/analysis-status",
+      "id": "1733",
+      "goal": "S10 alternate selected scope acceptance",
+      "mode": "GENERAL"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/agent-plan",
+      "id": "1733",
+      "goal": "S10 alternate selected scope acceptance",
+      "mode": "GENERAL"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/agent-trace",
+      "id": "1733",
+      "goal": "S10 alternate selected scope acceptance",
+      "mode": "GENERAL"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/agent-evaluation",
+      "id": "1733",
+      "goal": "S10 alternate selected scope acceptance",
+      "mode": "GENERAL"
+    },
+    {
+      "method": "GET",
+      "path": "/media/list",
+      "id": null,
+      "goal": null,
+      "mode": null
+    },
+    {
+      "method": "GET",
+      "path": "/media/playback",
+      "id": "1733",
+      "goal": null,
+      "mode": null
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/analysis-scopes",
+      "id": "1733",
+      "goal": null,
+      "mode": null
+    },
+    {
+      "method": "GET",
+      "path": "/media/e2f31994-3677-47eb-8690-96eaec55b396.mp4",
+      "id": null,
+      "goal": null,
+      "mode": null
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/analysis-status",
+      "id": "1733",
+      "goal": "S10 alternate selected scope acceptance",
+      "mode": "GENERAL"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/agent-plan",
+      "id": "1733",
+      "goal": "S10 alternate selected scope acceptance",
+      "mode": "GENERAL"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/agent-trace",
+      "id": "1733",
+      "goal": "S10 alternate selected scope acceptance",
+      "mode": "GENERAL"
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/agent-evaluation",
+      "id": "1733",
+      "goal": "S10 alternate selected scope acceptance",
+      "mode": "GENERAL"
+    },
+    {
+      "method": "GET",
+      "path": "/media/e2f31994-3677-47eb-8690-96eaec55b396.mp4",
+      "id": null,
+      "goal": null,
+      "mode": null
+    },
+    {
+      "method": "GET",
+      "path": "/media/e2f31994-3677-47eb-8690-96eaec55b396.mp4",
+      "id": null,
+      "goal": null,
+      "mode": null
+    },
+    {
+      "method": "POST",
+      "path": "/analysis/follow-up",
+      "id": "1733",
+      "goal": "S10 alternate selected scope acceptance",
+      "mode": "GENERAL"
+    },
+    {
+      "method": "POST",
+      "path": "/analysis/agent-feedback",
+      "id": null,
+      "goal": null,
+      "mode": null
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/download",
+      "id": "1733",
+      "goal": null,
+      "mode": null
+    },
+    {
+      "method": "GET",
+      "path": "/analysis/transcription-status",
+      "id": "1733",
+      "goal": null,
+      "mode": null
+    }
+  ],
+  "errors": []
+}

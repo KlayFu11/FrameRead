@@ -1,0 +1,71 @@
+{
+  "date": "2026-11-26",
+  "codeCommit": "c6f25cf",
+  "destinationHost": "api.deepseek.com",
+  "model": "deepseek-flash",
+  "authorization": "用户明确允许使用项目现有凭据执行既有四个 golden 场景及 Agent 提示词",
+  "goldenFile": "server/src/main/resources/evaluation/golden-video-tasks.json",
+  "goldenFileSha256": "3ba37b8b8fd745c59fd6456c714af306b61e99f20f9c87a79666da795a53de97",
+  "runnerCompleted": true,
+  "passed": 0,
+  "total": 4,
+  "scenarios": [
+    {
+      "name": "课程视频-ASR与OCR互补",
+      "success": false,
+      "keywordCoverage": 1,
+      "metrics": {
+        "structuredValid": true,
+        "timestampCoverageRate": 1,
+        "evidenceSupportRate": 0,
+        "claimEvidenceSupportRate": 0,
+        "criticPassed": false
+      }
+    },
+    {
+      "name": "会议视频-纯语音待办",
+      "success": false,
+      "keywordCoverage": 1,
+      "metrics": {
+        "structuredValid": true,
+        "timestampCoverageRate": 1,
+        "evidenceSupportRate": 0,
+        "claimEvidenceSupportRate": 0,
+        "criticPassed": false
+      }
+    },
+    {
+      "name": "操作录屏-纯画面步骤",
+      "success": false,
+      "keywordCoverage": 1,
+      "metrics": {
+        "structuredValid": true,
+        "timestampCoverageRate": 1,
+        "evidenceSupportRate": 0.4,
+        "claimEvidenceSupportRate": 0.4,
+        "criticPassed": false
+      }
+    },
+    {
+      "name": "音画冲突-保留不确定性",
+      "success": false,
+      "keywordCoverage": 1,
+      "metrics": {
+        "structuredValid": true,
+        "timestampCoverageRate": 1,
+        "evidenceSupportRate": 0,
+        "claimEvidenceSupportRate": 0,
+        "criticPassed": false
+      }
+    }
+  ],
+  "criteria": {
+    "structuredValid": true,
+    "minimumClaimEvidenceSupportRate": 0.8,
+    "minimumKeywordCoverage": 0.8
+  },
+  "dependencyBoundary": "真实 DeepSeek LLM；既有本地 ASR/Embedding 替身和真实本机中间件",
+  "diagnosis": "证据支持门槛未通过。入口未保存完整模型产物，无法由聚合指标确定具体来源标签、原文或结论绑定的失败原因。",
+  "logSha256": "1964dcc63d3655366261859bc181de535c8e52ddd7065e89b5448bc3b52bc492",
+  "evaluationInstanceStopped": true
+}

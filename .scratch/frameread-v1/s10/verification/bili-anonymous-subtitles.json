@@ -1,0 +1,38 @@
+[
+  {
+    "bvid": "BV1CVQnBREu7",
+    "cid": 37531418929,
+    "part": 1,
+    "playerHttp": 200,
+    "code": 0,
+    "needLoginSubtitle": true,
+    "rawTracks": 0
+  },
+  {
+    "bvid": "BV1J94y177Nt",
+    "cid": 1359949382,
+    "part": 8,
+    "playerHttp": 200,
+    "code": 0,
+    "needLoginSubtitle": true,
+    "rawTracks": 0
+  },
+  {
+    "bvid": "BV1rL4y177Xg",
+    "cid": 560126302,
+    "part": 1,
+    "playerHttp": 200,
+    "code": 0,
+    "needLoginSubtitle": true,
+    "rawTracks": 0
+  },
+  {
+    "bvid": "BV1y34y1t7Sx",
+    "cid": 552805681,
+    "part": 8,
+    "playerHttp": 200,
+    "code": 0,
+    "needLoginSubtitle": true,
+    "rawTracks": 0
+  }
+]

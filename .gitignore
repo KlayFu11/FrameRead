@@ -1,6 +1,7 @@
 # Local editor and agent history
 .history/
 .workbuddy/
+.oil-ui/
 
 # Local reference source
 /reference-project/
@@ -31,7 +32,15 @@ build/
 /runtime/
 /logs/
 /tmp/
+/mysql/data/
+/redis/data/
+/minio/data/
+/qdrant/data/
+/test_video/
 
 # OS metadata
 .DS_Store
 Thumbs.db
+
+# Out of mind
+backend/

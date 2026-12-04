@@ -1,0 +1,532 @@
+{
+  "date": "2026-11-27",
+  "baseCommit": "ebeecf2",
+  "provider": "Ark multimodal text input",
+  "endpoint": "https://ark.cn-beijing.volces.com/api/v3/embeddings/multimodal",
+  "model": "doubao-embedding-vision-251215",
+  "videoUrl": "https://www.youtube.com/watch?v=aircAruvnKk",
+  "uploadedBytes": 104216452,
+  "durationSeconds": 1119.991293,
+  "proof": {
+    "mediaId": 2090,
+    "source": {
+      "mediaId": 2090,
+      "sourceType": "LOCAL",
+      "inputDisplay": null,
+      "inputRedacted": false,
+      "canonicalUrl": null,
+      "platform": null,
+      "videoId": null,
+      "part": null,
+      "memberId": null,
+      "title": null,
+      "durationSeconds": null,
+      "adoptionState": "FIXED",
+      "textSourceKind": "NONE",
+      "language": null,
+      "subtitleType": null,
+      "timePrecision": "FRAGMENT",
+      "diagnostic": "未取得可用文本，已采用画面材料"
+    },
+    "route": "LOCAL",
+    "completionId": "3830ba7f-5f38-4db9-9838-9ce675a8b6e1",
+    "chunks": 4,
+    "dimensions": 2048,
+    "binding": {
+      "mediaId": 2090,
+      "fingerprint": "9e1dfd2d0e7fe8b82f5909f32b5ce77ee8b0ac47cd8c9883d415e0413605f601",
+      "version": "s5-v1:d35529d417bf0939c4aa12d3d160559184f07c4503d55a92248449a675fadd56",
+      "generation": "42aa2c9c-1a0b-4366-abb6-dd3cfbf53d7b"
+    },
+    "snapshotSha256": "f5b09ab0d665bf31fa577f02a1c3e1d0f44bd12aa1713dc0da93cbcb0ea2dd0c",
+    "analysisState": "COMPLETED",
+    "analysisReason": null,
+    "reportSha256": "b76611dda61f24a5d3a428470ac7929debc2429b84ba5a82962d43725e44d4d6",
+    "boundary": "Real OCR only; no usable transcript; completed after explicit 120000-token test budget",
+    "trace": {
+      "traceId": "cc433269-b088-4fa6-9d2c-a86f4822238e",
+      "taskId": 2090,
+      "goalDigest": "v2:GENERAL:0ecefcf7accf31946ae2d02dd5a8669df385308b60f622db15a4370ccc7d02ef",
+      "startedAt": "2026-11-26T16:38:00.613084200Z",
+      "stageDurationMs": {
+        "RETRIEVAL_PLANNER": 6760,
+        "AGENT_LOOP": 141097,
+        "EXECUTOR": 67377,
+        "PLANNER": 7770,
+        "CRITIC": 52569
+      },
+      "counters": {
+        "retrievalChunks": 4,
+        "CRITICCalls": 1,
+        "RETRIEVAL_PLANNERCalls": 1,
+        "embeddingCalls": 1,
+        "criticPassed": 1,
+        "AGENT_LOOPCalls": 1,
+        "inputTokensEstimated": 18185,
+        "modelCalls": 4,
+        "criticRounds": 1,
+        "embeddingTokensEstimated": 44,
+        "contextSegmentsDropped": 0,
+        "unknownUsages": 1,
+        "EXECUTORCalls": 1,
+        "retrievalSnapshotHits": 1,
+        "outputTokensEstimated": 4577,
+        "PLANNERCalls": 1
+      },
+      "values": {
+        "retrievalTopScore": 0.33404778952380954,
+        "contextChars": 7012.0
+      },
+      "estimatedCost": 0.0
+    }
+  },
+  "queries": {
+    "keyword": {
+      "hits": [
+        {
+          "startMs": 630000,
+          "endMs": 630000,
+          "source": "OCR",
+          "snippet": "1Q1 + 册2Q2 十 203Q3 十 4Q4 十… + nan Activations should be in this range Estimating resolution as 441",
+          "transcript": "",
+          "ocrTexts": [
+            "1Q1 + 册2Q2 十 203Q3 十 4Q4 十… + nan\r\n\r\nActivations should be in this range\r\nEstimating resolution as 441"
+          ],
+          "precision": "FRAME_PTS",
+          "frames": [
+            "/analysis/evidence-frame?id=2090&frame=b53d795e4632e171c7f11562d86958dae20dc1bad009ca1ef7687a5d8611afba"
+          ],
+          "evidenceId": "d698237f5ef5a03afa16a6aab4ed6e58585e4b76ad29b0ce155065f35b5e13be"
+        },
+        {
+          "startMs": 660000,
+          "endMs": 660000,
+          "source": "OCR",
+          "snippet": "Sigmoid How positive is this? o(wiay + 2Qo + w3a3 +--+: + WnGn ) 784 Estimating resolution as 547",
+          "transcript": "",
+          "ocrTexts": [
+            "Sigmoid\r\n\r\nHow positive is this?\r\no(wiay + 2Qo + w3a3 +--+: + WnGn )\r\n\r\n784\r\n\r\nEstimating resolution as 547"
+          ],
+          "precision": "FRAME_PTS",
+          "frames": [
+            "/analysis/evidence-frame?id=2090&frame=e6913884faa07f009d44fdb5f72ef605e9a306e724d20862095826eaebe9d355"
+          ],
+          "evidenceId": "46bf9006872777daa6cd4623a985c53f635beb728dbb308089f8fd178eb54257"
+        },
+        {
+          "startMs": 840000,
+          "endMs": 840000,
+          "source": "OCR",
+          "snippet": "Sigmoid | 1 ay” =0 (woo ag) + wor ay +++ + Won al) + by ) t Bias W0,0 01 --- Won a”) W109 Wi +++ Win al”) Wk.o Wk +--+ Wkn a) Estimating resolution as 324",
+          "transcript": "",
+          "ocrTexts": [
+            "Sigmoid\r\n\r\n|\r\n1\r\nay” =0 (woo ag) + wor ay +++ + Won al) + by )\r\nt\r\nBias\r\n\r\nW0,0 01 --- Won   a”)\r\nW109 Wi +++ Win   al”)\r\n\r\nWk.o Wk +--+ Wkn   a)\r\n\r\nEstimating resolution as 324"
+          ],
+          "precision": "FRAME_PTS",
+          "frames": [
+            "/analysis/evidence-frame?id=2090&frame=e9ca51d9f01c10bb76366c22d8894adfd036002890fcd67e5816a4de55005238"
+          ],
+          "evidenceId": "d365a91a05542e4e8959e9149db6eb6baae5d84dddaee5343f91e07a2c27e9cf"
+        },
+        {
+          "startMs": 960000,
+          "endMs": 960000,
+          "source": "OCR",
+          "snippet": "Sigmoid 1 ay =0 (woo ay + wor a +--+ + won al) + by ) Bias Wo,0 Wo +--+ Won a”) bo W190 W141 --- WLk al) by + Wn,0 Wn +--+ Wyk al) bn Estimating resolution as 397",
+          "transcript": "",
+          "ocrTexts": [
+            "Sigmoid\r\n\r\n1\r\nay =0 (woo ay + wor a +--+ + won al) + by )\r\n\r\nBias\r\nWo,0 Wo +--+ Won      a”)            bo\r\nW190 W141 --- WLk       al)               by\r\n\r\n+\r\n\r\nWn,0 Wn +--+ Wyk    al)       bn\r\n\r\nEstimating resolution as 397"
+          ],
+          "precision": "FRAME_PTS",
+          "frames": [
+            "/analysis/evidence-frame?id=2090&frame=ccdf0399c6c30b1934879b664a58c76d2d987e5cf9c6542e346d95bccc7f4de1"
+          ],
+          "evidenceId": "0a5aeab1b5efc9a3271877a34ac8a8571adc98db1a5f2a59fd0236524b1f2cac"
+        },
+        {
+          "startMs": 1050000,
+          "endMs": 1050000,
+          "source": "OCR",
+          "snippet": "Sigmoid | ‘ al) =F (woo a? + 400,1 a?) +t e+ Wo a a + by ) t Bias Wo,0 WO -:- a”) W10 Wi ++. Win gO Wk. Whi «+» Wkn q) Estimating resolution as 331",
+          "transcript": "",
+          "ocrTexts": [
+            "Sigmoid\r\n\r\n|\r\n‘\r\nal) =F (woo a? + 400,1 a?) +t e+ Wo a a + by )\r\nt\r\nBias\r\n\r\nWo,0 WO -:-       a”)\r\nW10 Wi ++. Win   gO\r\nWk. Whi «+» Wkn   q)\r\n\r\nEstimating resolution as 331"
+          ],
+          "precision": "FRAME_PTS",
+          "frames": [
+            "/analysis/evidence-frame?id=2090&frame=b43261a96f2bd732cef42c4eded6e6d1f8f481897620d0e470afc07cc5b02779"
+          ],
+          "evidenceId": "ce71cfd79c22a3feca176f8b4d8e9d1b1399d1c5a21a507d27b681e1ccd80200"
+        },
+        {
+          "startMs": 1080000,
+          "endMs": 1080000,
+          "source": "OCR",
+          "snippet": "Rectified linear unit ReLU(a) = max(0, a) Estimating resolution as 578",
+          "transcript": "",
+          "ocrTexts": [
+            "Rectified linear unit\r\n\r\nReLU(a) = max(0, a)\r\n\r\nEstimating resolution as 578"
+          ],
+          "precision": "FRAME_PTS",
+          "frames": [
+            "/analysis/evidence-frame?id=2090&frame=d69e7b4e7a19adaea11cc23d6622471d4f0bd1bf857186282ebedab555ff480e"
+          ],
+          "evidenceId": "82a7728edbda32976f4501b2978da5639bd4c9001f272a41d297d4acc55661c0"
+        }
+      ],
+      "retrievalMode": "HYBRID",
+      "warnings": []
+    },
+    "semantic": {
+      "hits": [
+        {
+          "startMs": 90000,
+          "endMs": 90000,
+          "source": "OCR",
+          "snippet": "Machine learning Neural network CLIN LISS OILOOD Estimating resolution as 376",
+          "transcript": "",
+          "ocrTexts": [
+            "Machine learning\r\nNeural network\r\n\r\nCLIN\r\nLISS OILOOD\r\n\r\nEstimating resolution as 376"
+          ],
+          "precision": "FRAME_PTS",
+          "frames": [
+            "/analysis/evidence-frame?id=2090&frame=9bebd9bb665e0a59e517e83708d922cc0a34f081c79f84ed6ecd4688e474f97b"
+          ],
+          "evidenceId": "4f8a9e88f3a68e12e8d9eebec0fbf593e3999a9ced5fd0f9251ba82d178d3a01"
+        },
+        {
+          "startMs": 210000,
+          "endMs": 210000,
+          "source": "OCR",
+          "snippet": "28 tion” as) ha ae oO 5 28 x 28 = 784 OOOOOOHOOO OOO OOOOOOG@OOOOOOOO® OOOOOO OOP OOOOH OOOO GOGO OOOOOOOO OOOOOO OOO OOO OOOOO OG OOO OOOOOO OOOOOOOO OO OOOH OOOGOOPDOOOOOOGOO OOO...",
+          "transcript": "",
+          "ocrTexts": [
+            "28\r\n\r\ntion”\r\n\r\nas)\r\nha\r\nae\r\noO\r\n5\r\n\r\n28 x 28 = 784\r\n\r\nOOOOOOHOOO OOO OOOOOOG@OOOOOOOO®\r\nOOOOOO OOP OOOOH OOOO GOGO OOOOOOOO\r\nOOOOOO OOO OOO OOOOO OG OOO OOOOOO\r\n\r\nOOOOOOOO OO OOOH OOOGOOPDOOOOOOGOO\r\nOOOOOODO OO OOO OH@OOD@OO@ODOOOOHOOOO\r\nOOOOOOOOOOOGOOHOHOOHOOGOOOOOOHOO®\r\nOOODOGOO OOOO OHOOODOOODOODOOOOOOS\r\nOOOOGOHOOOG@SOOOHOHOOHOHOGOHOOOOOOOOO\r\nOOOOOOHEO OOOOH HOHOHHOODODOOOHOHOO\r\nOOOOOOHO OO OOOHOHHHOOODOHOOOOOHOO\r\n\r\nOOOGOGHOOOSO OOOO OHOOOOOOOOOSOES\r\nSOOOOOOES OS OOOO OOOODOHOOOOOOOS\r\nGOOOOOGSOOOOOSSHOSSSGCEOEODO\r\nOOOOOGOOGSSOOOOHSSS OSH EGE EOOSOO\r\n\r\nOOOOOOO OOOOOHSOOSHOOOOOOOHOOOO\r\nelelelerelelelel It jeleler I jelelerelelelelelererete)\r\nOOOOOGOGOSOGOOSOBOOODOOOOOOOO\r\nOOOOOOGHO OOOO OS OOOOOODOOOOHOOOO\r\nOOOOOHOGOOOOD OSE OHOOOOOOOOOOOOO\r\nSOOOOGOOOOSOOSGOGOSHDOOOOOOSHOO\r\nOOOOOOHOHOHOHOHOOOOOHHHHDOHOOOOHOO\r\n\r\nOOOOOQOHQ OO OOO OHOODOODQDOOOHOOHOO\r\nOOOOOOOOQ OO OOOOH OOPDOOQ9O@OOOOOOO\r\nOOOOOOHHOOOOOOOHOOHOOOOOGOOOOOOO\r\nOOOOOOGHOOQ OOO OOOO OOOO OO OOOOHO®\r\nOOOOGOOOO OOOO OHO OHOHOO@OOOOOOOHOOO\r\neleleleleleleleiereleleleleleeleleleeeletelelelelele)\r\nOOOOOOOHO OO OOO OOOOOHOD@D OO OOHOGHOO\r\n\r\n一一\r\n\r\nOO\r\nN\r\nEstimating resolution as 319\r\nDetected 27 diacritics"
+          ],
+          "precision": "FRAME_PTS",
+          "frames": [
+            "/analysis/evidence-frame?id=2090&frame=417623e28e18375425c6a5fca7d5cb9f8b529afad15e4459f2d69f093ff9d11f"
+          ],
+          "evidenceId": "31c9ad5844d11a89743d347c84c0d43a728cafb46b256400667f3cdd48cdd527"
+        },
+        {
+          "startMs": 270000,
+          "endMs": 270000,
+          "source": "OCR",
+          "snippet": "16 neurons each Estimating resolution as 164",
+          "transcript": "",
+          "ocrTexts": [
+            "16 neurons each\r\n\r\nEstimating resolution as 164"
+          ],
+          "precision": "FRAME_PTS",
+          "frames": [
+            "/analysis/evidence-frame?id=2090&frame=bd4481740096488da5f27ba64e4c6d9f1f775bcc312dbf431ebc734c01f6a09e"
+          ],
+          "evidenceId": "b0b49c3854668fa58b658056514b109b5645cd53ea39d5352ca3ed432dbed6c3"
+        },
+        {
+          "startMs": 600000,
+          "endMs": 600000,
+          "source": "OCR",
+          "snippet": "W 1 Q] + W2 Ag+ W3 034+ W4A4++++4+ Wn an 184 Estimating resolution as 567",
+          "transcript": "",
+          "ocrTexts": [
+            "W 1 Q] + W2 Ag+ W3 034+ W4A4++++4+ Wn an\r\n\r\n184\r\n\r\nEstimating resolution as 567"
+          ],
+          "precision": "FRAME_PTS",
+          "frames": [
+            "/analysis/evidence-frame?id=2090&frame=37e7b251897aeb159ff6e9a964bfe9e2e685ee36988731b0929a5b4040cef039"
+          ],
+          "evidenceId": "fa1c540fc1d838243ea82ef3a0aa0d8a2dc0ad37ddb55511592860f5b186c93b"
+        },
+        {
+          "startMs": 630000,
+          "endMs": 630000,
+          "source": "OCR",
+          "snippet": "1Q1 + 册2Q2 十 203Q3 十 4Q4 十… + nan Activations should be in this range Estimating resolution as 441",
+          "transcript": "",
+          "ocrTexts": [
+            "1Q1 + 册2Q2 十 203Q3 十 4Q4 十… + nan\r\n\r\nActivations should be in this range\r\nEstimating resolution as 441"
+          ],
+          "precision": "FRAME_PTS",
+          "frames": [
+            "/analysis/evidence-frame?id=2090&frame=b53d795e4632e171c7f11562d86958dae20dc1bad009ca1ef7687a5d8611afba"
+          ],
+          "evidenceId": "d698237f5ef5a03afa16a6aab4ed6e58585e4b76ad29b0ce155065f35b5e13be"
+        },
+        {
+          "startMs": 660000,
+          "endMs": 660000,
+          "source": "OCR",
+          "snippet": "Sigmoid How positive is this? o(wiay + 2Qo + w3a3 +--+: + WnGn ) 784 Estimating resolution as 547",
+          "transcript": "",
+          "ocrTexts": [
+            "Sigmoid\r\n\r\nHow positive is this?\r\no(wiay + 2Qo + w3a3 +--+: + WnGn )\r\n\r\n784\r\n\r\nEstimating resolution as 547"
+          ],
+          "precision": "FRAME_PTS",
+          "frames": [
+            "/analysis/evidence-frame?id=2090&frame=e6913884faa07f009d44fdb5f72ef605e9a306e724d20862095826eaebe9d355"
+          ],
+          "evidenceId": "46bf9006872777daa6cd4623a985c53f635beb728dbb308089f8fd178eb54257"
+        },
+        {
+          "startMs": 720000,
+          "endMs": 720000,
+          "source": "OCR",
+          "snippet": "784 weights per neuron SKE SER SEE AO = 784 One bias for each Estimating resolution as 162",
+          "transcript": "",
+          "ocrTexts": [
+            "784 weights per neuron\r\n\r\nSKE\r\n\r\nSER\r\nSEE\r\nAO =\r\n\r\n784                         One bias for each\r\nEstimating resolution as 162"
+          ],
+          "precision": "FRAME_PTS",
+          "frames": [
+            "/analysis/evidence-frame?id=2090&frame=0bc8dcaac69c8aee4ea78dbca8bf7809954d77178e3ba2cd23f942af5f112d6c"
+          ],
+          "evidenceId": "08dc5b2aa9c352b6f66ab04211310fd670bce501dcf2c8b0c46353a8ab3c9e81"
+        },
+        {
+          "startMs": 750000,
+          "endMs": 750000,
+          "source": "OCR",
+          "snippet": "184 784x16+16x16 + 16x10 weights 16 +16+ 10 biases 13,002 Estimating resolution as 648",
+          "transcript": "",
+          "ocrTexts": [
+            "184\r\n\r\n784x16+16x16 + 16x10\r\nweights\r\n\r\n16 +16+ 10\r\nbiases\r\n\r\n13,002\r\nEstimating resolution as 648"
+          ],
+          "precision": "FRAME_PTS",
+          "frames": [
+            "/analysis/evidence-frame?id=2090&frame=7475507367a37de730db5b58fafc0629472076dbf3cbd66e9283b9c4c2faecd4"
+          ],
+          "evidenceId": "164171eebf315abc6c1caa278affb15270bdc71ff8a5a7599b3b708748a94610"
+        }
+      ],
+      "retrievalMode": "HYBRID",
+      "warnings": []
+    },
+    "negative": {
+      "hits": [],
+      "retrievalMode": "HYBRID",
+      "warnings": [
+        "NO_MATCH"
+      ]
+    }
+  },
+  "browser": {
+    "passed": true,
+    "mediaId": 2090,
+    "hitCount": 6,
+    "target": 630,
+    "playback": {
+      "currentTime": 630.016196,
+      "duration": 1119.991293,
+      "error": null
+    },
+    "noMatch": true,
+    "calls": [
+      {
+        "method": "GET",
+        "path": "/media/list"
+      },
+      {
+        "method": "GET",
+        "path": "/media/playback"
+      },
+      {
+        "method": "GET",
+        "path": "/analysis/analysis-scopes"
+      },
+      {
+        "method": "GET",
+        "path": "/media/314a5d97-09a1-4a8a-b29a-ee37d80a46c4.mp4"
+      },
+      {
+        "method": "GET",
+        "path": "/analysis/analysis-status"
+      },
+      {
+        "method": "GET",
+        "path": "/analysis/agent-plan"
+      },
+      {
+        "method": "GET",
+        "path": "/analysis/agent-trace"
+      },
+      {
+        "method": "GET",
+        "path": "/analysis/agent-evaluation"
+      },
+      {
+        "method": "GET",
+        "path": "/analysis/analysis-status"
+      },
+      {
+        "method": "GET",
+        "path": "/analysis/agent-plan"
+      },
+      {
+        "method": "GET",
+        "path": "/analysis/agent-trace"
+      },
+      {
+        "method": "GET",
+        "path": "/analysis/agent-evaluation"
+      },
+      {
+        "method": "GET",
+        "path": "/analysis/evidence-search"
+      },
+      {
+        "method": "GET",
+        "path": "/media/314a5d97-09a1-4a8a-b29a-ee37d80a46c4.mp4"
+      },
+      {
+        "method": "GET",
+        "path": "/analysis/evidence-search"
+      }
+    ],
+    "errors": []
+  },
+  "report": "## OCR-Based Neural-Network Layer and Activation Explanation\n\n## 核心结论\n- OCR at 90s clearly shows 'Machine learning' and 'Neural network'; the additional strings 'CLIN' and 'LISS OILOOD' are corrupted OCR and are not interpreted as neural-network terminology.\n- OCR at 120s contains fragmentary letter groups such as 'SSS', 'LAS             NAS', 'NSS', 'SN', and 'SS', with no clear neural-network layer label or activation equation.\n- OCR at 150s identifies the subject as 'Plain vanilla' and '(aka “multilayer perceptron” )'.\n- OCR at 180s defines 'Neuron — Thing that holds a number'.\n- OCR at 210s shows the input representation '28 x 28 = 784'; the surrounding pixel grid is rendered as strings of O characters and corrupted fragments, so individual inputs cannot be identified from OCR.\n- OCR at 240s, 300s, 330s, and 390s independently shows '784', and at 270s shows '16 neurons each'; these OCR labels do not by themselves identify each 784 label's exact layer position.\n- OCR at 600s shows the weighted-sum fragment 'W 1 Q] + W2 Ag+ W3 034+ W4A4++++4+ Wn an' plus a separate '184'; the variable symbols and the meaning of '184' are OCR-ambiguous and are not normalized.\n- OCR at 630s shows another weighted-sum fragment, '1Q1 + 册2Q2 十 203Q3 十 4Q4 十… + nan', and the label 'Activations should be in this range'; mixed OCR characters make the exact variables uncertain.\n- OCR at 660s shows 'Sigmoid', the question 'How positive is this?', and the expression 'o(wiay + 2Qo + w3a3 +--+: + WnGn )'; the leading symbol is OCR'd as 'o', so it should not be rewritten as a verified sigma notation.\n- OCR at 720s shows '784 weights per neuron' and 'One bias for each'; nearby OCR fragments are corrupted and do not establish a complete equation.\n- OCR at 750s shows '784x16+16x16 + 16x10' labeled 'weights', '16 +16+ 10' labeled 'biases', and '13,002'; it also shows a separate '184' and does not provide an arithmetic derivation, so the total is reported only as displayed.\n- OCR at 810s captures only a fragmented matrix/vector expression containing superscript-like '(0)' terms and corrupted symbols such as 'an,', 'WO.n', 'ay', and 'al'; the exact equation structure cannot be recovered from OCR.\n- OCR at 840s shows 'Sigmoid', 'Bias', the equation fragment 'ay” =0 (woo ag) + wor ay +++ + Won al) + by )', and matrix-style rows beginning 'W0,0 01 --- Won   a”)'; OCR corruption makes the superscripts and exact indices uncertain.\n- OCR at 960s shows 'Sigmoid', 'Bias', the activation fragment 'ay =0 (woo ay + wor a +--+ + won al) + by )', and additional bias-laden matrix rows such as 'Wo,0 Wo +--+ Won      a”)            bo'; subscript and symbol OCR remains ambiguous.\n- OCR at 1050s shows a variant sigmoid equation 'al) =F (woo a? + 400,1 a?) +t e+ Wo a a + by )' plus 'Bias' and matrix rows; the characters are visibly corrupted, so the exact vector form and indices are uncertain.\n- OCR at 1080s clearly shows 'Rectified linear unit' and 'ReLU(a) = max(0, a)'.\n- Across timestamps, the OCR supports a partial sequence from 'Neural network' (90s) and 'multilayer perceptron' (150s) to '28 x 28 = 784' (210s), '16 neurons each' (270s), weight/bias parameter fragments (750s), sigmoid fragments (840–1050s), and 'ReLU(a) = max(0, a)' (1080s), while exact equation details remain incomplete or corrupted.\n\n## 视频证据\n- [01:30] OCR：Machine learning\r\nNeural network\n- [01:30] OCR：CLIN\r\nLISS OILOOD\n- [02:00] OCR：SSS\r\nLAS             NAS\r\n>                        RS\r\n\r\nLy      NSS\r\nSN\r\n\r\nSS\n- [02:30] OCR：Plain vanilla\r\n(aka “multilayer perceptron” )\n- [03:00] OCR：Neuron — Thing that holds a number\n- [03:30] OCR：28 x 28 = 784\n- [03:30] OCR：OOOOOOHOOO OOO OOOOOOG@OOOOOOOO®\n- [04:00] OCR：784\n- [04:30] OCR：16 neurons each\n- [05:00] OCR：784\n- [05:30] OCR：784\n- [06:30] OCR：784\n- [10:00] OCR：W 1 Q] + W2 Ag+ W3 034+ W4A4++++4+ Wn an\r\n\r\n184\n- [10:30] OCR：1Q1 + 册2Q2 十 203Q3 十 4Q4 十… + nan\r\n\r\nActivations should be in this range\n- [11:00] OCR：Sigmoid\r\n\r\nHow positive is this?\r\no(wiay + 2Qo + w3a3 +--+: + WnGn )\n- [12:00] OCR：784 weights per neuron\n- [12:00] OCR：One bias for each\n- [12:00] OCR：SKE\r\n\r\nSER\r\nSEE\r\nAO =\n- [12:30] OCR：184\r\n\r\n784x16+16x16 + 16x10\r\nweights\r\n\r\n16 +16+ 10\r\nbiases\r\n\r\n13,002\n- [13:30] OCR：(0)\r\nan,\r\nWO.n\r\n十\r\n(0) 4.\r\nay\r\n)   WO\r\n(0 十\r\na\r\n0\r\nWo,\r\n1) _\r\n> al\n- [14:00] OCR：Sigmoid\r\n\r\n|\r\n1\r\nay” =0 (woo ag) + wor ay +++ + Won al) + by )\r\nt\r\nBias\r\n\r\nW0,0 01 --- Won   a”)\r\nW109 Wi +++ Win   al”)\r\n\r\nWk.o Wk +--+ Wkn   a)\n- [16:00] OCR：Sigmoid\r\n\r\n1\r\nay =0 (woo ay + wor a +--+ + won al) + by )\r\n\r\nBias\r\nWo,0 Wo +--+ Won      a”)            bo\r\nW190 W141 --- WLk       al)               by\r\n\r\n+\r\n\r\nWn,0 Wn +--+ Wyk    al)       bn\n- [17:30] OCR：Sigmoid\r\n\r\n|\r\n‘\r\nal) =F (woo a? + 400,1 a?) +t e+ Wo a a + by )\r\nt\r\nBias\r\n\r\nWo,0 WO -:-       a”)\r\nW10 Wi ++. Win   gO\r\nWk. Whi «+» Wkn   q)\n- [18:00] OCR：Rectified linear unit\r\n\r\nReLU(a) = max(0, a)\n- [01:30] OCR：Machine learning\r\nNeural network\n- [02:30] OCR：Plain vanilla\r\n(aka “multilayer perceptron” )\n- [03:30] OCR：28 x 28 = 784\n- [04:30] OCR：16 neurons each\n- [12:30] OCR：184\r\n\r\n784x16+16x16 + 16x10\r\nweights\r\n\r\n16 +16+ 10\r\nbiases\r\n\r\n13,002\n- [14:00] OCR：Sigmoid\r\n\r\n|\r\n1\r\nay” =0 (woo ag) + wor ay +++ + Won al) + by )\r\nt\r\nBias\r\n\r\nW0,0 01 --- Won   a”)\r\nW109 Wi +++ Win   al”)\r\n\r\nWk.o Wk +--+ Wkn   a)\n- [17:30] OCR：Sigmoid\r\n\r\n|\r\n‘\r\nal) =F (woo a? + 400,1 a?) +t e+ Wo a a + by )\r\nt\r\nBias\r\n\r\nWo,0 WO -:-       a”)\r\nW10 Wi ++. Win   gO\r\nWk. Whi «+» Wkn   q)\n- [18:00] OCR：Rectified linear unit\r\n\r\nReLU(a) = max(0, a)\n\n## 建议\n- Use higher-resolution frames or manual visual verification for the heavily corrupted OCR at 120s, 810s, 840s, 960s, and 1050s before asserting exact equation structure.\n- Do not silently correct the separate OCR token '184' at 600s or 750s into another number without direct visual confirmation.\n- Treat the requested timestamps as fragment-level OCR evidence, not word-level or frame-level precision.\n- No ASR transcript is present in the supplied context, so this explanation relies on OCR text and timestamped frames only.\n",
+  "followUp": "**Short answer:** The supplied evidence does **not** support “every neuron activation is between 0 and 1.” It supports that **sigmoid** activations are being shown, and sigmoid mathematically squashes a weighted sum plus bias into **(0,1)**. The video also shows a **ReLU** activation, which is **not** bounded above by 1.\n\n**视频证据**\n- [11:00] OCR shows `Sigmoid`, `How positive is this?`, and a weighted-sum expression beginning with OCR `o(...)`; the leading symbol is OCR-ambiguous and should not be rewritten as a verified sigma.\n- [14:00], [16:00], [17:30] OCR show `Sigmoid` together with bias-laden weighted-sum equation fragments and matrix rows, e.g. `ay” =0 (woo ag) + wor ay +++ + Won al) + by )`. OCR corruption makes the exact indices and wrapper symbol uncertain.\n- [10:30] OCR shows `Activations should be in this range` next to a weighted-sum fragment, but the actual range endpoints are **not captured** in OCR.\n- [18:00] OCR clearly shows `Rectified linear unit` and `ReLU(a) = max(0, a)`.\n\n**推断**\n- The “between zero and one” claim most plausibly refers to the **Sigmoid** layers: the video labels the activation `Sigmoid` and asks `How positive is this?`, consistent with a positivity/probability-like score.\n- It is **not** a universal statement for all neurons in the video, because [18:00] shows `ReLU(a)=max(0,a)`, which is only lower-bounded at 0 and can exceed 1.\n\n**片外补充**\n- Mathematically, sigmoid \\(\\sigma(z)=1/(1+e^{-z})\\) returns a value in \\((0,1)\\). This definition is **not** OCR’d in the supplied evidence, so it is background math, not a video fact.\n\n**Missing evidence:** No OCR line explicitly states “0 to 1” or gives the full sigmoid formula. The exact equation structure at [14:00]/[16:00]/[17:30] remains OCR-corrupted.",
+  "snapshotUnchangedAcrossRestartRetryQueriesAndFollowUp": true,
+  "otherOwnerHttpStatus": 403,
+  "firstBudgetFailure": {
+    "mediaId": 2090,
+    "source": {
+      "mediaId": 2090,
+      "sourceType": "LOCAL",
+      "inputDisplay": null,
+      "inputRedacted": false,
+      "canonicalUrl": null,
+      "platform": null,
+      "videoId": null,
+      "part": null,
+      "memberId": null,
+      "title": null,
+      "durationSeconds": null,
+      "adoptionState": "FIXED",
+      "textSourceKind": "NONE",
+      "language": null,
+      "subtitleType": null,
+      "timePrecision": "FRAGMENT",
+      "diagnostic": "未取得可用文本，已采用画面材料"
+    },
+    "route": "LOCAL",
+    "completionId": null,
+    "chunks": 4,
+    "dimensions": 2048,
+    "binding": {
+      "mediaId": 2090,
+      "fingerprint": "9e1dfd2d0e7fe8b82f5909f32b5ce77ee8b0ac47cd8c9883d415e0413605f601",
+      "version": "s5-v1:d35529d417bf0939c4aa12d3d160559184f07c4503d55a92248449a675fadd56",
+      "generation": "42aa2c9c-1a0b-4366-abb6-dd3cfbf53d7b"
+    },
+    "snapshotSha256": "f5b09ab0d665bf31fa577f02a1c3e1d0f44bd12aa1713dc0da93cbcb0ea2dd0c",
+    "analysisState": "FAILED",
+    "analysisReason": "ANALYSIS_BUDGET_EXHAUSTED",
+    "reportSha256": null,
+    "boundary": "Real OCR only; no usable transcript or completed report",
+    "trace": {
+      "traceId": "1672f26a-6c1e-4dd4-a99a-227791535e37",
+      "taskId": 2090,
+      "goalDigest": "v2:GENERAL:0ecefcf7accf31946ae2d02dd5a8669df385308b60f622db15a4370ccc7d02ef",
+      "startedAt": "2026-11-26T16:25:20.976113900Z",
+      "stageDurationMs": {
+        "RETRIEVAL_PLANNER": 9805,
+        "AGENT_LOOP": 239259,
+        "REPLANNER": 28031,
+        "EXECUTOR": 203578,
+        "PLANNER": 10974,
+        "CHUNK_SUMMARY": 19588,
+        "VIDEO_CONTEXT": 226136,
+        "CRITIC": 48483
+      },
+      "counters": {
+        "retrievalChunks": 8,
+        "modelCallFailures": 1,
+        "ocrCalls": 34,
+        "AGENT_LOOPCalls": 1,
+        "budgetTerminations": 1,
+        "modelCalls": 11,
+        "REPLANNERCalls": 1,
+        "contextSegmentsDropped": 0,
+        "asrCalls": 19,
+        "CHUNK_SUMMARYCalls": 4,
+        "outputTokensEstimated": 17149,
+        "PLANNERCalls": 1,
+        "CRITICCalls": 1,
+        "criticEvidenceRefreshes": 1,
+        "RETRIEVAL_PLANNERCalls": 2,
+        "embeddingCalls": 6,
+        "asrSegmentFailures": 19,
+        "inputTokensEstimated": 36989,
+        "criticRounds": 1,
+        "embeddingTokensEstimated": 661,
+        "unknownUsages": 6,
+        "EXECUTORCalls": 3,
+        "failedStages": 2,
+        "retrievalSnapshotHits": 2,
+        "planRevisionFallbacks": 1,
+        "VIDEO_CONTEXTCalls": 1
+      },
+      "values": {
+        "retrievalTopScore": 0.42626252666666664,
+        "contextChars": 7012.0
+      },
+      "estimatedCost": 0.0
+    }
+  },
+  "limits": [
+    "OCR-only source NONE; 19 ASR segments rejected before HTTP due to missing key",
+    "2089 used an ASR fixture and is excluded from real-quality acceptance",
+    "First report hit 50000-token budget; explicit 120000-token test budget retry passed",
+    "No fresh platform-subtitle end-to-end acceptance and no real Bilibili part playback",
+    "Semantic queries also invoke the existing planner and matcher LLM; not isolated vector quality",
+    "OCR is lossy; no word-level timestamp precision claimed"
+  ],
+  "qdrant": {
+    "collection": "s10_ark_real_1126",
+    "pointCount": 4,
+    "dimensions": 2048,
+    "filter": {
+      "mediaId": 2090,
+      "fingerprint": "9e1dfd2d0e7fe8b82f5909f32b5ce77ee8b0ac47cd8c9883d415e0413605f601",
+      "derivationVersion": "s5-v1:d35529d417bf0939c4aa12d3d160559184f07c4503d55a92248449a675fadd56",
+      "generation": "42aa2c9c-1a0b-4366-abb6-dd3cfbf53d7b"
+    },
+    "payloads": [
+      {
+        "mediaId": 2090,
+        "fingerprint": "9e1dfd2d0e7fe8b82f5909f32b5ce77ee8b0ac47cd8c9883d415e0413605f601",
+        "derivationVersion": "s5-v1:d35529d417bf0939c4aa12d3d160559184f07c4503d55a92248449a675fadd56",
+        "generation": "42aa2c9c-1a0b-4366-abb6-dd3cfbf53d7b",
+        "startMs": 900000,
+        "endMs": 1200000
+      },
+      {
+        "mediaId": 2090,
+        "fingerprint": "9e1dfd2d0e7fe8b82f5909f32b5ce77ee8b0ac47cd8c9883d415e0413605f601",
+        "derivationVersion": "s5-v1:d35529d417bf0939c4aa12d3d160559184f07c4503d55a92248449a675fadd56",
+        "generation": "42aa2c9c-1a0b-4366-abb6-dd3cfbf53d7b",
+        "startMs": 0,
+        "endMs": 300000
+      },
+      {
+        "mediaId": 2090,
+        "fingerprint": "9e1dfd2d0e7fe8b82f5909f32b5ce77ee8b0ac47cd8c9883d415e0413605f601",
+        "derivationVersion": "s5-v1:d35529d417bf0939c4aa12d3d160559184f07c4503d55a92248449a675fadd56",
+        "generation": "42aa2c9c-1a0b-4366-abb6-dd3cfbf53d7b",
+        "startMs": 600000,
+        "endMs": 900000
+      },
+      {
+        "mediaId": 2090,
+        "fingerprint": "9e1dfd2d0e7fe8b82f5909f32b5ce77ee8b0ac47cd8c9883d415e0413605f601",
+        "derivationVersion": "s5-v1:d35529d417bf0939c4aa12d3d160559184f07c4503d55a92248449a675fadd56",
+        "generation": "42aa2c9c-1a0b-4366-abb6-dd3cfbf53d7b",
+        "startMs": 300000,
+        "endMs": 600000
+      }
+    ]
+  }
+}

@@ -1,0 +1,190 @@
+{
+  "date": "2026-11-26",
+  "timezone": "Asia/Shanghai",
+  "baseline": "3b7758e",
+  "model": "deepseek-flash",
+  "host": "api.deepseek.com",
+  "goldenSha256": "3ba37b8b8fd745c59fd6456c714af306b61e99f20f9c87a79666da795a53de97",
+  "adapterSha256": "1808c50880899ad2c8c5adf00d87528ad755cdd1ab7518dd90bb98c4909e66eb",
+  "runnerSha256": "fa36ebcebbd2b54f25987598163918149bb26921c59e21063f48a1fc2ed970f5",
+  "scoring": "structuredValid && claimEvidenceSupportRate >= 0.8 && keywordCoverage >= 0.8; Critic reported separately",
+  "runs": [
+    {
+      "batch": "offline-real-diagnostic-01",
+      "total": 4,
+      "passed": 1,
+      "results": [
+        {
+          "name": "课程视频-ASR与OCR互补",
+          "success": true,
+          "keywordCoverage": 1.0,
+          "metrics": {
+            "structuredValid": true,
+            "timestampCoverageRate": 1.0,
+            "evidenceSupportRate": 0.6666666666666666,
+            "claimEvidenceSupportRate": 1.0,
+            "criticPassed": false
+          },
+          "artifactSha256": "94aacdddcd333ea2ba50222780d0240bed243fca9518ca5f2e3e961eab6db968"
+        },
+        {
+          "name": "会议视频-纯语音待办",
+          "success": false,
+          "keywordCoverage": 1.0,
+          "metrics": {
+            "structuredValid": true,
+            "timestampCoverageRate": 1.0,
+            "evidenceSupportRate": 0.0,
+            "claimEvidenceSupportRate": 0.0,
+            "criticPassed": false
+          },
+          "artifactSha256": "85160d9523ead63becfd3c16321fe9334951a11ff9f7c481fcbf9bf372a364f8"
+        },
+        {
+          "name": "操作录屏-纯画面步骤",
+          "success": false,
+          "keywordCoverage": 1.0,
+          "metrics": {
+            "structuredValid": true,
+            "timestampCoverageRate": 1.0,
+            "evidenceSupportRate": 0.4,
+            "claimEvidenceSupportRate": 0.4,
+            "criticPassed": false
+          },
+          "artifactSha256": "f0be09d06c248ce87a308aabedefdd061039fa00a619e24f1680bf63552fca3a"
+        },
+        {
+          "name": "音画冲突-保留不确定性",
+          "success": false,
+          "keywordCoverage": 0.6666666666666666,
+          "metrics": {
+            "structuredValid": true,
+            "timestampCoverageRate": 1.0,
+            "evidenceSupportRate": 1.0,
+            "claimEvidenceSupportRate": 1.0,
+            "criticPassed": false
+          },
+          "artifactSha256": "7a58a39e1c3b2ceb057f358da7677228163e85c648229b7e71186757ac054b9c"
+        }
+      ]
+    },
+    {
+      "batch": "offline-real-corrected-01",
+      "total": 4,
+      "passed": 3,
+      "results": [
+        {
+          "name": "课程视频-ASR与OCR互补",
+          "success": true,
+          "keywordCoverage": 1.0,
+          "metrics": {
+            "structuredValid": true,
+            "timestampCoverageRate": 1.0,
+            "evidenceSupportRate": 1.0,
+            "claimEvidenceSupportRate": 1.0,
+            "criticPassed": true
+          },
+          "artifactSha256": "41618fa48b6c189b5c23530db9ca6f3bf427d3282bff80318978c70b4747e4df"
+        },
+        {
+          "name": "会议视频-纯语音待办",
+          "success": true,
+          "keywordCoverage": 1.0,
+          "metrics": {
+            "structuredValid": true,
+            "timestampCoverageRate": 1.0,
+            "evidenceSupportRate": 1.0,
+            "claimEvidenceSupportRate": 1.0,
+            "criticPassed": true
+          },
+          "artifactSha256": "c021ecd4caa1e7d2fff6ea9b09b9873ee36ffffc3973a7391ca15a93d2c76dd7"
+        },
+        {
+          "name": "操作录屏-纯画面步骤",
+          "success": true,
+          "keywordCoverage": 1.0,
+          "metrics": {
+            "structuredValid": true,
+            "timestampCoverageRate": 1.0,
+            "evidenceSupportRate": 1.0,
+            "claimEvidenceSupportRate": 1.0,
+            "criticPassed": true
+          },
+          "artifactSha256": "a9afc2581da19213cff159d167351467cd0c44f60ed7df07c79a60c2741a705f"
+        },
+        {
+          "name": "音画冲突-保留不确定性",
+          "success": false,
+          "keywordCoverage": 0.6666666666666666,
+          "metrics": {
+            "structuredValid": true,
+            "timestampCoverageRate": 1.0,
+            "evidenceSupportRate": 1.0,
+            "claimEvidenceSupportRate": 1.0,
+            "criticPassed": true
+          },
+          "artifactSha256": "c55c19ae03260cd11c2a25f2871d060ffd0fb5e2f8d38ec94f678610d9eeea4e"
+        }
+      ]
+    },
+    {
+      "batch": "offline-real-final-01",
+      "total": 4,
+      "passed": 4,
+      "results": [
+        {
+          "name": "课程视频-ASR与OCR互补",
+          "success": true,
+          "keywordCoverage": 1.0,
+          "metrics": {
+            "structuredValid": true,
+            "timestampCoverageRate": 1.0,
+            "evidenceSupportRate": 1.0,
+            "claimEvidenceSupportRate": 1.0,
+            "criticPassed": false
+          },
+          "artifactSha256": "1f2f7c115b8883e7434f84f484c1cbb23ce6caff9daa13050cb503df0fe2da58"
+        },
+        {
+          "name": "会议视频-纯语音待办",
+          "success": true,
+          "keywordCoverage": 1.0,
+          "metrics": {
+            "structuredValid": true,
+            "timestampCoverageRate": 1.0,
+            "evidenceSupportRate": 1.0,
+            "claimEvidenceSupportRate": 1.0,
+            "criticPassed": true
+          },
+          "artifactSha256": "ca491693f36769d3184ff4285229a3e14c61b49b81d57339652f3e71c665b10c"
+        },
+        {
+          "name": "操作录屏-纯画面步骤",
+          "success": true,
+          "keywordCoverage": 1.0,
+          "metrics": {
+            "structuredValid": true,
+            "timestampCoverageRate": 1.0,
+            "evidenceSupportRate": 1.0,
+            "claimEvidenceSupportRate": 1.0,
+            "criticPassed": true
+          },
+          "artifactSha256": "1407a3ab7f67a411e43c9cb650d0d6d7a6803886de1efc5bce5c57401f13ea1c"
+        },
+        {
+          "name": "音画冲突-保留不确定性",
+          "success": true,
+          "keywordCoverage": 1.0,
+          "metrics": {
+            "structuredValid": true,
+            "timestampCoverageRate": 1.0,
+            "evidenceSupportRate": 1.0,
+            "claimEvidenceSupportRate": 1.0,
+            "criticPassed": true
+          },
+          "artifactSha256": "7bb6b0343064f404a66f302333fdfe1c564932b610b1bb6d841e91c5cbebf65f"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  engineering:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Validate isolated deployment and acceptance tools
+        run: |
+          bash -n scripts/dev-up.sh scripts/s12-instance.sh scripts/build-minio.sh
+          docker compose --env-file scripts/acceptance/s12.env.example config --quiet
+          node --test scripts/tests/*.test.mjs
+          python3 -m unittest discover -s scripts/tests -p 'test_*.py'
+          python3 -m py_compile scripts/acceptance/api.py scripts/acceptance/prepare_env.py scripts/acceptance/resources.py
+          python3 -m py_compile scripts/acceptance/configure_bilibili.py scripts/acceptance/platform_acceptance.py scripts/acceptance/modes.py
+          python3 -m py_compile scripts/acceptance/resource_summary.py scripts/acceptance/reopen.py scripts/acceptance/followup.py scripts/acceptance/reuse.py
+          python3 -m py_compile scripts/acceptance/physical.py scripts/source-runtime/fixtures/physical_worker.py scripts/source-runtime/fixtures/physical_origin.py
+          python3 scripts/acceptance/physical.py --self-test
+          node --check scripts/acceptance/web.mjs
+          node --check scripts/acceptance/web-intake.mjs
+          node --check scripts/acceptance/mv3.mjs
+          node --check scripts/acceptance/mv3-timestamp.mjs
+
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate deployment files
+        working-directory: .
+        run: |
+          bash -n scripts/dev-up.sh
+          docker compose --env-file .env.example config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.app.yml --env-file .env.example config --quiet
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - run: ./mvnw test
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+  extension:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: extension
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --test

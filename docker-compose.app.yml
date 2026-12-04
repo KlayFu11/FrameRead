@@ -1,0 +1,121 @@
+# 全容器化前后端编排叠加层（配合基础 docker-compose.yml 使用）：
+#   docker compose -f docker-compose.yml -f docker-compose.app.yml --env-file .env up -d --build
+# 基础 docker-compose.yml 仍保持仅启动中间件，不影响既有宿主机开发与 S12 脚本。
+services:
+  source-runtime:
+    image: ${SOURCE_RUNTIME_IMAGE:-frameread-source:2026.10.26}
+    build:
+      context: .
+      dockerfile: scripts/source-runtime/Dockerfile
+    entrypoint: ["true"]
+    restart: "no"
+
+  rmq-perms:
+    image: apache/rocketmq:5.3.4
+    user: "0:0"
+    entrypoint: ["sh", "-ec"]
+    command:
+      - "mkdir -p /home/rocketmq/store /home/rocketmq/logs && chown -R 3000:3000 /home/rocketmq/store /home/rocketmq/logs"
+    volumes:
+      - rocketmq-store:/home/rocketmq/store
+      - rocketmq-logs:/home/rocketmq/logs
+    restart: "no"
+
+  rmqbroker:
+    environment:
+      RMQ_BROKER_IP1: rmqbroker
+    depends_on:
+      rmqnamesrv:
+        condition: service_started
+      rmq-perms:
+        condition: service_completed_successfully
+
+  rmq-init:
+    image: apache/rocketmq:5.3.4
+    depends_on:
+      - rmqbroker
+    environment:
+      ROCKETMQ_ANALYSIS_TOPIC: ${ROCKETMQ_ANALYSIS_TOPIC:-video-analysis-topic}
+      ROCKETMQ_ANALYSIS_DEAD_TOPIC: ${ROCKETMQ_ANALYSIS_DEAD_TOPIC:-video-analysis-dead-topic}
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        for i in $$(seq 1 30); do
+          if $$ROCKETMQ_HOME/bin/mqadmin clusterList -n rmqnamesrv:9876 2>/dev/null | grep -qw broker-a; then
+            $$ROCKETMQ_HOME/bin/mqadmin updateTopic -n rmqnamesrv:9876 -c DefaultCluster -t "$$ROCKETMQ_ANALYSIS_TOPIC"
+            $$ROCKETMQ_HOME/bin/mqadmin updateTopic -n rmqnamesrv:9876 -c DefaultCluster -t "$$ROCKETMQ_ANALYSIS_DEAD_TOPIC"
+            exit 0
+          fi
+          sleep 2
+        done
+        echo "RocketMQ broker registration did not complete" >&2
+        exit 1
+    restart: "no"
+
+  server:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    ports:
+      - "127.0.0.1:${SERVER_PORT:-9090}:9090"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      TZ: Asia/Shanghai
+      SERVER_ADDRESS: 0.0.0.0
+      SERVER_PORT: 9090
+      DB_URL: jdbc:mysql://mysql:3306/media_db?useSSL=false&serverTimezone=Asia/Shanghai&characterEncoding=utf-8&allowPublicKeyRetrieval=true
+      DB_USERNAME: ${DB_USERNAME:-${MYSQL_APP_USER:-dovideo}}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+      QDRANT_URL: http://qdrant:6333
+      QDRANT_API_KEY: ${QDRANT_API_KEY:?QDRANT_API_KEY is required}
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT:-http://127.0.0.1:${MINIO_API_PORT:-9000}}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?MINIO_ACCESS_KEY is required}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?MINIO_SECRET_KEY is required}
+      MINIO_BUCKET: ${MINIO_BUCKET:-media}
+      ROCKETMQ_NAME_SERVER: rmqnamesrv:9876
+      FFMPEG_DIR: ""
+      OCR_COMMAND: tesseract
+      SOURCE_RUNTIME_IMAGE: ${SOURCE_RUNTIME_IMAGE:-frameread-source:2026.10.26}
+      SOURCE_DOCKER_EXECUTABLE: docker
+      SOURCE_TEMP_DIRECTORY: /var/lib/frameread/source-tasks/url-imports
+      SOURCE_TASK_VOLUME: ${SOURCE_TASK_VOLUME:-frameread-source-tasks}
+      SOURCE_TASK_VOLUME_MOUNT: /var/lib/frameread/source-tasks
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - source-tasks:/var/lib/frameread/source-tasks
+    depends_on:
+      source-runtime:
+        condition: service_completed_successfully
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+      minio:
+        condition: service_started
+      rmq-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  client:
+    build:
+      context: .
+      dockerfile: client/Dockerfile
+    ports:
+      - "127.0.0.1:${CLIENT_HOST_PORT:-5173}:80"
+    depends_on:
+      server:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  source-tasks:
+    name: ${SOURCE_TASK_VOLUME:-frameread-source-tasks}

@@ -1,0 +1,117 @@
+{
+  "name" : "会议视频-纯语音待办",
+  "context" : {
+    "source" : "offline://project-meeting",
+    "userGoal" : "整理会议结论、负责人和截止时间",
+    "segments" : [ {
+      "startMs" : 0,
+      "endMs" : 60000,
+      "transcript" : "会议决定在七月二十五日前完成灰度发布，负责人是张明。",
+      "ocrTexts" : [ ],
+      "evidenceFrames" : [ ]
+    } ],
+    "binding" : null
+  },
+  "state" : {
+    "goal" : "整理会议结论、负责人和截止时间",
+    "plan" : {
+      "understoodGoal" : "从会议视频片段中提取会议结论，并明确每项结论对应的负责人和截止时间，形成可交付的整理结果。",
+      "tasks" : [ "从片段 ASR 文本中识别并逐条列出会议作出的结论或决定事项。", "针对每条会议结论，从 ASR 文本中找出明确指派的负责人。", "针对每条会议结论，从 ASR 文本中找出明确的截止时间或完成日期。", "按片段时码将结论、负责人和截止时间一一对应整理，并标注片段中未提及负责人或截止时间的结论。" ]
+    },
+    "result" : {
+      "title" : "会议结论、负责人及截止时间整理",
+      "conclusions" : [ "会议结论：在七月二十五日前完成灰度发布。", "该会议结论的负责人是张明。", "该会议结论的截止时间是七月二十五日。", "该会议结论在片段中已明确负责人和截止时间，因此无需标注缺失项。" ],
+      "evidence" : [ {
+        "timestampMs" : 0,
+        "source" : "LEGACY_UNKNOWN",
+        "content" : "会议决定在七月二十五日前完成灰度发布，负责人是张明。",
+        "claim" : "会议结论：在七月二十五日前完成灰度发布。"
+      }, {
+        "timestampMs" : 0,
+        "source" : "LEGACY_UNKNOWN",
+        "content" : "会议决定在七月二十五日前完成灰度发布，负责人是张明。",
+        "claim" : "该会议结论的负责人是张明。"
+      }, {
+        "timestampMs" : 0,
+        "source" : "LEGACY_UNKNOWN",
+        "content" : "会议决定在七月二十五日前完成灰度发布，负责人是张明。",
+        "claim" : "该会议结论的截止时间是七月二十五日。"
+      }, {
+        "timestampMs" : 0,
+        "source" : "LEGACY_UNKNOWN",
+        "content" : "会议决定在七月二十五日前完成灰度发布，负责人是张明。",
+        "claim" : "该会议结论在片段中已明确负责人和截止时间，因此无需标注缺失项。"
+      } ],
+      "suggestions" : [ "该片段只有一段转写，且绑定信息缺失，因此文本来源无法核验；建议补充会议记录或转写来源进行复核。", "交付时可用片段时码 0–60000 毫秒定位该结论。" ],
+      "sections" : [ ]
+    },
+    "critique" : {
+      "passed" : true,
+      "feedback" : [ ],
+      "missingRequirements" : [ ],
+      "unsupportedClaims" : [ ],
+      "requiredTimestamps" : [ ]
+    },
+    "round" : 1
+  },
+  "metrics" : {
+    "structuredValid" : true,
+    "timestampCoverageRate" : 1.0,
+    "evidenceSupportRate" : 1.0,
+    "claimEvidenceSupportRate" : 1.0,
+    "criticPassed" : true
+  },
+  "keywordCoverage" : 1.0,
+  "success" : true,
+  "failureClass" : null,
+  "evidenceChecks" : [ {
+    "timestampCovered" : true,
+    "supported" : true,
+    "evidence" : {
+      "timestampMs" : 0,
+      "source" : "LEGACY_UNKNOWN",
+      "content" : "会议决定在七月二十五日前完成灰度发布，负责人是张明。",
+      "claim" : "会议结论：在七月二十五日前完成灰度发布。"
+    }
+  }, {
+    "timestampCovered" : true,
+    "supported" : true,
+    "evidence" : {
+      "timestampMs" : 0,
+      "source" : "LEGACY_UNKNOWN",
+      "content" : "会议决定在七月二十五日前完成灰度发布，负责人是张明。",
+      "claim" : "该会议结论的负责人是张明。"
+    }
+  }, {
+    "timestampCovered" : true,
+    "supported" : true,
+    "evidence" : {
+      "timestampMs" : 0,
+      "source" : "LEGACY_UNKNOWN",
+      "content" : "会议决定在七月二十五日前完成灰度发布，负责人是张明。",
+      "claim" : "该会议结论的截止时间是七月二十五日。"
+    }
+  }, {
+    "timestampCovered" : true,
+    "supported" : true,
+    "evidence" : {
+      "timestampMs" : 0,
+      "source" : "LEGACY_UNKNOWN",
+      "content" : "会议决定在七月二十五日前完成灰度发布，负责人是张明。",
+      "claim" : "该会议结论在片段中已明确负责人和截止时间，因此无需标注缺失项。"
+    }
+  } ],
+  "claimChecks" : [ {
+    "supported" : true,
+    "claim" : "会议结论：在七月二十五日前完成灰度发布。"
+  }, {
+    "supported" : true,
+    "claim" : "该会议结论的负责人是张明。"
+  }, {
+    "supported" : true,
+    "claim" : "该会议结论的截止时间是七月二十五日。"
+  }, {
+    "supported" : true,
+    "claim" : "该会议结论在片段中已明确负责人和截止时间，因此无需标注缺失项。"
+  } ]
+}

@@ -1,0 +1,114 @@
+{
+  "passed": true,
+  "results": [
+    {
+      "client": "Web",
+      "kind": "account-switch",
+      "passed": true,
+      "mediaId": 1733,
+      "afterTrigger": [
+        {
+          "method": "GET",
+          "path": "/media/list",
+          "id": null,
+          "mode": null,
+          "goal": null
+        },
+        {
+          "method": "GET",
+          "path": "/media/list",
+          "id": null,
+          "mode": null,
+          "goal": null
+        }
+      ],
+      "errors": [],
+      "boundary": "Real UI and backend; session revocation uses actual POST /user/logout"
+    },
+    {
+      "client": "MV3",
+      "kind": "account-switch",
+      "passed": true,
+      "mediaId": 1733,
+      "afterTrigger": [],
+      "errors": [],
+      "boundary": "Real unpacked MV3 service worker/storage and UI in extension tab; authorized-target clue fixture; actual backend login/logout"
+    },
+    {
+      "client": "Web",
+      "kind": "session-expired",
+      "passed": true,
+      "mediaId": 1733,
+      "afterTrigger": [
+        {
+          "method": "GET",
+          "path": "/analysis/evidence-search",
+          "id": "1733",
+          "mode": null,
+          "goal": null
+        }
+      ],
+      "errors": [],
+      "boundary": "Real UI and backend; session revocation uses actual POST /user/logout"
+    },
+    {
+      "client": "MV3",
+      "kind": "session-expired",
+      "passed": true,
+      "mediaId": 1733,
+      "afterTrigger": [
+        {
+          "method": "GET",
+          "path": "/media/source",
+          "id": "1733",
+          "mode": null,
+          "goal": null
+        }
+      ],
+      "errors": [],
+      "boundary": "Real unpacked MV3 service worker/storage and UI in extension tab; authorized-target clue fixture; actual backend login/logout"
+    },
+    {
+      "client": "Web",
+      "kind": "media-deleted",
+      "passed": true,
+      "mediaId": 1733,
+      "afterTrigger": [
+        {
+          "method": "GET",
+          "path": "/analysis/evidence-search",
+          "id": "1733",
+          "mode": null,
+          "goal": null
+        },
+        {
+          "method": "GET",
+          "path": "/media/list",
+          "id": null,
+          "mode": null,
+          "goal": null
+        }
+      ],
+      "errors": [],
+      "boundary": "Controlled HTTP404 injected at real evidence-search boundary; target media was not deleted"
+    },
+    {
+      "client": "MV3",
+      "kind": "media-deleted",
+      "passed": true,
+      "mediaId": 1733,
+      "afterTrigger": [
+        {
+          "method": "GET",
+          "path": "/media/source",
+          "id": "1733",
+          "mode": null,
+          "goal": null
+        }
+      ],
+      "errors": [],
+      "boundary": "Real unpacked MV3 service worker/storage and UI in extension tab; authorized-target clue fixture; controlled source HTTP404 without deleting target"
+    }
+  ],
+  "limitation": "Completed-report lifecycle exercised; active SSE termination remains covered by automated tests, no live active worker was cancelled in this script."
+}

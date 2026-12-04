@@ -1,0 +1,21 @@
+CREATE TABLE IF NOT EXISTS analysis_model_calls (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    call_id VARCHAR(36) NOT NULL,
+    media_id BIGINT NOT NULL,
+    admission_id VARCHAR(72) NULL,
+    operation VARCHAR(72) NOT NULL,
+    category VARCHAR(32) NOT NULL,
+    state VARCHAR(16) NOT NULL,
+    tokens BIGINT NOT NULL DEFAULT 0,
+    cost DOUBLE NOT NULL DEFAULT 0,
+    diagnostic VARCHAR(255) NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    settled_at DATETIME(3) NULL,
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    deleted TINYINT NOT NULL DEFAULT 0,
+    version BIGINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_analysis_call_id (call_id),
+    KEY idx_analysis_call_admission (media_id, admission_id),
+    KEY idx_analysis_call_state (state, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
