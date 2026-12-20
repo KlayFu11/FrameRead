@@ -9,16 +9,20 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.redis.connection.Message;
 import org.springframework.data.redis.connection.MessageListener;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executor;
 import java.util.function.Supplier;
 
 /** 后端阶段变化发布到这里，SSE 订阅者只关心事件，不反向依赖业务服务。 */
@@ -37,12 +41,21 @@ public class TaskEventService implements MessageListener {
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
     private final MediaLifecycleService lifecycle;
+    private final Executor sseDispatchExecutor;
 
     public TaskEventService(StringRedisTemplate redisTemplate, ObjectMapper objectMapper,
                             MediaLifecycleService lifecycle) {
+        this(redisTemplate, objectMapper, lifecycle, Runnable::run);
+    }
+
+    @Autowired
+    public TaskEventService(StringRedisTemplate redisTemplate, ObjectMapper objectMapper,
+                            MediaLifecycleService lifecycle,
+                            @Qualifier("sseDispatchExecutor") Executor sseDispatchExecutor) {
         this.redisTemplate = redisTemplate;
         this.objectMapper = objectMapper;
         this.lifecycle = lifecycle;
+        this.sseDispatchExecutor = sseDispatchExecutor == null ? Runnable::run : sseDispatchExecutor;
     }
 
     public SseEmitter subscribe(Long mediaId,
@@ -67,7 +80,7 @@ public class TaskEventService implements MessageListener {
                                 Supplier<TaskEvent> initialEvent) {
         lifecycle.requireActive(mediaId);
         String key = key(mediaId, type, goal, mode);
-        SseEmitter emitter = new SseEmitter(STREAM_TIMEOUT_MS);
+        SseEmitter emitter = newEmitter();
         Subscription subscription = new Subscription(mediaId, emitter, ANALYSIS.equals(type) ? initialEvent : null);
         emitter.onCompletion(() -> remove(key, subscription));
         emitter.onTimeout(() -> remove(key, subscription));
@@ -148,21 +161,30 @@ public class TaskEventService implements MessageListener {
 
     private void publishLocal(String key, TaskEvent event) {
         List<Subscription> emitters = subscribers.get(key);
-        if (emitters == null) return;
-        if (key.startsWith(ANALYSIS + ":")) {
-            var projection = emitters.stream().findFirst().map(subscription -> subscription.projection).orElse(null);
-            if (projection == null) return;
-            event = projection.get();
+        if (emitters == null || emitters.isEmpty()) return;
+        Subscription first = emitters.stream().findFirst().orElse(null);
+        if (first == null) return;
+        // 每次本地广播入口仅校验一次媒体有效性，避免多订阅者按连接数重复回查。
+        if (!lifecycle.isActive(first.mediaId)) {
+            emitters.forEach(subscription -> dispatchCloseDeleted(key, subscription));
+            return;
         }
         TaskEvent current = event;
-        if (current != null) emitters.forEach(subscription -> send(key, subscription, current, false));
+        if (key.startsWith(ANALYSIS + ":")) {
+            var projection = first.projection;
+            if (projection == null) return;
+            current = projection.get();
+        }
+        if (current == null) return;
+        TaskEvent resolved = current;
+        emitters.forEach(subscription -> dispatchSse(() -> send(key, subscription, resolved, false), null));
     }
 
     private void send(String key, Subscription subscription, TaskEvent event, boolean initial) {
         synchronized (subscription) {
             if (subscription.closed) return;
-            // 旧通知即使投影版本已过时，也必须先回查媒体有效性，否则删除事件会被版本过滤吞掉。
-            if (!lifecycle.isActive(subscription.mediaId)) {
+            // 首次推送保留媒体有效性校验；后续推送由 publishLocal 入口统一校验一次。
+            if (initial && !lifecycle.isActive(subscription.mediaId)) {
                 closeDeleted(key, subscription);
                 return;
             }
@@ -175,12 +197,25 @@ public class TaskEventService implements MessageListener {
                 subscription.emitter.send(SseEmitter.event().name("task-status").data(event));
                 if (event.terminal()) {
                     remove(key, subscription);
-                    subscription.emitter.complete();
+                    safeComplete(subscription.emitter);
                 }
-            } catch (IOException | RuntimeException e) {
+            } catch (AsyncRequestNotUsableException e) {
                 remove(key, subscription);
-                subscription.emitter.completeWithError(e);
-                log.debug("task_event_stream_closed key={}", key);
+                safeComplete(subscription.emitter);
+                log.debug("task_event_stream_closed key={}", key, e);
+            } catch (IOException e) {
+                remove(key, subscription);
+                safeComplete(subscription.emitter);
+                log.debug("task_event_stream_closed key={}", key, e);
+            } catch (RuntimeException e) {
+                remove(key, subscription);
+                if (isClientDisconnect(e)) {
+                    safeComplete(subscription.emitter);
+                    log.debug("task_event_stream_closed key={}", key, e);
+                } else {
+                    subscription.emitter.completeWithError(e);
+                    log.debug("task_event_stream_closed key={}", key, e);
+                }
             }
         }
     }
@@ -222,7 +257,9 @@ public class TaskEventService implements MessageListener {
 
     private void closeLocal(Long mediaId) {
         subscribers.forEach((key, subscriptions) -> subscriptions.forEach(subscription -> {
-            if (mediaId.equals(subscription.mediaId)) closeDeleted(key, subscription);
+            if (mediaId.equals(subscription.mediaId)) {
+                dispatchCloseDeleted(key, subscription);
+            }
         }));
     }
 
@@ -231,13 +268,69 @@ public class TaskEventService implements MessageListener {
             if (subscription.closed) return;
             try {
                 subscription.emitter.send(SseEmitter.event().name("media_deleted").data(""));
-                subscription.emitter.complete();
-            } catch (IOException | RuntimeException e) {
-                subscription.emitter.completeWithError(e);
-            } finally {
                 remove(key, subscription);
+                safeComplete(subscription.emitter);
+            } catch (AsyncRequestNotUsableException e) {
+                remove(key, subscription);
+                safeComplete(subscription.emitter);
+                log.debug("task_event_stream_closed_on_delete key={}", key, e);
+            } catch (IOException e) {
+                remove(key, subscription);
+                safeComplete(subscription.emitter);
+                log.debug("task_event_stream_closed_on_delete key={}", key, e);
+            } catch (RuntimeException e) {
+                remove(key, subscription);
+                if (isClientDisconnect(e)) {
+                    safeComplete(subscription.emitter);
+                    log.debug("task_event_stream_closed_on_delete key={}", key, e);
+                } else {
+                    subscription.emitter.completeWithError(e);
+                    log.debug("task_event_stream_closed_on_delete key={}", key, e);
+                }
             }
         }
+    }
+
+    SseEmitter newEmitter() {
+        return new SseEmitter(STREAM_TIMEOUT_MS);
+    }
+
+    private void dispatchCloseDeleted(String key, Subscription subscription) {
+        dispatchSse(() -> closeDeleted(key, subscription), () -> {
+            remove(key, subscription);
+            safeComplete(subscription.emitter);
+        });
+    }
+
+    private void dispatchSse(Runnable task, Runnable onRejected) {
+        try {
+            sseDispatchExecutor.execute(task);
+        } catch (RuntimeException e) {
+            log.warn("task_event_sse_dispatch_failed", e);
+            if (onRejected != null) {
+                onRejected.run();
+            }
+        }
+    }
+
+    private void safeComplete(SseEmitter emitter) {
+        try {
+            emitter.complete();
+        } catch (RuntimeException ignored) {
+            // 客户端已断开或异步上下文已结束时静默收尾，避免二次抛错污染日志。
+        }
+    }
+
+    private boolean isClientDisconnect(Throwable error) {
+        Throwable current = error;
+        for (int depth = 0; current != null && depth < 8; depth++) {
+            if (current instanceof IOException || current instanceof AsyncRequestNotUsableException) {
+                return true;
+            }
+            if (current.getCause() == current) break;
+            current = current.getCause();
+        }
+        return false;
     }
 
     private Long mediaId(String key) {

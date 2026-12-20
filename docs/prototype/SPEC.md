@@ -277,7 +277,7 @@ Web 上传或导入只进入工作区，由用户启动。扩展“提交分析�
 | 短链/来源解析或媒体下载失败 | 503 / 50300 | `SOURCE_RESOLUTION_FAILED` / `MEDIA_DOWNLOAD_FAILED` |
 | 来源/下载到达期限、部署获取不可用 | 503 / 50300 | `SOURCE_TIMEOUT` / `SOURCE_FETCH_UNAVAILABLE` |
 | 确认原上下文不可恢复 | 409 / 40900 | `SOURCE_CONTEXT_UNAVAILABLE` |
-| 依赖故障导致原上下文暂时无法核验 | 503 / 50300 | `SOURCE_CONTEXT_CHECK_UNAVAILABLE` |
+| 依赖故障导致原上下文暂时无法核验 | 503 / 50300 | `MATERIAL_CHECK_UNAVAILABLE` |
 
 大小、媒体格式、认证、归属、资源失效仍走相应 413/415/401/403/404 语义。平台限制需有可靠响应证据，未知错误按发生阶段返回。平台响应不得冒充本系统的会话失败或限流。字幕失败及 ASR 回退归来源采用诊断，既有媒体保存事实不受影响。
 

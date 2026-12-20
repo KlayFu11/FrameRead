@@ -18,6 +18,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.Objects;
@@ -57,8 +58,10 @@ public class SummaryProjectionService {
                                    MediaLifecycleService lifecycle,
                                    AnalysisWorkService work,
                                    PlatformTransactionManager manager,
-                                   @Value("${frameread.analysis-summary.batch-size:32}") int batchSize) {
-        this(media, checkpoints, json, mediaService, lifecycle, work, manager, Clock.systemUTC(), batchSize);
+                                   @Value("${frameread.analysis-summary.batch-size:32}") int batchSize,
+                                   @Value("${frameread.db.timezone:Asia/Shanghai}") String dbTimezone) {
+        this(media, checkpoints, json, mediaService, lifecycle, work, manager,
+                Clock.system(ZoneId.of(dbTimezone)), batchSize);
     }
 
     SummaryProjectionService(MediaFileMapper media,

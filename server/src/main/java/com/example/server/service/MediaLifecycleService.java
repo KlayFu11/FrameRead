@@ -6,6 +6,8 @@ import com.example.server.entity.MediaFile;
 import com.example.server.mapper.MediaFileMapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -14,6 +16,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.Collection;
 import java.util.NoSuchElementException;
 import java.util.Objects;
@@ -26,13 +29,21 @@ public class MediaLifecycleService {
     private final TransactionTemplate transactions;
     private final TransactionTemplate resourceTransactions;
     private final ObjectMapper json;
+    private final ZoneId dbZone;
 
     public MediaLifecycleService(MediaFileMapper mapper, PlatformTransactionManager manager, ObjectMapper json) {
+        this(mapper, manager, json, "Asia/Shanghai");
+    }
+
+    @Autowired
+    public MediaLifecycleService(MediaFileMapper mapper, PlatformTransactionManager manager, ObjectMapper json,
+                                 @Value("${frameread.db.timezone:Asia/Shanghai}") String dbTimezone) {
         this.mapper = mapper;
         this.transactions = new TransactionTemplate(manager);
         this.resourceTransactions = new TransactionTemplate(manager);
         this.resourceTransactions.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.json = json;
+        this.dbZone = ZoneId.of(dbTimezone);
     }
 
     public boolean isActive(Long mediaId) {
@@ -73,10 +84,11 @@ public class MediaLifecycleService {
             invalidateCheckpoints.run();
             MediaCleanupManifest manifest = manifest(row);
             for (MediaCleanupResource resource : resources) add(manifest, resource);
+            LocalDateTime now = LocalDateTime.now(dbZone);
             row.setDeleted(true);
-            row.setDeletedAt(LocalDateTime.now());
+            row.setDeletedAt(now);
             row.setCleanupStatus("PENDING");
-            row.setCleanupNextAt(LocalDateTime.now());
+            row.setCleanupNextAt(now);
             save(row, manifest);
             mapper.clearDeletedPayload(mediaId);
         });
@@ -124,7 +136,7 @@ public class MediaLifecycleService {
             item.nextAt = 0;
             if (Boolean.TRUE.equals(row.getDeleted())) {
                 if (!"EXHAUSTED".equals(row.getCleanupStatus())) row.setCleanupStatus("PENDING");
-                row.setCleanupNextAt(LocalDateTime.now());
+                row.setCleanupNextAt(LocalDateTime.now(dbZone));
             } else {
                 // 已完成写入只需保留一条资源依据，在途 token 保持独立，不能被并发写覆盖。
                 java.util.Iterator<MediaCleanupManifest.Item> iterator = manifest.items.iterator();
@@ -258,7 +270,7 @@ public class MediaLifecycleService {
     private void schedule(MediaFile row) {
         // 新候选仍需调度；已耗尽条目的 attempts 保留，由清理器逐项拦截。
         row.setCleanupStatus("PENDING");
-        row.setCleanupNextAt(LocalDateTime.now());
+        row.setCleanupNextAt(LocalDateTime.now(dbZone));
     }
 
     public void writeRuntimeProjection(Long mediaId, Runnable action) {

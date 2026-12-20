@@ -63,7 +63,7 @@ public class UploadObjectStore implements AutoCloseable {
             (merged ? mergeClient : chunkClient).putObject(PutObjectArgs.builder()
                     .bucket(bucket).object(key)
                     .stream(new DeadlineInput(input, deadline), size, -1)
-                    .contentType("application/octet-stream").build());
+                    .contentType(contentType(key, merged)).build());
             checkDeadline(deadline);
             return url(key);
         }, timeout);
@@ -117,6 +117,20 @@ public class UploadObjectStore implements AutoCloseable {
             if (error.getCause() instanceof Error cause) throw cause;
             throw new IllegalStateException("Upload storage operation failed", error.getCause());
         }
+    }
+
+    private static String contentType(String key, boolean merged) {
+        if (!merged) return "application/octet-stream";
+        int dot = key.lastIndexOf('.');
+        if (dot < 0) return "application/octet-stream";
+        return switch (key.substring(dot).toLowerCase(java.util.Locale.ROOT)) {
+            case ".mp4", ".m4v" -> "video/mp4";
+            case ".mov" -> "video/quicktime";
+            case ".mkv" -> "video/x-matroska";
+            case ".avi" -> "video/x-msvideo";
+            case ".webm" -> "video/webm";
+            default -> "application/octet-stream";
+        };
     }
 
     private static void validateKey(String key) {

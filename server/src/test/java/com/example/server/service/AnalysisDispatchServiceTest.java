@@ -179,4 +179,29 @@ class AnalysisDispatchServiceTest {
                 dispatch.submit(mediaRow(7L), "goal", feedback, AnalysisMode.GENERAL, completed));
         verify(ai).stageRevision(eq(feedback), eq(AnalysisMode.GENERAL), anyString());
     }
+
+    @Test
+    void legacyReportWithoutMaterialsTriggersPrecheckAndRejectsNewGenerationWithConflict() {
+        MediaFile callerRow = new MediaFile();
+        callerRow.setId(9L);
+        callerRow.setUserId(1L);
+        MediaFile ownedLegacy = new MediaFile();
+        ownedLegacy.setId(9L);
+        ownedLegacy.setUserId(1L);
+        ownedLegacy.setAiSummary("saved historical report");
+        when(media.requireOwnedMedia(9L, 1L)).thenReturn(ownedLegacy);
+        when(checkpoints.loadContext(9L)).thenReturn(null);
+        when(ai.requireInteractiveMaterialContext(9L)).thenThrow(new com.example.server.exception.BusinessException(
+                com.example.server.common.ErrorCode.CONFLICT,
+                "原始材料不可恢复，请重新导入视频；已有报告仍可读取和导出",
+                "SOURCE_CONTEXT_UNAVAILABLE"));
+
+        var error = assertThrows(com.example.server.exception.BusinessException.class,
+                () -> dispatch.submit(callerRow, "new goal", null, AnalysisMode.GENERAL));
+
+        assertEquals(com.example.server.common.ErrorCode.CONFLICT, error.errorCode());
+        assertEquals("SOURCE_CONTEXT_UNAVAILABLE", error.reason());
+        verify(ai).requireInteractiveMaterialContext(9L);
+        verifyNoInteractions(mq);
+    }
 }

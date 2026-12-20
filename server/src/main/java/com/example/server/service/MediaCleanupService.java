@@ -5,6 +5,7 @@ import com.example.server.entity.MediaFile;
 import com.example.server.mapper.MediaFileMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -33,12 +34,15 @@ public class MediaCleanupService {
     private final Map<String, MediaCleanupHandler> handlers;
     private final int maxAttempts;
     private final long baseDelayMs;
+    private final ZoneId dbZone;
     private static final long CLAIM_MS = 120_000;
 
+    @Autowired
     public MediaCleanupService(MediaFileMapper mapper, MediaLifecycleService lifecycle,
                                PlatformTransactionManager manager, List<MediaCleanupHandler> handlers,
                                @Value("${frameread.cleanup.max-attempts:5}") int maxAttempts,
-                               @Value("${frameread.cleanup.base-delay-ms:1000}") long baseDelayMs) {
+                               @Value("${frameread.cleanup.base-delay-ms:1000}") long baseDelayMs,
+                               @Value("${frameread.db.timezone:Asia/Shanghai}") String dbTimezone) {
         if (maxAttempts < 1 || maxAttempts > 20 || baseDelayMs < 1 || baseDelayMs > 60_000) {
             throw new IllegalArgumentException("媒体清理重试参数无效");
         }
@@ -48,11 +52,19 @@ public class MediaCleanupService {
         this.handlers = handlers.stream().collect(Collectors.toMap(MediaCleanupHandler::kind, Function.identity()));
         this.maxAttempts = maxAttempts;
         this.baseDelayMs = baseDelayMs;
+        this.dbZone = ZoneId.of(dbTimezone);
+    }
+
+    /** 兼容既有单元测试的 6 参构造器，默认与数据库会话时区一致。 */
+    public MediaCleanupService(MediaFileMapper mapper, MediaLifecycleService lifecycle,
+                               PlatformTransactionManager manager, List<MediaCleanupHandler> handlers,
+                               int maxAttempts, long baseDelayMs) {
+        this(mapper, lifecycle, manager, handlers, maxAttempts, baseDelayMs, "Asia/Shanghai");
     }
 
     @Scheduled(fixedDelayString = "${frameread.cleanup.scan-delay-ms:5000}")
     public void scan() {
-        for (Long mediaId : mapper.findCleanupDue(LocalDateTime.now(), 20)) {
+        for (Long mediaId : mapper.findCleanupDue(LocalDateTime.now(dbZone), 20)) {
             try {
                 cleanupNow(mediaId);
             } catch (RuntimeException e) {
@@ -101,7 +113,7 @@ public class MediaCleanupService {
                 }
             }
             row.setCleanupStatus("PENDING");
-            row.setCleanupNextAt(LocalDateTime.now());
+            row.setCleanupNextAt(LocalDateTime.now(dbZone));
             lifecycle.save(row, manifest);
         });
     }
@@ -173,7 +185,7 @@ public class MediaCleanupService {
                 }
             }
             row.setCleanupStatus(pending ? "PENDING" : exhausted ? "EXHAUSTED" : unsettled ? "UNSETTLED" : "DONE");
-            row.setCleanupNextAt(pending ? LocalDateTime.ofInstant(Instant.ofEpochMilli(Math.max(due, now)), ZoneId.systemDefault()) : null);
+            row.setCleanupNextAt(pending ? LocalDateTime.ofInstant(Instant.ofEpochMilli(Math.max(due, now)), dbZone) : null);
             lifecycle.save(row, manifest);
             if ("EXHAUSTED".equals(row.getCleanupStatus())) {
                 log.error("media_cleanup_exhausted mediaId={} action=local_cleanup_retry_required", mediaId);

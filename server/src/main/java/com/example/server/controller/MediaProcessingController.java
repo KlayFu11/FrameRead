@@ -15,6 +15,7 @@ import com.example.server.service.TaskEventService;
 import com.example.server.service.TranscriptionTaskService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -27,7 +28,6 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
-import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -100,6 +100,11 @@ public class MediaProcessingController {
             @RequestParam Long id,
             @RequestAttribute(AuthService.REQUEST_USER_ID) Long userId) {
         MediaFile mediaFile = mediaService.requireOwnedMedia(id, userId);
+        String filename = sanitizedMp3Filename(mediaFile.getFilename());
+        String contentDisposition = ContentDisposition.attachment()
+                .filename(filename, StandardCharsets.UTF_8)
+                .build()
+                .toString();
         Path outputPath = audioExportService.exportMp3(mediaFile);
 
         StreamingResponseBody body = output -> {
@@ -109,13 +114,18 @@ public class MediaProcessingController {
                 Files.deleteIfExists(outputPath);
             }
         };
-        String filename = mediaFile.getFilename() == null
-                ? "audio.mp3"
-                : mediaFile.getFilename().replaceAll("\\.[^.]+$", "") + ".mp3";
-        String encodedName = URLEncoder.encode(filename, StandardCharsets.UTF_8);
         return ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType("audio/mpeg"))
-                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename*=UTF-8''" + encodedName)
+                .header(HttpHeaders.CONTENT_DISPOSITION, contentDisposition)
                 .body(body);
+    }
+
+    private String sanitizedMp3Filename(String rawFilename) {
+        if (rawFilename == null) {
+            return "audio.mp3";
+        }
+        String cleaned = rawFilename.replaceAll("[\\r\\n\\u0000-\\u001F\\u007F]+", " ").trim();
+        String baseName = cleaned.replaceAll("\\.[^.]+$", "").trim();
+        return baseName.isEmpty() ? "audio.mp3" : baseName + ".mp3";
     }
 }

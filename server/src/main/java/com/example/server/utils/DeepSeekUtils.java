@@ -8,6 +8,7 @@ import com.example.server.dto.VideoContext;
 import com.example.server.dto.VideoRetrievalIntent;
 import com.example.server.service.AgentExecutionBudget;
 import com.example.server.service.AgentTelemetry;
+import com.example.server.service.FixedMaterialStore;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
@@ -136,6 +137,9 @@ public class DeepSeekUtils {
                     """ + objectMapper.writeValueAsString(context)
                     + modeSuffix("本次分析模式的额外拆解要求：", modeInstruction);
             return structuredChat("PLANNER", prompt, AgentState.AgentPlan.class);
+        } catch (AgentExecutionBudget.DeadlineExceededException
+                 | FixedMaterialStore.MaterialCoordinationException e) {
+            throw e;
         } catch (Exception e) {
             throw new IllegalStateException("Agent 任务规划失败", e);
         }
@@ -171,6 +175,9 @@ public class DeepSeekUtils {
                     """ + objectMapper.writeValueAsString(context)
                     + modeSuffix("本次分析模式的额外拆解要求：", modeInstruction);
             return structuredChat("REPLANNER", prompt, AgentState.AgentPlan.class);
+        } catch (AgentExecutionBudget.DeadlineExceededException
+                 | FixedMaterialStore.MaterialCoordinationException e) {
+            throw e;
         } catch (Exception e) {
             throw new IllegalStateException("Agent 任务重规划失败", e);
         }
@@ -200,6 +207,9 @@ public class DeepSeekUtils {
                     """ + objectMapper.writeValueAsString(context)
                     + modeSuffix("本次分析模式的额外拆解要求：", modeInstruction);
             return structuredChat("PLANNER_REPAIR", prompt, AgentState.AgentPlan.class);
+        } catch (AgentExecutionBudget.DeadlineExceededException
+                 | FixedMaterialStore.MaterialCoordinationException e) {
+            throw e;
         } catch (Exception e) {
             throw new IllegalStateException("Agent 任务计划修复失败", e);
         }
@@ -221,6 +231,9 @@ public class DeepSeekUtils {
                     用户目标：
                     """ + goal;
             return structuredChat("RETRIEVAL_PLANNER", prompt, VideoRetrievalIntent.class);
+        } catch (AgentExecutionBudget.DeadlineExceededException
+                 | FixedMaterialStore.MaterialCoordinationException e) {
+            throw e;
         } catch (Exception e) {
             throw new IllegalStateException("视频检索目标拆解失败", e);
         }
@@ -255,7 +268,8 @@ public class DeepSeekUtils {
                 throw new IllegalStateException("检索匹配返回无效候选索引");
             }
             return matches.indices().stream().distinct().toList();
-        } catch (AgentExecutionBudget.DeadlineExceededException error) {
+        } catch (AgentExecutionBudget.DeadlineExceededException
+                 | FixedMaterialStore.MaterialCoordinationException error) {
             throw error;
         } catch (Exception error) {
             throw new IllegalStateException("视频检索匹配失败", error);
@@ -289,6 +303,9 @@ public class DeepSeekUtils {
                     用户目标:
                     """ + goal;
             return structuredChat("MODE_ROUTER", prompt, ModeClassification.class);
+        } catch (AgentExecutionBudget.DeadlineExceededException
+                 | FixedMaterialStore.MaterialCoordinationException e) {
+            throw e;
         } catch (Exception e) {
             throw new IllegalStateException("意图路由分类失败", e);
         }
@@ -306,6 +323,9 @@ public class DeepSeekUtils {
                     原始片段：
                     """ + objectMapper.writeValueAsString(segments);
             return parseJson(chat("CHUNK_SUMMARY", prompt), VideoChunk.ChunkSummary.class);
+        } catch (AgentExecutionBudget.DeadlineExceededException
+                 | FixedMaterialStore.MaterialCoordinationException e) {
+            throw e;
         } catch (Exception e) {
             throw new IllegalStateException("视频片段摘要失败", e);
         }
@@ -354,6 +374,9 @@ public class DeepSeekUtils {
                     """ + objectMapper.writeValueAsString(context)
                     + executeSuffix(modeInstruction);
             return structuredChat("EXECUTOR", prompt, AnalysisResult.class);
+        } catch (AgentExecutionBudget.DeadlineExceededException
+                 | FixedMaterialStore.MaterialCoordinationException e) {
+            throw e;
         } catch (Exception e) {
             throw new IllegalStateException("Agent 执行失败", e);
         }
@@ -404,6 +427,9 @@ public class DeepSeekUtils {
                     """ + objectMapper.writeValueAsString(context)
                     + modeSuffix("本次审查模式的额外校验要求：", modeInstruction);
             return structuredChat("CRITIC", prompt, AgentState.CriticResult.class);
+        } catch (AgentExecutionBudget.DeadlineExceededException
+                 | FixedMaterialStore.MaterialCoordinationException e) {
+            throw e;
         } catch (Exception e) {
             throw new IllegalStateException("Critic 校验失败", e);
         }
@@ -450,7 +476,8 @@ public class DeepSeekUtils {
         String response = chat(stage, prompt);
         try {
             return parseJson(response, type);
-        } catch (AgentExecutionBudget.DeadlineExceededException e) {
+        } catch (AgentExecutionBudget.DeadlineExceededException
+                 | FixedMaterialStore.MaterialCoordinationException e) {
             throw e;
         } catch (Exception e) {
             telemetry.incrementCurrent("structuredOutputRetries", 1);
@@ -463,59 +490,13 @@ public class DeepSeekUtils {
             case "PLANNER", "PLANNER_REPAIR", "REPLANNER", "EXECUTOR", "CRITIC" -> SYSTEM_POLICY + EVIDENCE_POLICY;
             default -> SYSTEM_POLICY;
         };
-        String fullPrompt = systemPolicy + "\n" + prompt;
-        RuntimeException lastError = null;
-        for (int attempt = 0; attempt < MAX_MODEL_ATTEMPTS; attempt++) {
-            long started = System.nanoTime();
-            try {
-                String response = invokeModel(systemPolicy, prompt);
-                if (response == null || response.isBlank()) {
-                    AgentExecutionBudget.recordUnknown("model");
-                    throw new RetriableException("模型返回空响应");
-                }
-                telemetry.modelCall(stage, fullPrompt, response,
-                        inputPricePerMillion, outputPricePerMillion, started);
-                AgentExecutionBudget.recordUsage("model",
-                        estimateTokens(fullPrompt) + estimateTokens(response),
-                        estimatedCost(fullPrompt, response),
-                        inputPricePerMillion > 0 && outputPricePerMillion > 0);
-                return response;
-            } catch (AgentExecutionBudget.DeadlineExceededException e) {
-                telemetry.incrementCurrent("modelCallFailures", 1);
-                telemetry.failCurrentStage(stage, started);
-                throw e;
-            } catch (RuntimeException e) {
-                if (isMaterialCoordinationFailure(e)) {
-                    telemetry.failCurrentStage(stage, started);
-                    throw e;
-                }
-                lastError = e;
-                telemetry.incrementCurrent("modelCallFailures", 1);
-                boolean retriable = isRetriableModelFailure(e);
-                if (!retriable || attempt == MAX_MODEL_ATTEMPTS - 1) {
-                    telemetry.failCurrentStage(stage, started);
-                    if (!retriable) {
-                        if (isPermanentModelFailure(e)) {
-                            throw new IllegalArgumentException("模型请求不可重试", e);
-                        }
-                        throw new IllegalStateException("模型调用失败", e);
-                    }
-                    break;
-                }
-                waitBeforeRetry(attempt);
-            }
-        }
-        throw new IllegalStateException("模型调用达到最大重试次数", lastError);
-    }
-
-    private String invokeModel(String systemPolicy, String prompt) {
         ChatRequest request = ChatRequest.builder()
                 .messages(List.of(
                         SystemMessage.from(systemPolicy),
                         UserMessage.from(prompt)))
                 .build();
-        ChatResponse response = invokeModel(request);
-        return response == null || response.aiMessage() == null ? null : response.aiMessage().text();
+        ChatResponse response = executeChat(stage, request, systemPolicy + "\n" + prompt, false);
+        return response.aiMessage().text();
     }
 
     private ChatResponse invokeModel(ChatRequest request) {
@@ -580,7 +561,7 @@ public class DeepSeekUtils {
                     .messages(messages)
                     .toolSpecifications(toolSpecifications)
                     .build();
-            ChatResponse response = invokeToolModel(stage, request, messages.toString());
+            ChatResponse response = executeChat(stage, request, messages.toString(), true);
             AiMessage aiMessage = response.aiMessage();
             if (aiMessage.hasToolExecutionRequests()) {
                 messages.add(aiMessage);
@@ -607,11 +588,11 @@ public class DeepSeekUtils {
                         SystemMessage.from(SYSTEM_POLICY + "\n" + systemPrompt),
                         UserMessage.from(userPrompt)))
                 .build();
-        ChatResponse response = invokeToolModel(stage, request, systemPrompt + "\n" + userPrompt);
+        ChatResponse response = executeChat(stage, request, systemPrompt + "\n" + userPrompt, false);
         return response.aiMessage().text();
     }
 
-    private ChatResponse invokeToolModel(String stage, ChatRequest request, String prompt) {
+    private ChatResponse executeChat(String stage, ChatRequest request, String accountingPrompt, boolean allowToolCalls) {
         RuntimeException lastError = null;
         for (int attempt = 0; attempt < MAX_MODEL_ATTEMPTS; attempt++) {
             long started = System.nanoTime();
@@ -622,7 +603,7 @@ public class DeepSeekUtils {
                     AgentExecutionBudget.recordUnknown("model");
                     throw new RetriableException("模型返回空响应");
                 }
-                String responseText = aiMessage.hasToolExecutionRequests()
+                String responseText = allowToolCalls && aiMessage.hasToolExecutionRequests()
                         ? aiMessage.toolExecutionRequests().stream()
                         .map(tool -> tool.name() + ":" + tool.arguments())
                         .collect(Collectors.joining("\n"))
@@ -631,11 +612,11 @@ public class DeepSeekUtils {
                     AgentExecutionBudget.recordUnknown("model");
                     throw new RetriableException("模型返回空响应");
                 }
-                telemetry.modelCall(stage, prompt, responseText,
+                telemetry.modelCall(stage, accountingPrompt, responseText,
                         inputPricePerMillion, outputPricePerMillion, started);
                 AgentExecutionBudget.recordUsage("model",
-                        estimateTokens(prompt) + estimateTokens(responseText),
-                        estimatedCost(prompt, responseText),
+                        estimateTokens(accountingPrompt) + estimateTokens(responseText),
+                        estimatedCost(accountingPrompt, responseText),
                         inputPricePerMillion > 0 && outputPricePerMillion > 0);
                 return response;
             } catch (AgentExecutionBudget.DeadlineExceededException e) {
@@ -699,7 +680,7 @@ public class DeepSeekUtils {
     private boolean isMaterialCoordinationFailure(Throwable error) {
         Throwable current = error;
         for (int depth = 0; current != null && depth < MAX_CAUSE_DEPTH; depth++) {
-            if (current instanceof com.example.server.service.FixedMaterialStore.MaterialCoordinationException) {
+            if (current instanceof FixedMaterialStore.MaterialCoordinationException) {
                 return true;
             }
             if (current.getCause() == current) break;

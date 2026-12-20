@@ -104,4 +104,45 @@ class AnalysisCallLedgerTest {
         assertEquals("call-budget-1", settledCall.get());
         assertEquals(150L, settledTokens.get());
     }
+
+    @Test
+    void callLimitUsageFailureStillSettlesPendingCallAsNotSent() {
+        java.util.concurrent.atomic.AtomicReference<String> settledCall = new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicReference<String> settledOutcome = new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicReference<String> settledDiagnostic = new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicInteger registerCount = new java.util.concurrent.atomic.AtomicInteger();
+        AgentExecutionBudget.BudgetListener listener = new AgentExecutionBudget.BudgetListener() {
+            @Override
+            public String onCallRegistered(String category) {
+                return "call-limit-" + registerCount.incrementAndGet();
+            }
+
+            @Override
+            public void onUsage(String category, long tokens, double cost, boolean known) {
+                if (registerCount.get() > 1) {
+                    throw new IllegalStateException("usage callback boom");
+                }
+            }
+
+            @Override
+            public void onCallSettled(String callId, String outcome, long tokens, double cost, String diagnostic) {
+                settledCall.set(callId);
+                settledOutcome.set(outcome);
+                settledDiagnostic.set(diagnostic);
+            }
+        };
+
+        try (var ignored = AgentExecutionBudget.open(10_000L, 1L, 100L, 0D, listener)) {
+            AgentExecutionBudget.recordCall("model");
+            AgentExecutionBudget.recordUsage("model", 10L, 0D, true);
+            IllegalStateException error = assertThrows(IllegalStateException.class,
+                    () -> AgentExecutionBudget.recordCall("model"));
+            assertEquals("usage callback boom", error.getMessage());
+            assertFalse(error instanceof AgentExecutionBudget.DeadlineExceededException);
+        }
+
+        assertEquals("call-limit-2", settledCall.get());
+        assertEquals("NOT_SENT", settledOutcome.get());
+        assertEquals("CALL_LIMIT", settledDiagnostic.get());
+    }
 }

@@ -130,11 +130,12 @@ public class ApiExceptionHandler {
      * 解包后继续走原有映射，避免异步化把原本的 4xx/422 全部降级成 500。
      */
     @ExceptionHandler(CompletionException.class)
-    public ResponseEntity<Result<Void>> asyncFailure(CompletionException error) {
+    public ResponseEntity<?> asyncFailure(CompletionException error) {
         Throwable cause = error.getCause();
         while (cause instanceof CompletionException nested && nested.getCause() != null) {
             cause = nested.getCause();
         }
+        if (cause instanceof SourceException sourceException) return source(sourceException);
         if (cause instanceof BusinessException businessException) return business(businessException);
         if (cause instanceof AgentLoopService.BudgetExceededException budgetException) {
             return budgetExceeded(budgetException);

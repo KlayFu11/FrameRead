@@ -12,6 +12,7 @@ import com.example.server.utils.AnalysisTaskKeys;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -19,6 +20,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.Map;
@@ -56,8 +58,9 @@ public class AnalysisWorkService {
     @Autowired
     public AnalysisWorkService(MediaFileMapper media, AgentCheckpointMapper checkpoints, ObjectMapper json,
                                PlatformTransactionManager manager, AnalysisBudgetSettings budget,
-                               FailedAnalysisTaskLedger failures, AnalysisCallLedger calls) {
-        this(media, checkpoints, json, manager, Clock.systemUTC(), budget, failures, calls);
+                               FailedAnalysisTaskLedger failures, AnalysisCallLedger calls,
+                               @Value("${frameread.db.timezone:Asia/Shanghai}") String dbTimezone) {
+        this(media, checkpoints, json, manager, Clock.system(ZoneId.of(dbTimezone)), budget, failures, calls);
     }
 
     AnalysisWorkService(MediaFileMapper media, AgentCheckpointMapper checkpoints, ObjectMapper json,
@@ -110,7 +113,7 @@ public class AnalysisWorkService {
 
     /** 到期扫描与写入共用数据库会话所在的本地时间口径。 */
     public LocalDateTime localNow() {
-        return LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(now()), java.time.ZoneId.systemDefault());
+        return LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(now()), clock.getZone());
     }
 
     public Admission admit(AnalysisTaskMsg message, Supplier<Boolean> resultApplicable, Runnable onAdmission) {
@@ -698,7 +701,7 @@ public class AnalysisWorkService {
         } else {
             due = work.recoverUntil;
         }
-        return LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(due), java.time.ZoneId.systemDefault());
+        return LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(due), clock.getZone());
     }
 
     private static FixedMaterialStore.MaterialCoordinationException unavailable(String reason) {
