@@ -26,3 +26,11 @@ export function clientErrorAction(error, operation = 'analysis') {
   if (operation === 'read' && (!status || status === 408 || status >= 500)) return 'UNVERIFIABLE'
   return 'FAIL'
 }
+
+export function restoredReportNotice(reason) {
+  if (reason === 'ANALYSIS_DISPATCH_EXPIRED') return '派发确认期限已过，已显示此前的报告'
+  if (reason === 'ANALYSIS_RECOVERY_EXPIRED' || reason === 'ANALYSIS_ATTEMPTS_EXHAUSTED') {
+    return '恢复期限已过，已显示此前的报告'
+  }
+  return ''
+}

@@ -502,7 +502,7 @@
 <script setup>
 import { computed, nextTick, ref, watch, onMounted, onBeforeUnmount, onUnmounted } from 'vue'
 import { API_BASE, apiRequest, captureAuthSession, clearAuthToken, hasAuthToken, setAuthToken } from './api'
-import { createImportJournal, sourceSummaryText } from '../../extension/lib/sourceImport.js'
+import { createImportJournal, sourceSummaryText } from './sharedContracts.js'
 import { DEMO_ITEM } from './demoData'
 import { createTaskStreams } from './taskEvents'
 import { useAnalysisWorkspace } from './useAnalysisWorkspace'
@@ -1325,8 +1325,8 @@ const logout = () => {
   if (hasAuthToken()) {
     apiRequest('/user/logout', { method: 'POST' }).catch(() => {})
   }
-  resetSessionState()
   clearAuthToken()
+  resetSessionState()
   showMsg('已退出系统')
 }
 
@@ -1337,7 +1337,7 @@ const handleAuthExpired = () => {
 }
 
 const handleSessionStorage = event => {
-  if (event.key !== 'authToken' && event.key !== 'user') return
+  if (event.key !== null && event.key !== 'authToken' && event.key !== 'user') return
   // 仅清理本标签页内存态，绝不反向改写 localStorage，防止多标签页登录触发互踢风暴。
   const hadSession = Boolean(currentUser.value)
   resetSessionState({ clearSharedStorage: false })
@@ -1465,8 +1465,11 @@ onUnmounted(() => {
   --bg-deep: #0b0c10;
   --bg-card: #12141a;
   --bg-elevated: #191d26;
+  --bg-overlay: rgba(11, 12, 16, 0.88);
   --border-tech: #262a34;
+  --border-subtle: rgba(255, 255, 255, 0.08);
   --border-accent: #4d93f8;
+  --border-glow: rgba(96, 165, 250, 0.36);
   --accent-deep: #1d4ed8;
   --accent-primary: #3b82f6;
   --accent-hover: #60a5fa;
@@ -1476,6 +1479,12 @@ onUnmounted(() => {
   --text-main: #e8ecf2;
   --text-sub: #8b93a2;
   --text-inverse: #ffffff;
+  --success: #93c5fd;
+  --success-bg: rgba(59, 130, 246, 0.11);
+  --processing: #dbeafe;
+  --processing-bg: rgba(96, 165, 250, 0.18);
+  --error: #ff4757;
+  --error-bg: rgba(255, 71, 87, 0.08);
   --gradient-btn: linear-gradient(125deg, #1d4ed8 0%, #3b82f6 58%, #60a5fa 100%);
   --shadow-float: 0 10px 30px -10px rgba(0, 0, 0, 0.85);
   --shadow-glow-blue: 0 0 24px rgba(59, 130, 246, 0.24);
@@ -1527,7 +1536,7 @@ html, body, #app {
 .user-profile { display: flex; align-items: center; gap: 10px; font-family: var(--font-mono); font-size: 0.9rem; color: var(--text-main); }
 .user-name { color: var(--accent-highlight); }
 .logout-btn { background: none; border: none; color: var(--text-sub); cursor: pointer; padding: 4px; display: flex; align-items: center; transform: scale(1); transition: transform var(--spring-snap-duration) var(--spring-snap), color 180ms var(--ease-out); }
-.logout-btn:hover { color: #ff4757; }
+.logout-btn:hover { color: var(--error); }
 .logout-btn:active { transform: scale(0.94); transition: transform 100ms var(--ease-out); }
 
 .status-pill { display: flex; align-items: center; gap: 8px; background: var(--bg-card); padding: 6px 12px; border-radius: 4px; border: 1px solid var(--border-tech); font-size: 0.8rem; color: var(--text-sub); font-variant-numeric: tabular-nums; }
@@ -1678,7 +1687,7 @@ html, body, #app {
 .busy-warning { max-width: 82%; margin-top: 8px; color: #ff9aa4; font-family: var(--font-body); font-size: 0.78rem; text-align: center; }
 .busy-actions { margin-top: 16px; }
 .busy-actions button { border: 1px solid var(--border-tech); border-radius: 4px; background: transparent; color: var(--text-sub); padding: 7px 14px; font-size: 0.8rem; cursor: pointer; transform: scale(1); transition: transform var(--spring-snap-duration) var(--spring-snap), border-color 180ms var(--ease-out), color 180ms var(--ease-out); }
-.busy-actions button:hover { border-color: #ff4757; color: #ff7c88; }
+.busy-actions button:hover { border-color: var(--error); color: #ff7c88; }
 .busy-actions button:active { transform: scale(0.97); transition: transform 100ms var(--ease-out); }
 /* === [END] 重构结束 === */
 
@@ -1692,7 +1701,7 @@ html, body, #app {
 .upload-resume button:active { transform: scale(0.97); transition: transform 100ms var(--ease-out); }
 
 .notification-bar { margin-top: 2rem; display: inline-block; background: var(--gradient-btn); color: var(--text-inverse); padding: 10px 24px; font-weight: 700; border-radius: 4px; clip-path: polygon(5% 0%, 100% 0%, 95% 100%, 0% 100%); box-shadow: 0 4px 16px rgba(29, 78, 216, 0.35); }
-.notification-bar.error { background: #ff4757; color: #fff; cursor: pointer; }
+.notification-bar.error { background: var(--error); color: #fff; cursor: pointer; }
 .toast-pop-enter-active { transition: opacity 220ms var(--ease-out), transform var(--spring-glide-duration) var(--spring-glide); }
 .toast-pop-leave-active { transition: opacity 160ms var(--ease-exit), transform 160ms var(--ease-exit); }
 .toast-pop-enter-from, .toast-pop-leave-to { opacity: 0; transform: translateY(10px) scale(0.96); }
@@ -1720,9 +1729,9 @@ html, body, #app {
 .meta-tags { display: flex; gap: 12px; font-size: 0.85rem; font-family: var(--font-body); margin-top: 5px; }
 .time-tag { color: var(--text-sub); }
 .status-indicator { font-weight: 600; padding: 2px 8px; border-radius: 4px; }
-.status-indicator.completed { color: var(--accent-highlight); border: 1px solid rgba(147, 197, 253, 0.36); background: rgba(59, 130, 246, 0.11); }
-.status-indicator.processing { color: var(--accent-ice); border: 1px solid rgba(219, 234, 254, 0.44); background: rgba(96, 165, 250, 0.18); animation: blink 1.6s var(--ease-in-out) infinite; }
-.status-indicator.failed { color: #ff7c88; border: 1px solid #ff4757; background: rgba(255, 71, 87, 0.08); }
+.status-indicator.completed { color: var(--success); border: 1px solid rgba(147, 197, 253, 0.36); background: var(--success-bg); }
+.status-indicator.processing { color: var(--processing); border: 1px solid rgba(219, 234, 254, 0.44); background: var(--processing-bg); animation: blink 1.6s var(--ease-in-out) infinite; }
+.status-indicator.failed { color: #ff7c88; border: 1px solid var(--error); background: var(--error-bg); }
 .status-indicator.unknown { color: var(--text-sub); border: 1px solid var(--border-tech); }
 
 .action-dock { display: grid; grid-template-columns: 1fr 1fr 1.5fr; gap: 12px; padding: 12px; background: rgba(9, 11, 15, 0.6); }
@@ -1775,7 +1784,7 @@ html, body, #app {
 .video-evidence p, .video-evidence-loading { padding: 10px 30px; color: var(--text-sub); font-size: 0.8rem; }
 .video-evidence-loading { min-height: 110px; display: grid; place-items: center; }
 .video-evidence-error { min-height: 110px; padding: 18px 30px; display: flex; align-items: center; justify-content: center; gap: 12px; color: #ff9aa4; }
-.video-evidence-error button { border: 1px solid #ff4757; background: transparent; color: #ff9aa4; padding: 6px 10px; border-radius: 4px; cursor: pointer; }
+.video-evidence-error button { border: 1px solid var(--error); background: transparent; color: #ff9aa4; padding: 6px 10px; border-radius: 4px; cursor: pointer; }
 .agent-composer { display: flex; flex-direction: column; gap: 18px; }
 .analysis-scopes { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; font-size: 0.85rem; }
 .analysis-scopes select, .analysis-scopes button {
@@ -1785,7 +1794,7 @@ html, body, #app {
 .analysis-scopes select { flex: 1; min-width: 0; }
 .analysis-scopes button:not(:disabled) { cursor: pointer; }
 .agent-caption { color: var(--text-sub); line-height: 1.7; }
-.inline-error { padding: 11px 12px; border-left: 2px solid #ff4757; background: rgba(255, 71, 87, 0.08); color: #ff9aa4; line-height: 1.5; }
+.inline-error { padding: 11px 12px; border-left: 2px solid var(--error); background: var(--error-bg); color: #ff9aa4; line-height: 1.5; }
 .agent-composer textarea, .follow-up-box textarea {
   width: 100%; min-height: 130px; resize: vertical; background: #090a0d; color: var(--text-main);
   border: 1px solid var(--border-tech); border-radius: 6px; padding: 14px; line-height: 1.6; outline: none; font-family: var(--font-body);
@@ -1905,7 +1914,7 @@ html, body, #app {
 .toggle-link { background: none; border: none; color: var(--accent-highlight); cursor: pointer; font-weight: 700; margin-left: 5px; text-decoration: underline; }
 .toggle-link:hover { color: #fff; }
 .auth-msg { margin-top: 15px; text-align: center; font-family: var(--font-mono); font-size: 0.8rem; color: var(--accent-highlight); }
-.auth-msg.error { color: #ff4757; }
+.auth-msg.error { color: var(--error); }
 
 /* 删除按钮 */
 .delete-btn {
@@ -1914,7 +1923,7 @@ html, body, #app {
   transition: transform var(--spring-snap-duration) var(--spring-snap), color 180ms var(--ease-out), opacity 180ms var(--ease-out); z-index: 18;
 }
 .project-card:hover .delete-btn, .delete-btn:focus-visible { opacity: 1; }
-.delete-btn:hover:not(:disabled) { color: #ff4757; }
+.delete-btn:hover:not(:disabled) { color: var(--error); }
 .delete-btn:active:not(:disabled) { transform: scale(0.92); transition: transform 90ms var(--ease-out); }
 .delete-btn:disabled { cursor: progress; opacity: 0.5; }
 .url-input-box input:disabled, .url-go-btn:disabled { opacity: 0.5; cursor: not-allowed; }
@@ -1970,12 +1979,27 @@ html, body, #app {
   .frame-dust-canvas, .motion-surface::before, .corner-bracket, .seam-beam::after { display: none !important; }
   .hero-section, .upload-wrapper, .workspace-section { animation: none !important; }
   .upload-magnet, .upload-magnet:hover, .project-card, .project-card:hover,
-  .pane-content, .skew-pane:hover .pane-content, .pane-local:active .pane-content,
-  .auth-btn, .auth-btn:active, .dock-item, .dock-item:active,
+  .auth-btn, .auth-btn:active, .logout-btn, .logout-btn:active,
+  .busy-actions button, .busy-actions button:active,
+  .upload-resume button, .upload-resume button:active,
+  .dock-item, .dock-item:active,
+  .markdown-content a[href^="#video-t="], .markdown-content a[href^="#video-t="]:active,
+  .result-actions button, .result-actions button:active,
+  .follow-up-box button, .follow-up-box button:active,
+  .delete-btn, .delete-btn:active,
   .cyber-btn, .cyber-btn:active, .agent-run-btn, .agent-run-btn:active,
   .close-btn, .close-btn:active, .url-go-btn, .url-go-btn:hover, .url-go-btn:active {
     transform: none !important;
     transition: opacity 140ms var(--ease-out), border-color 140ms var(--ease-out), background-color 140ms var(--ease-out) !important;
+  }
+  .pane-content, .skew-pane:hover .pane-content, .pane-local:active .pane-content {
+    transform: skewX(10deg) !important;
+    transition: none !important;
+  }
+  @media (max-width: 720px) {
+    .pane-content, .skew-pane:hover .pane-content, .pane-local:active .pane-content {
+      transform: none !important;
+    }
   }
   .sidebar-panel { transform: none !important; opacity: 0; transition: opacity 150ms var(--ease-out), visibility 0s 150ms !important; }
   .sidebar-panel.is-open { transform: none !important; opacity: 1; transition: opacity 150ms var(--ease-out), visibility 0s !important; }

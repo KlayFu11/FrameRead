@@ -1,7 +1,7 @@
 import { ref, shallowRef } from 'vue'
 import { apiRequest, captureAuthSession } from './api.js'
 import { forgetUploadProgress, formatBytes, formatDurationText, hasUploadProgress, uploadVideoInChunks, validateVideoFile } from './chunkUpload.js'
-import { needsImportReconciliation, sourceErrorText } from '../../extension/lib/sourceImport.js'
+import { needsImportReconciliation, sourceErrorText } from './sharedContracts.js'
 
 const initialProgress = () => ({ label: '准备上传', filename: '', percent: null, detail: '', warning: '' })
 const emptyChunks = () => ({ done: 0, total: 0 })

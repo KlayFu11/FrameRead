@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { clientErrorAction } from '../lib/clientErrors.js'
+import { clientErrorAction, restoredReportNotice } from '../lib/clientErrors.js'
 
 test('source uncertainty requests media reconciliation without treating known failures as saves', () => {
   assert.equal(clientErrorAction(new TypeError('connection lost'), 'source'), 'VERIFY_IMPORT')
@@ -33,4 +33,14 @@ test('authentication and media ownership boundaries terminate the current view',
     assert.equal(clientErrorAction({ status: 404 }, operation), 'MEDIA_GONE')
     assert.equal(clientErrorAction({ status: 403 }, operation), 'FAIL')
   }
+})
+
+test('restoredReportNotice maps dispatch and recovery expiration reasons consistently', () => {
+  assert.equal(restoredReportNotice('ANALYSIS_DISPATCH_EXPIRED'), '派发确认期限已过，已显示此前的报告')
+  assert.equal(restoredReportNotice('ANALYSIS_RECOVERY_EXPIRED'), '恢复期限已过，已显示此前的报告')
+  assert.equal(restoredReportNotice('ANALYSIS_ATTEMPTS_EXHAUSTED'), '恢复期限已过，已显示此前的报告')
+  assert.equal(restoredReportNotice('OTHER_REASON'), '')
+  assert.equal(restoredReportNotice(''), '')
+  assert.equal(restoredReportNotice(null), '')
+  assert.equal(restoredReportNotice(undefined), '')
 })

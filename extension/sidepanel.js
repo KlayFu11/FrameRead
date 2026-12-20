@@ -4,7 +4,7 @@ import { consumeTaskStream } from './lib/sseParser.js'
 import { renderResult } from './lib/markdownView.js'
 import { ANALYSIS_STAGES, analysisStageLabelOf, analysisStageOf } from './lib/stageProgress.js'
 import { createImportJournal, needsImportReconciliation, sourceErrorText, sourceSummaryText } from './lib/sourceImport.js'
-import { clientErrorAction } from './lib/clientErrors.js'
+import { clientErrorAction, restoredReportNotice } from './lib/clientErrors.js'
 
 const TOKEN_KEY = 'authToken'
 const USER_KEY = 'sourceImportUser'
@@ -12,14 +12,6 @@ const DEFAULT_GOAL = '理解视频核心内容，提炼关键结论，并给出�
 const MAX_RECONNECT = 3
 const STAGES = ANALYSIS_STAGES
 const DISPATCH_PENDING = 'DISPATCH_PENDING'
-
-function restoredReportNotice(reason) {
-  if (reason === 'ANALYSIS_DISPATCH_EXPIRED') return '派发确认期限已过，已显示此前的报告'
-  if (reason === 'ANALYSIS_RECOVERY_EXPIRED' || reason === 'ANALYSIS_ATTEMPTS_EXHAUSTED') {
-    return '恢复期限已过，已显示此前的报告'
-  }
-  return ''
-}
 
 const $ = id => document.getElementById(id)
 const els = {
@@ -952,12 +944,21 @@ async function init() {
     candidateVerified = false; els.confirmImport.disabled = true; els.candidateSource.textContent = ''
   })
   els.logoutBtn.addEventListener('click', async () => {
-    operationVersion += 1
+    if (els.logoutBtn.disabled) return
+    const version = ++operationVersion
+    els.logoutBtn.disabled = true
+    setBusy(true)
     stopStream()
-    await apiRequest('/user/logout', { method: 'POST' }).catch(() => {})
-    await clearToken()
-    setBusy(false)
-    showView('login')
+    try {
+      await apiRequest('/user/logout', { method: 'POST' }).catch(() => {})
+      if (version !== operationVersion) return
+      await clearToken()
+      if (version !== operationVersion) return
+      showView('login')
+    } finally {
+      els.logoutBtn.disabled = false
+      if (version === operationVersion) setBusy(false)
+    }
   })
   els.backBtn.addEventListener('click', () => {
     operationVersion += 1

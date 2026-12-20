@@ -2,7 +2,7 @@ import { computed, ref, watch } from 'vue'
 import { apiRequest, captureAuthSession } from './api.js'
 import { DEMO_EVALUATION, DEMO_ITEM, DEMO_PLAN, DEMO_RESULT, DEMO_TRACE } from './demoData.js'
 import { renderMarkdown } from './markdown.js'
-import { clientErrorAction } from '../../extension/lib/clientErrors.js'
+import { clientErrorAction, restoredReportNotice } from './sharedContracts.js'
 
 const DEFAULT_GOAL = '理解视频核心内容，提炼关键结论，并给出带时间戳的证据和可执行建议'
 
@@ -42,8 +42,6 @@ const STAGE_LABELS = {
 }
 const DISPATCH_PENDING = 'DISPATCH_PENDING'
 const DISPATCH_PENDING_MESSAGE = '派发结果待确认，正在核对同一任务'
-const RESTORED_REPORT_MESSAGE = '派发确认期限已过，已显示此前的报告'
-const RECOVERY_REPORT_MESSAGE = '恢复期限已过，已显示此前的报告'
 
 const CLIENT_ERROR_MESSAGES = {
   CONTEXT_MISSING: '视频上下文尚未准备好，请重新导入或稍后重试',
@@ -62,14 +60,6 @@ function responseError(response, fallback, operation = 'read', detail = '') {
 function clientErrorMessage(error, fallback) {
   return error?.reason ? (CLIENT_ERROR_MESSAGES[error.action] || error.message || fallback)
     : (error?.message || fallback)
-}
-
-function restoredReportNotice(reason) {
-  if (reason === 'ANALYSIS_DISPATCH_EXPIRED') return RESTORED_REPORT_MESSAGE
-  if (reason === 'ANALYSIS_RECOVERY_EXPIRED' || reason === 'ANALYSIS_ATTEMPTS_EXHAUSTED') {
-    return RECOVERY_REPORT_MESSAGE
-  }
-  return ''
 }
 
 function createSidebarState() {

@@ -88,7 +88,8 @@
 
 > [!IMPORTANT]
 > - `.env` 仅保存在本地，严禁提交到 Git。
-> - 全容器模式通过挂载 `/var/run/docker.sock` 与共享卷按次拉起受限外链下载容器 `frameread-source:2026.10.26`。
+> - 全容器模式通过向后端容器挂载 `/var/run/docker.sock` 与共享卷按次拉起受限外链下载容器 `frameread-source:2026.10.26`。挂载 `/var/run/docker.sock` 等价于授予宿主机 Docker 守护进程控制权，仅适用于受信任的个人自托管 / 单机环境，切勿在多租户或不受信任宿主机上直接暴露。
+> - `frameread-source` 仅在可信初始化进程建立 `netns/nftables` 并完成降权（UID `65534`、`no-new-privs`）前需要 8 项 Linux capabilities（`NET_ADMIN`、`SYS_ADMIN`、`SETUID`、`SETGID`、`CHOWN`、`DAC_OVERRIDE`、`KILL`、`SYS_PTRACE`）及 `--security-opt seccomp=unconfined`；在 rootless Docker 或禁止上述能力与 seccomp 策略的受限 Docker 环境中，外链下载会按契约返回 `503 SOURCE_FETCH_UNAVAILABLE`（不会回退调用宿主机 `yt-dlp`）。
 > - 默认单次分析时长预算 `AGENT_MAX_DURATION_MS=120000`；处理较长视频时若触发预算终止，可在 `.env` 中调大（如 `600000`）后重启后端。
 
 ### 方式二：宿主机本地开发

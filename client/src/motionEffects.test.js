@@ -48,3 +48,21 @@ test('frame dust engine gates trail distance, caps particle pool and hibernates 
   assert.equal(state.rings.length, 0)
   assert.equal(state.glow.alpha, 0)
 })
+
+test('click starburst lifetime stays within 420-460ms and rapid clicks cap particle and ring pools', () => {
+  const state = createFrameDustState(() => 0.5)
+  state.onClick(120, 160)
+  assert.equal(state.particles.length, 7)
+  for (const spark of state.particles) {
+    assert.equal(spark.kind, 'spark')
+    assert.ok(spark.maxLife >= 420 && spark.maxLife <= 460, `unexpected spark maxLife: ${spark.maxLife}`)
+  }
+
+  for (let i = 1; i <= 15; i += 1) {
+    state.onClick(120 + i * 10, 160 + i * 5)
+  }
+  assert.equal(state.particles.length, 54)
+  assert.equal(state.rings.length, 6)
+  assert.equal(state.rings[0].x, 220)
+  assert.equal(state.rings.at(-1).x, 270)
+})
