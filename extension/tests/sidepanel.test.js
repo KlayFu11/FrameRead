@@ -769,22 +769,38 @@ test('an in-flight review 401 cannot expire a session during logout', async () =
   assert.equal(element('notice').hidden, true)
 })
 
-test('logout timeout aborts fetch and clears local session', { timeout: 6000 }, async () => {
+test('logout timeout aborts fetch and clears local session', async () => {
   const { element, stored } = setupSession()
+  const originalTimeout = AbortSignal.timeout
+  const controller = new AbortController()
+  let timeoutMs
   let reason
-  globalThis.fetch = (_, { signal }) => new Promise((resolve, reject) => {
-    signal.addEventListener('abort', () => {
-      reason = signal.reason
-      reject(reason)
-    }, { once: true })
-  })
-  await import('../sidepanel.js?logout-timeout')
-  await flush()
-  await element('logout-btn').handlers.get('click')()
+  AbortSignal.timeout = ms => {
+    timeoutMs = ms
+    return controller.signal
+  }
+  try {
+    globalThis.fetch = (_, { signal }) => new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => {
+        reason = signal.reason
+        reject(reason)
+      }, { once: true })
+      queueMicrotask(() => controller.abort(
+        new DOMException('The operation was aborted due to timeout', 'TimeoutError')))
+    })
+    await import('../sidepanel.js?logout-timeout')
+    await flush()
+    await element('logout-btn').handlers.get('click')()
+  } finally {
+    AbortSignal.timeout = originalTimeout
+  }
+  assert.equal(timeoutMs, 3000)
   assert.equal(reason.name, 'TimeoutError')
   assert.deepEqual(stored, {})
   assert.equal(element('login-view').hidden, false)
   assert.equal(element('notice').hidden, true)
+  assert.equal(element('logout-btn').disabled, false)
+  assert.equal(element('login-submit').disabled, false)
 })
 
 for (const step of ['remove', 'list']) test(`logout keeps clues hidden during dismiss ${step}`, async () => {
