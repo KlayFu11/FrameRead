@@ -7,6 +7,7 @@ import com.example.server.exception.BusinessException;
 import com.example.server.mapper.MediaFileMapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -19,10 +20,13 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.nio.file.Path;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Function;
+
+import static com.example.server.config.DatabaseClockConfig.DEFAULT_CLOCK;
 
 @Service
 public class UrlImportStore {
@@ -31,10 +35,18 @@ public class UrlImportStore {
     private final ObjectMapper json;
     private final MediaFileMapper media;
     private final UrlImportProperties properties;
+    private final Clock clock;
     private final String instance = UUID.randomUUID().toString();
 
     public UrlImportStore(JdbcTemplate jdbc, PlatformTransactionManager manager, ObjectMapper json,
                           MediaFileMapper media, UrlImportProperties properties) {
+        this(jdbc, manager, json, media, properties, DEFAULT_CLOCK);
+    }
+
+    @Autowired
+    public UrlImportStore(JdbcTemplate jdbc, PlatformTransactionManager manager, ObjectMapper json,
+                          MediaFileMapper media, UrlImportProperties properties, Clock clock) {
+        this.clock = clock;
         this.jdbc = jdbc; this.json = json; this.media = media; this.properties = properties;
         properties.validate();
         transactions = new TransactionTemplate(manager);
@@ -150,7 +162,7 @@ public class UrlImportStore {
                     !"SETTLED".equals(row.ledger.objectState)) throw new IllegalStateException("Import cannot be published");
             candidate.setUserId(row.userId);
             candidate.setStatus("COMPLETED");
-            candidate.setUploadTime(LocalDateTime.now());
+            candidate.setUploadTime(LocalDateTime.now(clock));
             if (candidate.getSourceType() == null || candidate.getSourceIdentity() == null ||
                     candidate.getSourceSha256() == null || !candidate.getSourceSha256().matches("[0-9a-f]{64}"))
                 throw new IllegalStateException("Source identity or actual byte digest is missing");

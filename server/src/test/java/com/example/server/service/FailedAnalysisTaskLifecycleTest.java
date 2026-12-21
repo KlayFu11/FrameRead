@@ -7,7 +7,10 @@ import com.example.server.entity.MediaFile;
 import com.example.server.exception.BusinessException;
 import org.junit.jupiter.api.Test;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.NoSuchElementException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -96,6 +99,24 @@ class FailedAnalysisTaskLifecycleTest {
         var error = assertThrows(BusinessException.class, () -> service.replay(4L));
 
         assertEquals("ANALYSIS_DISPATCH_UNKNOWN", error.reason());
+        verifyNoInteractions(dispatch);
+    }
+
+    @Test
+    void replacedWorkUsesDatabaseTimeAtReplayConfirmationBoundary() {
+        Clock clock = Clock.fixed(Instant.EPOCH, ZoneOffset.ofHours(-5));
+        var replay = new FailedAnalysisTaskService(ledger, dispatch, lifecycle, work, clock);
+        FailedAnalysisTask record = replayableRecord();
+        record.setReplayAdmissionId("11111111-1111-1111-1111-111111111111");
+        record.setReplayRequestedAt(LocalDateTime.of(1969, 12, 31, 19, 0));
+        when(ledger.require(4L)).thenReturn(record);
+        when(work.now()).thenReturn(299_999L, 300_000L);
+
+        assertEquals("ANALYSIS_DISPATCH_UNKNOWN",
+                assertThrows(BusinessException.class, () -> replay.replay(4L)).reason());
+        verify(ledger, never()).resetReplayBinding(anyLong(), anyString());
+        replay.replay(4L);
+        verify(ledger).resetReplayBinding(4L, record.getReplayAdmissionId());
         verifyNoInteractions(dispatch);
     }
 

@@ -56,8 +56,9 @@ public class AnalysisWorkService {
     @Autowired
     public AnalysisWorkService(MediaFileMapper media, AgentCheckpointMapper checkpoints, ObjectMapper json,
                                PlatformTransactionManager manager, AnalysisBudgetSettings budget,
-                               FailedAnalysisTaskLedger failures, AnalysisCallLedger calls) {
-        this(media, checkpoints, json, manager, Clock.systemUTC(), budget, failures, calls);
+                               FailedAnalysisTaskLedger failures, AnalysisCallLedger calls,
+                               Clock databaseClock) {
+        this(media, checkpoints, json, manager, databaseClock, budget, failures, calls);
     }
 
     AnalysisWorkService(MediaFileMapper media, AgentCheckpointMapper checkpoints, ObjectMapper json,
@@ -110,7 +111,7 @@ public class AnalysisWorkService {
 
     /** 到期扫描与写入共用数据库会话所在的本地时间口径。 */
     public LocalDateTime localNow() {
-        return LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(now()), java.time.ZoneId.systemDefault());
+        return LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(now()), clock.getZone());
     }
 
     public Admission admit(AnalysisTaskMsg message, Supplier<Boolean> resultApplicable, Runnable onAdmission) {
@@ -698,7 +699,7 @@ public class AnalysisWorkService {
         } else {
             due = work.recoverUntil;
         }
-        return LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(due), java.time.ZoneId.systemDefault());
+        return LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(due), clock.getZone());
     }
 
     private static FixedMaterialStore.MaterialCoordinationException unavailable(String reason) {

@@ -104,6 +104,46 @@ class UploadObjectStoreTest {
         }
     }
 
+    @Test
+    void mergedObjectsMapVideoContentTypesBySuffixWhileChunksStayOctetStream() throws Exception {
+        MinioClient chunk = mock(MinioClient.class);
+        MinioClient merge = mock(MinioClient.class);
+        AtomicReference<String> capturedType = new AtomicReference<>();
+        when(merge.putObject(any(PutObjectArgs.class))).thenAnswer(call -> {
+            PutObjectArgs args = call.getArgument(0);
+            capturedType.set(args.contentType());
+            args.stream().readAllBytes();
+            return null;
+        });
+        when(chunk.putObject(any(PutObjectArgs.class))).thenAnswer(call -> {
+            PutObjectArgs args = call.getArgument(0);
+            capturedType.set(args.contentType());
+            args.stream().readAllBytes();
+            return null;
+        });
+        String prefix = "chunk-uploads/42956a8e-7621-4253-af91-b1c7df36f217/candidate-";
+        var expected = java.util.Map.of(
+                "1.mp4", "video/mp4",
+                "2.M4V", "video/mp4",
+                "3.mov", "video/quicktime",
+                "4.mkv", "video/x-matroska",
+                "5.avi", "video/x-msvideo",
+                "6.webm", "video/webm",
+                "7.bin", "application/octet-stream",
+                "8", "application/octet-stream"
+        );
+        try (UploadObjectStore store = store(chunk, merge)) {
+            for (var entry : expected.entrySet()) {
+                capturedType.set(null);
+                store.put(prefix + entry.getKey(), new ByteArrayInputStream(new byte[]{1}), 1, true);
+                assertEquals(entry.getValue(), capturedType.get(), "suffix=" + entry.getKey());
+            }
+            capturedType.set(null);
+            store.put(prefix + "part.mp4", new ByteArrayInputStream(new byte[]{1}), 1, false);
+            assertEquals("application/octet-stream", capturedType.get());
+        }
+    }
+
     private UploadObjectStore store(MinioClient chunk, MinioClient merge) {
         return new UploadObjectStore(chunk, merge, "media", "http://localhost:9000/", 1000, 1000);
     }

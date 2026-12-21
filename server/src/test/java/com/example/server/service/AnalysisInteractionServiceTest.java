@@ -35,7 +35,7 @@ class AnalysisInteractionServiceTest {
 
     AnalysisInteractionServiceTest() {
         VideoContext context = new VideoContext("video", "goal", List.of());
-        when(ai.requireMaterialContext(7L)).thenReturn(context);
+        when(ai.requireInteractiveMaterialContext(7L)).thenReturn(context);
         when(checkpoints.loadReportView(7L, "goal", AnalysisMode.GENERAL))
                 .thenReturn(new AgentCheckpointService.ReportView(report, "report-1"));
         when(lifecycle.requireActive(7L)).thenReturn(new MediaFile());
@@ -80,7 +80,7 @@ class AnalysisInteractionServiceTest {
 
     @Test
     void missingMaterialsAreRejectedBeforeHistoryIsRead() {
-        when(ai.requireMaterialContext(7L)).thenThrow(new VideoContextNotReadyException());
+        when(ai.requireInteractiveMaterialContext(7L)).thenThrow(new VideoContextNotReadyException());
 
         assertThrows(VideoContextNotReadyException.class,
                 () -> service.followUp(3L, 7L, "goal", AnalysisMode.GENERAL, "question", null));

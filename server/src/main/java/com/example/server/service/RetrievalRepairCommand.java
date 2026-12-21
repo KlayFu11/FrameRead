@@ -1,6 +1,7 @@
 package com.example.server.service;
 
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
+import com.example.server.config.DatabaseClockConfig;
 import com.example.server.dto.RetrievalSnapshot;
 import com.example.server.mapper.AgentCheckpointMapper;
 import com.example.server.mapper.MediaFileMapper;
@@ -62,7 +63,7 @@ public final class RetrievalRepairCommand {
 
     @Configuration(proxyBeanMethods = false)
     @Profile("retrieval-maintenance")
-    @Import({MediaLifecycleService.class, FixedMaterialStore.class, RetrievalSnapshotService.class,
+    @Import({DatabaseClockConfig.class, MediaLifecycleService.class, FixedMaterialStore.class, RetrievalSnapshotService.class,
             VideoChunkingService.class, QdrantVectorStore.class, EmbeddingUtils.class,
             DeepSeekUtils.class, AgentTelemetry.class})
     static class MaintenanceConfig {

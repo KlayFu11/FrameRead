@@ -57,8 +57,10 @@ public class SummaryProjectionService {
                                    MediaLifecycleService lifecycle,
                                    AnalysisWorkService work,
                                    PlatformTransactionManager manager,
-                                   @Value("${frameread.analysis-summary.batch-size:32}") int batchSize) {
-        this(media, checkpoints, json, mediaService, lifecycle, work, manager, Clock.systemUTC(), batchSize);
+                                   @Value("${frameread.analysis-summary.batch-size:32}") int batchSize,
+                                   Clock databaseClock) {
+        this(media, checkpoints, json, mediaService, lifecycle, work, manager,
+                databaseClock, batchSize);
     }
 
     SummaryProjectionService(MediaFileMapper media,

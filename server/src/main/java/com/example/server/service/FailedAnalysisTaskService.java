@@ -6,10 +6,14 @@ import com.example.server.dto.AnalysisTaskMsg;
 import com.example.server.dto.TaskStage;
 import com.example.server.entity.FailedAnalysisTask;
 import com.example.server.exception.BusinessException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
+
+import static com.example.server.config.DatabaseClockConfig.DEFAULT_CLOCK;
 
 @Service
 public class FailedAnalysisTaskService {
@@ -21,11 +25,21 @@ public class FailedAnalysisTaskService {
     private final AnalysisDispatchService dispatch;
     private final MediaLifecycleService lifecycle;
     private final AnalysisWorkService work;
+    private final Clock clock;
 
     public FailedAnalysisTaskService(FailedAnalysisTaskLedger ledger,
                                      AnalysisDispatchService dispatch,
                                      MediaLifecycleService lifecycle,
                                      AnalysisWorkService work) {
+        this(ledger, dispatch, lifecycle, work, DEFAULT_CLOCK);
+    }
+
+    @Autowired
+    public FailedAnalysisTaskService(FailedAnalysisTaskLedger ledger,
+                                     AnalysisDispatchService dispatch,
+                                     MediaLifecycleService lifecycle,
+                                     AnalysisWorkService work, Clock clock) {
+        this.clock = clock;
         this.ledger = ledger;
         this.dispatch = dispatch;
         this.lifecycle = lifecycle;
@@ -105,7 +119,7 @@ public class FailedAnalysisTaskService {
             } else {
                 // 工作已被后续受理替换：只有越过原确认窗口且台账仍未确认时才允许清理旧绑定。
                 if (task.getReplayRequestedAt() != null
-                        && now < task.getReplayRequestedAt().atZone(java.time.ZoneId.systemDefault())
+                        && now < task.getReplayRequestedAt().atZone(clock.getZone())
                         .toInstant().toEpochMilli() + REPLAY_CONFIRM_WINDOW_MS) {
                     throw dispatchUnknown();
                 }

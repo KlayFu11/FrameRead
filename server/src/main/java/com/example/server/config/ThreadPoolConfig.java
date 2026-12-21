@@ -32,6 +32,21 @@ public class ThreadPoolConfig {
         return executor("LLM-Thread-", 4, 8, 20);
     }
 
+    /** 专用 SSE 推送分发线程池：队列满时抛出 RejectedExecutionException，由 TaskEventService 统一兜底清理避免泄漏与阻塞。 */
+    @Bean(name = "sseDispatchExecutor")
+    public ThreadPoolTaskExecutor sseDispatchExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(2);
+        executor.setMaxPoolSize(8);
+        executor.setQueueCapacity(256);
+        executor.setThreadNamePrefix("sse-dispatch-");
+        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.AbortPolicy());
+        executor.setWaitForTasksToCompleteOnShutdown(true);
+        executor.setAwaitTerminationSeconds(10);
+        executor.initialize();
+        return executor;
+    }
+
     private ThreadPoolTaskExecutor executor(String prefix, int coreSize, int maxSize, int queueCapacity) {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
         executor.setCorePoolSize(coreSize);

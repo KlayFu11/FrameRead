@@ -72,8 +72,7 @@ public final class AgentExecutionBudget {
         if (callId != null) state.account.pendingCalls.add(new CallRef(normalized, callId));
         if (calls > state.maxCalls) {
             // 预算拒绝发生在实际外发之前，按已确认未发结算零用量，避免留下悬挂登记。
-            state.listener.onUsage(normalized, 0, 0, true);
-            settlePending(state, normalized, "NOT_SENT", 0, 0, "CALL_LIMIT");
+            notifyUsageAndSettle(state, normalized, 0, 0, true, "NOT_SENT", "CALL_LIMIT");
             throw new BudgetExceededException("Agent 已超过调用次数预算");
         }
     }
@@ -106,14 +105,26 @@ public final class AgentExecutionBudget {
         state.account.tokens += estimatedTokens;
         state.account.cost += estimatedCost;
         if (!known) state.account.unknownUsages++;
+        notifyUsageAndSettle(state, normalized, estimatedTokens, estimatedCost, known, outcome, diagnostic);
+        if (state.account.tokens > state.maxTokens || state.account.cost > state.maxCost
+                || (!known && state.maxCost < Double.POSITIVE_INFINITY)) {
+            throw new BudgetExceededException(!known && state.maxCost < Double.POSITIVE_INFINITY
+                    ? "Agent 用量成本未知，无法在硬成本预算下继续"
+                    : "Agent 已超过 Token 或成本预算");
+        }
+    }
+
+    private static void notifyUsageAndSettle(BudgetState state, String category, long estimatedTokens,
+                                             double estimatedCost, boolean known,
+                                             String outcome, String diagnostic) {
         RuntimeException usageFailure = null;
         try {
-            state.listener.onUsage(normalized, estimatedTokens, estimatedCost, known);
+            state.listener.onUsage(category, estimatedTokens, estimatedCost, known);
         } catch (RuntimeException error) {
             usageFailure = error;
         }
         try {
-            settlePending(state, normalized, outcome, estimatedTokens, estimatedCost, diagnostic);
+            settlePending(state, category, outcome, estimatedTokens, estimatedCost, diagnostic);
         } catch (RuntimeException settleFailure) {
             if (usageFailure != null) {
                 usageFailure.addSuppressed(settleFailure);
@@ -123,12 +134,6 @@ public final class AgentExecutionBudget {
         }
         if (usageFailure != null) {
             throw usageFailure;
-        }
-        if (state.account.tokens > state.maxTokens || state.account.cost > state.maxCost
-                || (!known && state.maxCost < Double.POSITIVE_INFINITY)) {
-            throw new BudgetExceededException(!known && state.maxCost < Double.POSITIVE_INFINITY
-                    ? "Agent 用量成本未知，无法在硬成本预算下继续"
-                    : "Agent 已超过 Token 或成本预算");
         }
     }
 

@@ -163,4 +163,27 @@ class VideoAnalysisConsumerTest {
         verify(work).release(execution);
         verifyNoInteractions(failed, mq);
     }
+
+    @Test
+    void revisionPrecheckVerifiesFullMaterialsBeforeApplyingRevision() {
+        AnalysisTaskMsg revision = new AnalysisTaskMsg(7L, AnalysisTaskMsg.REVISE_ANALYSIS, "hash", "goal", "GENERAL");
+        revision.setAdmissionId("admission");
+        revision.setProtocolVersion(2);
+        when(work.claim(eq(revision), any())).thenReturn(execution);
+        when(work.revisionNeedsApply(execution)).thenReturn(true);
+        doThrow(new com.example.server.exception.BusinessException(
+                com.example.server.common.ErrorCode.CONFLICT, "视频固定材料不可用", "SOURCE_MATERIALS_UNAVAILABLE"))
+                .when(ai).requireMaterialContext(7L);
+        when(work.fail(eq(execution), anyBoolean(), anyBoolean(), any()))
+                .thenReturn(new AnalysisWorkService.Failure(1, false));
+
+        consumer.onMessage(revision);
+
+        verify(ai).requireMaterialContext(7L);
+        verify(ai, never()).requireInteractiveMaterialContext(anyLong());
+        verify(work, never()).applyRevision(any(), any(java.util.function.Consumer.class));
+        verify(work, never()).applyRevision(any(), any(Runnable.class));
+        verify(checkpoints, never()).beginStagedRevision(anyLong(), any(), any(), any(), any());
+        verify(checkpoints, never()).suppressLegacyResult(anyLong(), any(), any());
+    }
 }

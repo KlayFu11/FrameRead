@@ -1,0 +1,147 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1200" height="500" viewBox="0 0 1200 500"
+     role="img" aria-labelledby="pipe-title pipe-desc">
+  <title id="pipe-title">FrameRead 核心异步分析与恢复流水线</title>
+  <desc id="pipe-desc">展示 FrameRead 从分析提交与作用域受理、RocketMQ 投递与 MySQL 持久化执行租约认领、固定材料构建（字幕优先零 ASR 或 ASR 回退加关键帧 OCR）、同源混合检索、四模式 Planner/Executor/Critic Agent 闭环到 Checkpoint 落盘与 SSE 推送及异常恢复的完整流程。</desc>
+
+  <defs>
+    <radialGradient id="pipe-glow" cx="50%" cy="0%" r="65%">
+      <stop offset="0%" stop-color="#60a5fa" stop-opacity="0.11"/>
+      <stop offset="55%" stop-color="#1d4ed8" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#0b0c10" stop-opacity="0"/>
+    </radialGradient>
+
+    <clipPath id="pipe-clip">
+      <rect x="0" y="0" width="1200" height="500" rx="24"/>
+    </clipPath>
+  </defs>
+
+  <!-- Base Obsidian Glacier canvas -->
+  <g clip-path="url(#pipe-clip)">
+    <rect x="0" y="0" width="1200" height="500" rx="24" fill="#0b0c10"/>
+    <rect x="0" y="0" width="1200" height="500" fill="url(#pipe-glow)"/>
+
+    <!-- Optical viewfinder corner brackets -->
+    <g stroke="#60a5fa" stroke-width="2" stroke-opacity="0.45" fill="none" stroke-linecap="square">
+      <path d="M 20 36 L 20 20 L 36 20"/>
+      <path d="M 1164 20 L 1180 20 L 1180 36"/>
+      <path d="M 20 464 L 20 480 L 36 480"/>
+      <path d="M 1164 480 L 1180 480 L 1180 464"/>
+    </g>
+  </g>
+
+  <rect x="0.75" y="0.75" width="1198.5" height="498.5" rx="24" fill="none" stroke="#262a34" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <g id="pipeline-header">
+    <rect x="36" y="34" width="5" height="28" rx="2.5" fill="#3b82f6"/>
+    <text x="54" y="56" fill="#e8ecf2" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="26" font-weight="700">核心异步分析与恢复流水线</text>
+
+    <rect x="716" y="31" width="448" height="34" rx="8" fill="#121826" stroke="#263859" stroke-width="1.2"/>
+    <text x="940" y="54" fill="#93c5fd" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="17" font-weight="600">POST /analysis/ai → Checkpoint &amp; SSE</text>
+  </g>
+
+  <!-- Row 1: Stage 01 -> 02 -> 03 (3 cards x 356w + 2 gaps x 30 = 1128, x=36..1164) -->
+  <g id="row-1">
+    <!-- Stage 01 -->
+    <g transform="translate(36 92)">
+      <rect x="0" y="0" width="356" height="132" rx="14" fill="#12141a" stroke="#262a34" stroke-width="1.4"/>
+      <rect x="20" y="18" width="38" height="28" rx="6" fill="#132340" stroke="#3b82f6" stroke-width="1.2"/>
+      <text x="39" y="38" fill="#93c5fd" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="17" font-weight="700">01</text>
+      <text x="70" y="39" fill="#e8ecf2" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="20" font-weight="700">路由与作用域受理</text>
+      <line x1="20" y1="58" x2="336" y2="58" stroke="#1e2430" stroke-width="1"/>
+      <text x="20" y="88" fill="#93c5fd" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" font-weight="600">AUTO 路由判定具体模式</text>
+      <text x="20" y="116" fill="#cbd5e1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18">200 复用 · 202 受理 · 409 接续</text>
+    </g>
+
+    <!-- Arrow 01 -> 02 -->
+    <line x1="395" y1="158" x2="412" y2="158" stroke="#4d93f8" stroke-width="2.2"/>
+    <polygon points="410,151 420,158 410,165" fill="#60a5fa"/>
+
+    <!-- Stage 02 -->
+    <g transform="translate(422 92)">
+      <rect x="0" y="0" width="356" height="132" rx="14" fill="#12141a" stroke="#262a34" stroke-width="1.4"/>
+      <rect x="20" y="18" width="38" height="28" rx="6" fill="#132340" stroke="#3b82f6" stroke-width="1.2"/>
+      <text x="39" y="38" fill="#93c5fd" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="17" font-weight="700">02</text>
+      <text x="70" y="39" fill="#e8ecf2" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="20" font-weight="700">MQ 投递与执行租约</text>
+      <line x1="20" y1="58" x2="336" y2="58" stroke="#1e2430" stroke-width="1"/>
+      <text x="20" y="88" fill="#93c5fd" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" font-weight="600">RocketMQ 确认 + 受理代次</text>
+      <text x="20" y="116" fill="#cbd5e1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18">MySQL 心跳租约防过时写回</text>
+    </g>
+
+    <!-- Arrow 02 -> 03 -->
+    <line x1="781" y1="158" x2="798" y2="158" stroke="#4d93f8" stroke-width="2.2"/>
+    <polygon points="796,151 806,158 796,165" fill="#60a5fa"/>
+
+    <!-- Stage 03 -->
+    <g transform="translate(808 92)">
+      <rect x="0" y="0" width="356" height="132" rx="14" fill="#12141a" stroke="#262a34" stroke-width="1.4"/>
+      <rect x="20" y="18" width="38" height="28" rx="6" fill="#132340" stroke="#3b82f6" stroke-width="1.2"/>
+      <text x="39" y="38" fill="#93c5fd" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="17" font-weight="700">03</text>
+      <text x="70" y="39" fill="#e8ecf2" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="20" font-weight="700">构建固定 VideoContext</text>
+      <line x1="20" y1="58" x2="336" y2="58" stroke="#1e2430" stroke-width="1"/>
+      <text x="20" y="88" fill="#93c5fd" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" font-weight="600">同源字幕优先 (0 ASR) / 回退</text>
+      <text x="20" y="116" fill="#cbd5e1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18">关键帧去重 + Tesseract OCR</text>
+    </g>
+  </g>
+
+  <!-- Inter-row bus connector: Stage 03 bottom (986) -> Stage 04 top (214) -->
+  <path d="M 986 224 L 986 242 Q 986 250 978 250 L 222 250 Q 214 250 214 258 L 214 266"
+        fill="none" stroke="#4d93f8" stroke-width="2.2"/>
+  <polygon points="207,264 221,264 214,274" fill="#60a5fa"/>
+
+  <!-- Row 2: Stage 04 -> 05 -> 06 -->
+  <g id="row-2">
+    <!-- Stage 04 -->
+    <g transform="translate(36 276)">
+      <rect x="0" y="0" width="356" height="132" rx="14" fill="#12141a" stroke="#262a34" stroke-width="1.4"/>
+      <rect x="20" y="18" width="38" height="28" rx="6" fill="#132340" stroke="#3b82f6" stroke-width="1.2"/>
+      <text x="39" y="38" fill="#93c5fd" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="17" font-weight="700">04</text>
+      <text x="70" y="39" fill="#e8ecf2" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="20" font-weight="700">同源证据混合检索</text>
+      <line x1="20" y1="58" x2="336" y2="58" stroke="#1e2430" stroke-width="1"/>
+      <text x="20" y="88" fill="#93c5fd" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" font-weight="600">Qdrant 向量 + 摘要关键词</text>
+      <text x="20" y="116" fill="#cbd5e1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18">缺向量凭证自动同源降级</text>
+    </g>
+
+    <!-- Arrow 04 -> 05 -->
+    <line x1="395" y1="342" x2="412" y2="342" stroke="#4d93f8" stroke-width="2.2"/>
+    <polygon points="410,335 420,342 410,349" fill="#60a5fa"/>
+
+    <!-- Stage 05 -->
+    <g transform="translate(422 276)">
+      <rect x="0" y="0" width="356" height="132" rx="14" fill="#12141a" stroke="#262a34" stroke-width="1.4"/>
+      <rect x="20" y="18" width="38" height="28" rx="6" fill="#132340" stroke="#3b82f6" stroke-width="1.2"/>
+      <text x="39" y="38" fill="#93c5fd" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="17" font-weight="700">05</text>
+      <text x="70" y="39" fill="#e8ecf2" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="20" font-weight="700">四模式 Agent 闭环</text>
+      <line x1="20" y1="58" x2="336" y2="58" stroke="#1e2430" stroke-width="1"/>
+      <text x="20" y="88" fill="#93c5fd" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" font-weight="600">Planner → Executor → Critic</text>
+      <text x="20" y="116" fill="#cbd5e1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18">证据核验 + 多维硬预算控制</text>
+    </g>
+
+    <!-- Arrow 05 -> 06 -->
+    <line x1="781" y1="342" x2="798" y2="342" stroke="#4d93f8" stroke-width="2.2"/>
+    <polygon points="796,335 806,342 796,349" fill="#60a5fa"/>
+
+    <!-- Stage 06 (Highlighted output state) -->
+    <g transform="translate(808 276)">
+      <rect x="0" y="0" width="356" height="132" rx="14" fill="#131c2e" stroke="#4d93f8" stroke-width="1.8"/>
+      <path d="M 8 18 L 8 8 L 18 8 M 338 8 L 348 8 L 348 18" stroke="#93c5fd" stroke-width="1.5" fill="none"/>
+      <rect x="20" y="18" width="38" height="28" rx="6" fill="#2563eb"/>
+      <text x="39" y="38" fill="#ffffff" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="17" font-weight="700">06</text>
+      <text x="70" y="39" fill="#dbeafe" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="20" font-weight="700">Checkpoint 与 SSE 输出</text>
+      <line x1="20" y1="58" x2="336" y2="58" stroke="#263859" stroke-width="1"/>
+      <text x="20" y="88" fill="#93c5fd" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" font-weight="600">MySQL 落盘 + SSE 阶段实时推送</text>
+      <text x="20" y="116" fill="#e8ecf2" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18">时码报告 · 追问 · 修订 · 导出</text>
+    </g>
+  </g>
+
+  <!-- Exception / Recovery Rail -->
+  <line x1="600" y1="408" x2="600" y2="424" stroke="#ff4757" stroke-opacity="0.7" stroke-width="2" stroke-dasharray="4 3"/>
+  <polygon points="594,422 606,422 600,430" fill="#ff4757" fill-opacity="0.8"/>
+
+  <g id="recovery-rail" transform="translate(36 432)">
+    <rect x="0" y="0" width="1128" height="46" rx="10" fill="#141822" stroke="#262a34" stroke-width="1.2"/>
+    <rect x="2" y="7" width="4" height="32" rx="2" fill="#ff4757"/>
+    <text x="24" y="29" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18"><tspan fill="#ff6b7a" font-weight="700">异常收敛与恢复：</tspan><tspan fill="#e8ecf2">最多 3 次有效消费尝试</tspan><tspan fill="#60a5fa">&#160;&#160;·&#160;&#160;</tspan><tspan fill="#e8ecf2">预算耗尽独立收敛</tspan><tspan fill="#60a5fa">&#160;&#160;·&#160;&#160;</tspan><tspan fill="#93c5fd" font-weight="600">死信入失败台账 + 管理员 API 幂等重放</tspan></text>
+  </g>
+</svg>

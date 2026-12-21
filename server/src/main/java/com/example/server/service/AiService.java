@@ -14,6 +14,7 @@ import com.example.server.entity.MediaFile;
 import com.example.server.exception.BusinessException;
 import com.example.server.mapper.MediaFileMapper;
 import com.example.server.service.mode.ModeRegistry;
+import com.example.server.utils.MinioUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -380,9 +381,14 @@ public class AiService {
         return requireMaterialContext(mediaId, true);
     }
 
+    /** 交互式只读预检：核验材料清单与上下文，跳过无关关键帧全量下载哈希。 */
+    public VideoContext requireInteractiveMaterialContext(Long mediaId) {
+        return requireMaterialContext(mediaId, false);
+    }
+
     /** 读取单张证据帧时仅核验材料清单与上下文，避免每次看图全量重算所有关键帧摘要。 */
     public VideoContext requireMaterialContextForFrame(Long mediaId) {
-        return requireMaterialContext(mediaId, false);
+        return requireInteractiveMaterialContext(mediaId);
     }
 
     private VideoContext requireMaterialContext(Long mediaId, boolean verifyAllFrames) {
@@ -422,7 +428,11 @@ public class AiService {
      */
     private boolean transientMaterialFailure(BusinessException failure) {
         for (Throwable current = failure.getCause(); current != null; current = current.getCause()) {
-            if (TRANSIENT_MATERIAL_STAGES.contains(current.getMessage())) return true;
+            // 对象存储已确认主快照或关键帧缺失，重试无法恢复原材料。
+            String stage = current.getMessage();
+            if (("MATERIAL_FRAME_READ_FAILED".equals(stage) || "MATERIAL_SNAPSHOT_READ_FAILED".equals(stage))
+                    && MinioUtils.isMissingObjectFailure(current)) return false;
+            if (stage != null && TRANSIENT_MATERIAL_STAGES.contains(stage)) return true;
             if (current.getCause() == current) break;
         }
         return false;
@@ -450,18 +460,26 @@ public class AiService {
         return searchEvidenceDetailed(mediaId, query).hits();
     }
 
+    public List<VideoEvidenceHit> searchEvidence(Long mediaId, String query, VideoContext context) {
+        return searchEvidenceDetailed(mediaId, query, context).hits();
+    }
+
     public EvidenceSearchResult searchEvidenceDetailed(Long mediaId, String query) {
+        return searchEvidenceDetailed(mediaId, query, null);
+    }
+
+    public EvidenceSearchResult searchEvidenceDetailed(Long mediaId, String query, VideoContext context) {
         lifecycle.requireActive(mediaId);
-        VideoContext context = requireMaterialContext(mediaId);
+        VideoContext resolvedContext = context != null ? context : requireInteractiveMaterialContext(mediaId);
 
         String traceId = telemetry.start(mediaId, query);
         telemetry.bind(traceId);
         long started = System.nanoTime();
         try (AgentExecutionBudget.Scope ignored = AgentExecutionBudget.open(
                 queryMs, queryMaxCalls, queryMaxTokens, queryMaxCost, null)) {
-            VideoContext searchContext = context.withGoal(query);
+            VideoContext searchContext = resolvedContext.withGoal(query);
             EvidenceSearchResult result = longVideoContextService.searchDetailed(mediaId, searchContext);
-            result = new EvidenceSearchResult(mediaService.attachEvidenceFrames(mediaId, context, result.hits()),
+            result = new EvidenceSearchResult(mediaService.attachEvidenceFrames(mediaId, resolvedContext, result.hits()),
                     result.retrievalMode(), result.warnings());
             AgentExecutionBudget.check("证据查询返回");
             telemetry.stage(traceId, TaskStage.RETRIEVAL.name(), started, true);

@@ -1,4 +1,6 @@
 const MAX_PARTICLES = 26
+const MAX_TOTAL_PARTICLES = 54
+const MAX_RINGS = 6
 const TRAIL_STEP_PX = 18
 const DUST_COLORS = ['147, 197, 253', '219, 234, 254', '96, 165, 250']
 
@@ -67,12 +69,18 @@ export function createFrameDustState(random = Math.random) {
         vy: Math.sin(angle) * speed,
         size: 1.6 + (i % 2) * 0.7,
         life: 0,
-        maxLife: 420 + (i % 3) * 45,
+        maxLife: 420 + (i % 3) * 20,
         color: i % 2 === 0 ? '219, 234, 254' : '147, 197, 253',
         kind: 'spark'
       })
     }
+    if (particles.length > MAX_TOTAL_PARTICLES) {
+      particles.splice(0, particles.length - MAX_TOTAL_PARTICLES)
+    }
     rings.push({ x, y, r: 5, maxR: 34, life: 0, maxLife: 420 })
+    if (rings.length > MAX_RINGS) {
+      rings.splice(0, rings.length - MAX_RINGS)
+    }
   }
 
   const dampGlow = () => {

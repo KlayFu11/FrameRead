@@ -1,6 +1,7 @@
 package com.example.server.service;
 
 import com.example.server.dto.FixedMediaMaterials;
+import com.example.server.dto.TranscriptSegment;
 import com.example.server.dto.VideoContext;
 import com.example.server.entity.MediaFile;
 import com.example.server.utils.MinioUtils;
@@ -227,5 +228,50 @@ class VideoContextReuseTest {
 
         assertEquals("ASR", material.text().kind());
         verify(transcription, never()).transcribe(anyString(), any(), any(), any(Runnable.class));
+    }
+
+    @Test
+    void singleThreadAsrExecutorPreparesWithoutSelfPoolStarvationDeadlock() throws Exception {
+        ThreadPoolTaskExecutor singleThreadAsr = new ThreadPoolTaskExecutor();
+        singleThreadAsr.setCorePoolSize(1);
+        singleThreadAsr.setMaxPoolSize(1);
+        singleThreadAsr.setQueueCapacity(0);
+        singleThreadAsr.setThreadNamePrefix("asr-single-");
+        singleThreadAsr.initialize();
+        try {
+            VideoContextService singleThreadService = spy(new VideoContextService(
+                    transcription, ocr, minio, singleThreadAsr, ocrExecutor,
+                    mock(AgentTelemetry.class), lifecycle, subtitles, new ObjectMapper(), reuse, materials));
+            doNothing().when(singleThreadService).runCommand(anyList(), anyList());
+
+            java.util.concurrent.atomic.AtomicReference<Thread> subtitleThread =
+                    new java.util.concurrent.atomic.AtomicReference<>();
+            java.util.concurrent.atomic.AtomicReference<Thread> asrThread =
+                    new java.util.concurrent.atomic.AtomicReference<>();
+            when(subtitles.select(any(), any(), any())).thenAnswer(call -> {
+                subtitleThread.set(Thread.currentThread());
+                Thread.sleep(30);
+                return new FixedMediaMaterials.TextMaterial("NONE", null, null, "UNKNOWN", null, null,
+                        List.of(), List.of());
+            });
+            when(reuse.plan(media)).thenReturn(null);
+            when(transcription.transcribe(anyString(), any(), any(), any(Runnable.class))).thenAnswer(call -> {
+                asrThread.set(Thread.currentThread());
+                return List.of(new TranscriptSegment(0, 1000, "转写文本", "FRAGMENT", "VALID"));
+            });
+            when(transcription.asrProcessing(anyList())).thenReturn(ASR);
+
+            FixedMediaMaterials material = assertTimeoutPreemptively(java.time.Duration.ofSeconds(5),
+                    () -> singleThreadService.prepare(7L, "source", "trace", "attempt", () -> { }, claim()));
+
+            assertEquals("ASR", material.text().kind());
+            assertNotNull(subtitleThread.get());
+            assertSame(subtitleThread.get(), asrThread.get(), "字幕选源与 ASR 应在同一 asrExecutor 任务中顺序执行");
+            assertEquals(1L, singleThreadAsr.getThreadPoolExecutor().getTaskCount(),
+                    "单次 prepare 应仅向 asrExecutor 提交 1 个合并任务，避免同池嵌套等待死锁");
+            verify(transcription).transcribe(anyString(), any(), any(), any(Runnable.class));
+        } finally {
+            singleThreadAsr.shutdown();
+        }
     }
 }

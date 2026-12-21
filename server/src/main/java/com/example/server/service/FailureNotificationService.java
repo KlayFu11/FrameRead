@@ -9,11 +9,15 @@ import org.apache.rocketmq.client.producer.SendStatus;
 import org.apache.rocketmq.spring.core.RocketMQTemplate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
+
+import static com.example.server.config.DatabaseClockConfig.DEFAULT_CLOCK;
 
 /**
  * 已落库业务失败的有界通知补发。
@@ -33,13 +37,21 @@ public class FailureNotificationService {
     private final MediaLifecycleService lifecycle;
     private final RocketMQTemplate mq;
     private final String deadTopic;
+    private final Clock clock;
 
+    public FailureNotificationService(FailedAnalysisTaskLedger ledger, AnalysisWorkService work,
+                                      MediaLifecycleService lifecycle, RocketMQTemplate mq, String deadTopic) {
+        this(ledger, work, lifecycle, mq, deadTopic, DEFAULT_CLOCK);
+    }
+
+    @Autowired
     public FailureNotificationService(FailedAnalysisTaskLedger ledger,
                                       AnalysisWorkService work,
                                       MediaLifecycleService lifecycle,
                                       RocketMQTemplate mq,
                                       @Value("${rocketmq.topic.video-analysis-dead:video-analysis-dead-topic}")
-                                      String deadTopic) {
+                                      String deadTopic, Clock clock) {
+        this.clock = clock;
         this.ledger = ledger;
         this.work = work;
         this.lifecycle = lifecycle;
@@ -62,7 +74,7 @@ public class FailureNotificationService {
 
     @Scheduled(fixedDelayString = "${frameread.failure-notify.scan-delay-ms:5000}")
     public void scanDue() {
-        for (FailedAnalysisTask task : ledger.dueNotifications(LocalDateTime.now(), BATCH_SIZE)) {
+        for (FailedAnalysisTask task : ledger.dueNotifications(LocalDateTime.now(clock), BATCH_SIZE)) {
             try {
                 publish(task);
             } catch (RuntimeException error) {
@@ -100,7 +112,7 @@ public class FailureNotificationService {
             return;
         }
 
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(clock);
         LocalDateTime claimUntil = now.plusSeconds(CLAIM_LEASE_SECONDS);
         if (!ledger.claimNotification(task.getId(), now, claimUntil)) return;
 

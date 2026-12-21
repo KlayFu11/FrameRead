@@ -66,7 +66,7 @@ public class AnalysisInteractionService {
                                    String expectedCompletionId) {
         AnalysisMode resolvedMode = mode == null ? AnalysisMode.GENERAL : mode;
         lifecycle.requireActive(mediaId);
-        VideoContext context = aiService.requireMaterialContext(mediaId);
+        VideoContext context = aiService.requireInteractiveMaterialContext(mediaId);
 
         AgentCheckpointService.ReportView view = goal == null
                 ? new AgentCheckpointService.ReportView(null, null)

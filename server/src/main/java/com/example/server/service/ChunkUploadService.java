@@ -37,6 +37,8 @@ import java.util.concurrent.atomic.AtomicLong;
 public class ChunkUploadService implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(ChunkUploadService.class);
     private static final int MAX_CHUNK_BYTES = 5 * 1024 * 1024;
+    private static final Set<String> MERGE_SUFFIXES = Set.of(
+            ".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v");
     private final UploadSessionStore store;
     private final UploadObjectStore objects;
     private final MediaService media;
@@ -194,11 +196,20 @@ public class ChunkUploadService implements AutoCloseable {
     private UploadLedger.Operation reserve(UploadSessionStore.Session session, String kind, Integer index, long now) {
         UploadLedger.Operation operation = new UploadLedger.Operation();
         operation.setId(UUID.randomUUID().toString()); operation.setKind(kind); operation.setChunkIndex(index);
-        operation.setKey("chunk-uploads/" + session.id + "/" + operation.getId() + ("MERGE".equals(kind) ? ".mp4" : ".part"));
+        operation.setKey("chunk-uploads/" + session.id + "/" + operation.getId()
+                + ("MERGE".equals(kind) ? mergedSuffix(session.filename) : ".part"));
         operation.setDeadline(now + ("MERGE".equals(kind) ? properties.getMergeOperationMs() : properties.getChunkOperationMs()));
         operation.setLeaseUntil(Math.min(operation.getDeadline(), now + properties.getLeaseMs()));
         session.ledger.getOperations().put(operation.getId(), operation);
         return operation;
+    }
+
+    private static String mergedSuffix(String filename) {
+        if (filename == null) return ".mp4";
+        int dot = filename.lastIndexOf('.');
+        if (dot < 0) return ".mp4";
+        String suffix = filename.substring(dot).toLowerCase(java.util.Locale.ROOT);
+        return MERGE_SUFFIXES.contains(suffix) ? suffix : ".mp4";
     }
 
     private void copyConfirmedPart(UploadLedger.Part part, OutputStream target) throws Exception {

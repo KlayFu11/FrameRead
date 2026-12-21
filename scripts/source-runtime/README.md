@@ -12,7 +12,7 @@ docker build -f scripts/source-runtime/Dockerfile -t frameread-source:2026.10.26
 
 通过项目环境变量 `SOURCE_RUNTIME_IMAGE` 指定构建后的镜像名，对应 Spring 配置项 `frameread.source.runtime-image`。`frameread.source.docker-executable` 默认为 `docker`。`SOURCE_DENIED_NETWORKS` 需包含部署环境额外保留的公网入口 CIDR；私网、回环、链路本地、保留地址、容器直连路由和网关自动拒绝。`dns-servers` 默认为 `1.1.1.1`、`1.0.0.1`，只允许公网上的 IPv4 DNS。
 
-运行入口需要 Linux Docker Engine 的 network namespace、veth、nftables 与 namespace mount 能力。Windows 使用 Linux containers；受限入口运行在 Docker 的 Linux 内核中。Java 仅绑定当前任务目录，不绑定应用配置、宿主 Docker socket 或用户目录。容器根文件系统只读，工具以 UID 65534、清空附加组、`no-new-privs` 运行。NET_ADMIN/SYS_ADMIN 等能力仅供容器内的可信初始化进程建 namespace 与挂载 DNS；KILL/SYS_PTRACE 供其终止降权进程及枚举脱离原进程组的 namespace 成员。工具不能取得这些能力。
+运行入口需要 Linux Docker Engine 的 network namespace、veth、nftables 与 namespace mount 能力。Windows 使用 Linux containers；受限入口运行在 Docker 的 Linux 内核中。全容器化部署（`docker-compose.app.yml`）中后端容器需挂载宿主机 `/var/run/docker.sock` 按次拉起 `frameread-source`，这等价于向后端容器授予宿主机 Docker 守护进程控制权，仅适用于受信任的个人自托管或单机环境，切勿在多租户或不受信任宿主机上直接暴露。外链下载容器本身仅绑定当前任务目录，不绑定应用配置、宿主 Docker socket 或用户目录，根文件系统只读，实际工具以 UID 65534、清空附加组、`no-new-privs` 运行。容器内的可信初始化进程在建立 `netns/nftables` 并降权运行工具前，需要完整 8 项 Linux capabilities（`NET_ADMIN`、`SYS_ADMIN`、`SETUID`、`SETGID`、`CHOWN`、`DAC_OVERRIDE`、`KILL`、`SYS_PTRACE`）与 `--security-opt seccomp=unconfined`（分别用于建 namespace、挂载 DNS、调整任务目录属主与降权、终止降权进程及枚举脱离原进程组的 namespace 成员）；降权后的工具不能取得这些能力。在 rootless Docker 或禁止上述能力/seccomp 策略的受限 Docker 环境中，外链下载会按契约返回 `503 SOURCE_FETCH_UNAVAILABLE`，不会回退到宿主机工具。
 
 每次 inspect/download 都创建独立容器和 namespace，父、子 namespace 同时约束出口。工具只允许经批准 DNS 查询和公网 TCP；IPv6 完全拒绝。重定向、清单引用、片段下载及 FFmpeg 子进程继承该边界。Java 自身的平台接口和短链 HTTP 客户端另外逐跳固定已批准 DNS 地址，保留 TLS 原主机校验，禁止代理和自动跳转。
 

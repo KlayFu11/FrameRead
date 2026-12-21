@@ -9,6 +9,7 @@ import com.example.server.dto.RouteDecision;
 import com.example.server.dto.RouteRequest;
 import com.example.server.dto.TaskStatus;
 import com.example.server.dto.TaskEvent;
+import com.example.server.dto.VideoContext;
 import com.example.server.entity.MediaFile;
 import com.example.server.exception.BusinessException;
 import com.example.server.service.AgentCheckpointService;
@@ -113,7 +114,7 @@ public class AnalysisController {
         String normalizedGoal = normalizeText(goal, "分析目标");
         AnalysisMode analysisMode = AnalysisMode.fromRequest(mode);
         MediaFile mediaFile = mediaService.requireOwnedMedia(id, userId);
-        return submissionResponse(dispatchService.submit(mediaFile, normalizedGoal, null, analysisMode));
+        return submissionResponse(dispatchService.submit(mediaFile, normalizedGoal, null, analysisMode), null);
     }
 
     @PostMapping("/follow-up")
@@ -143,11 +144,11 @@ public class AnalysisController {
             @RequestParam(defaultValue = "false") boolean details,
             @RequestAttribute(AuthService.REQUEST_USER_ID) Long userId) {
         mediaService.requireOwnedMedia(id, userId);
-        requireVideoContext(id);
+        VideoContext context = aiService.requireInteractiveMaterialContext(id);
         dispatchService.requireAiQuota(userId);
         String normalizedQuery = normalizeText(query, "检索问题");
-        return runInteractive(() -> details ? aiService.searchEvidenceDetailed(id, normalizedQuery)
-                : aiService.searchEvidence(id, normalizedQuery));
+        return runInteractive(() -> details ? aiService.searchEvidenceDetailed(id, normalizedQuery, context)
+                : aiService.searchEvidence(id, normalizedQuery, context));
     }
 
     @GetMapping("/evidence-frame")
@@ -182,8 +183,13 @@ public class AnalysisController {
         String revisedGoal = aiService.revisionGoal(feedback);
         AnalysisMode analysisMode = AnalysisMode.fromRequest(
                 mode == null || mode.isBlank() ? feedback.mode() : mode);
-        return revisionResponse(dispatchService.submit(mediaFile, revisedGoal, feedback, analysisMode, completionId),
-                mediaFile.getId(), revisedGoal, analysisMode);
+        // 修订响应在 data 返回有效作用域，客户端据此回查与订阅。
+        Map<String, Object> scope = new java.util.LinkedHashMap<>();
+        scope.put("mediaId", mediaFile.getId());
+        scope.put("goal", revisedGoal);
+        scope.put("mode", analysisMode.name());
+        return submissionResponse(
+                dispatchService.submit(mediaFile, revisedGoal, feedback, analysisMode, completionId), scope);
     }
 
     @GetMapping("/agent-feedback")
@@ -283,10 +289,6 @@ public class AnalysisController {
         }
     }
 
-    private void requireVideoContext(Long mediaId) {
-        aiService.requireMaterialContext(mediaId);
-    }
-
     private <T> CompletableFuture<Result<T>> runInteractive(Supplier<T> action) {
         return runResult(() -> Result.ok(action.get()));
     }
@@ -304,35 +306,16 @@ public class AnalysisController {
      * 异步任务受理返回 202 Accepted：明确告诉客户端“已接单、结果稍后轮询/订阅”，
      * 与同步完成的 200 区分开，便于前端区分“已完成”“已受理”“需重试”三种状态。
      */
-    private ResponseEntity<Result<Void>> submissionResponse(
-            AnalysisDispatchService.SubmissionResult result) {
+    private <T> ResponseEntity<Result<T>> submissionResponse(
+            AnalysisDispatchService.SubmissionResult result, T data) {
         return switch (result) {
-            case ACCEPTED -> ResponseEntity.accepted().body(Result.ok());
-            case RESULT -> ResponseEntity.ok(Result.ok());
+            case ACCEPTED -> ResponseEntity.accepted().body(Result.ok(data));
+            case RESULT -> ResponseEntity.ok(Result.ok(data));
             case RATE_LIMITED -> throw new BusinessException(ErrorCode.RATE_LIMITED, "系统繁忙，请稍后再试");
             case DUPLICATE -> ResponseEntity.status(409).body(Result.error(
-                    ErrorCode.CONFLICT, "相同视频和分析目标正在处理中", "ANALYSIS_ACTIVE"));
+                    ErrorCode.CONFLICT, "相同视频和分析目标正在处理中", data, "ANALYSIS_ACTIVE"));
             case UNKNOWN -> ResponseEntity.status(500).body(Result.error(
-                    ErrorCode.INTERNAL_ERROR, "派发待确认，请回查任务状态", "ANALYSIS_DISPATCH_UNKNOWN"));
-            case FAILED -> throw new BusinessException(ErrorCode.INTERNAL_ERROR, "任务提交失败");
-        };
-    }
-
-    /** 修订响应在 data 返回有效作用域，客户端据此回查与订阅。 */
-    private ResponseEntity<Result<Map<String, Object>>> revisionResponse(
-            AnalysisDispatchService.SubmissionResult result, Long mediaId, String goal, AnalysisMode mode) {
-        Map<String, Object> scope = new java.util.LinkedHashMap<>();
-        scope.put("mediaId", mediaId);
-        scope.put("goal", goal);
-        scope.put("mode", mode.name());
-        return switch (result) {
-            case ACCEPTED -> ResponseEntity.accepted().body(Result.ok(scope));
-            case RESULT -> ResponseEntity.ok(Result.ok(scope));
-            case RATE_LIMITED -> throw new BusinessException(ErrorCode.RATE_LIMITED, "系统繁忙，请稍后再试");
-            case DUPLICATE -> ResponseEntity.status(409).body(Result.error(
-                    ErrorCode.CONFLICT, "相同视频和分析目标正在处理中", scope, "ANALYSIS_ACTIVE"));
-            case UNKNOWN -> ResponseEntity.status(500).body(Result.error(
-                    ErrorCode.INTERNAL_ERROR, "派发待确认，请回查任务状态", scope, "ANALYSIS_DISPATCH_UNKNOWN"));
+                    ErrorCode.INTERNAL_ERROR, "派发待确认，请回查任务状态", data, "ANALYSIS_DISPATCH_UNKNOWN"));
             case FAILED -> throw new BusinessException(ErrorCode.INTERNAL_ERROR, "任务提交失败");
         };
     }

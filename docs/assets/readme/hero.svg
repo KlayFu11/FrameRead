@@ -1,0 +1,162 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1200" height="380" viewBox="0 0 1200 380"
+     role="img" aria-labelledby="hero-title hero-desc">
+  <title id="hero-title">FrameRead — Read Beyond the Frame</title>
+  <desc id="hero-desc">FrameRead 长视频多模态理解与证据溯源分析平台：将本地视频或公开单视频链接通过字幕优先、关键帧 OCR、混合检索与四模式 Agent，转化为带时间证据的结构化知识报告。</desc>
+
+  <defs>
+    <radialGradient id="ambient-glow" cx="50%" cy="0%" r="72%" fx="50%" fy="0%">
+      <stop offset="0%" stop-color="#60a5fa" stop-opacity="0.16"/>
+      <stop offset="45%" stop-color="#1d4ed8" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#0b0c10" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="brand-frame-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#dbeafe"/>
+      <stop offset="48%" stop-color="#93c5fd"/>
+      <stop offset="100%" stop-color="#3b82f6"/>
+    </linearGradient>
+
+    <linearGradient id="seam-beam-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#3b82f6" stop-opacity="0.10"/>
+      <stop offset="35%" stop-color="#60a5fa" stop-opacity="0.85"/>
+      <stop offset="52%" stop-color="#dbeafe" stop-opacity="1"/>
+      <stop offset="72%" stop-color="#3b82f6" stop-opacity="0.75"/>
+      <stop offset="100%" stop-color="#1d4ed8" stop-opacity="0.10"/>
+    </linearGradient>
+
+    <linearGradient id="active-chip-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1d4ed8"/>
+      <stop offset="60%" stop-color="#3b82f6"/>
+      <stop offset="100%" stop-color="#60a5fa"/>
+    </linearGradient>
+
+    <clipPath id="canvas-clip">
+      <rect x="0" y="0" width="1200" height="380" rx="24"/>
+    </clipPath>
+  </defs>
+
+  <!-- Base Obsidian Glacier canvas (self-contained on GitHub light & dark themes) -->
+  <g clip-path="url(#canvas-clip)">
+    <rect x="0" y="0" width="1200" height="380" rx="24" fill="#0b0c10"/>
+    <rect x="0" y="0" width="1200" height="380" fill="url(#ambient-glow)"/>
+
+    <!-- Subtle optical viewfinder corner brackets (DESIGN.md motif) -->
+    <g stroke="#60a5fa" stroke-width="2" stroke-opacity="0.55" fill="none" stroke-linecap="square">
+      <path d="M 24 42 L 24 24 L 42 24"/>
+      <path d="M 1158 24 L 1176 24 L 1176 42"/>
+      <path d="M 24 338 L 24 356 L 42 356"/>
+      <path d="M 1158 356 L 1176 356 L 1176 338"/>
+    </g>
+
+    <!-- Physical ~10deg diagonal glacier seam beam (DESIGN.md motif) -->
+    <line x1="646" y1="24" x2="590" y2="356" stroke="url(#seam-beam-grad)" stroke-width="2.5"/>
+    <line x1="650" y1="24" x2="594" y2="356" stroke="#93c5fd" stroke-opacity="0.16" stroke-width="6"/>
+  </g>
+
+  <!-- Crisp outer border -->
+  <rect x="0.75" y="0.75" width="1198.5" height="378.5" rx="24" fill="none" stroke="#262a34" stroke-width="1.5"/>
+
+  <!-- Left Zone: Brand identity, official DESIGN.md slogans, concrete value -->
+  <g id="title-block" transform="translate(54 44)">
+    <!-- Category pill -->
+    <rect x="0" y="0" width="362" height="32" rx="8" fill="#121826" stroke="#263859" stroke-width="1.2"/>
+    <circle cx="18" cy="16" r="4" fill="#60a5fa"/>
+    <text x="32" y="22" fill="#93c5fd" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" font-weight="600" letter-spacing="0.4">LONG-VIDEO ANALYSIS PLATFORM</text>
+
+    <!-- Brand wordmark: Frame (ice-blue gradient serif) + Read (cool white serif) -->
+    <text x="0" y="106" font-family="Georgia, 'Times New Roman', serif" font-size="64" letter-spacing="-1.2"><tspan fill="url(#brand-frame-grad)" font-weight="700">Frame</tspan><tspan fill="#e8ecf2" font-weight="500">Read</tspan></text>
+
+    <!-- Official primary slogan (DESIGN.md, no trailing period) -->
+    <text x="0" y="152" fill="#e8ecf2" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="28" font-weight="800" letter-spacing="0.3">Read Beyond the Frame</text>
+
+    <!-- Official secondary slogan (DESIGN.md, no trailing period) -->
+    <text x="0" y="186" fill="#8b93a2" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" font-weight="500">Turn videos into structured, traceable knowledge</text>
+
+    <!-- Chinese plain-language positioning -->
+    <text x="0" y="232" fill="#dbeafe" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="20" font-weight="600">长视频多模态理解与证据溯源分析平台</text>
+
+    <!-- Three concise mechanism chips -->
+    <g transform="translate(0 258)" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" font-weight="500">
+      <rect x="0" y="0" width="156" height="36" rx="8" fill="#12141a" stroke="#262a34" stroke-width="1.2"/>
+      <text x="78" y="24" fill="#e8ecf2" text-anchor="middle">本地 / 外链接入</text>
+
+      <rect x="168" y="0" width="168" height="36" rx="8" fill="#12141a" stroke="#262a34" stroke-width="1.2"/>
+      <text x="252" y="24" fill="#e8ecf2" text-anchor="middle">字幕优先 · OCR</text>
+
+      <rect x="348" y="0" width="148" height="36" rx="8" fill="#12141a" stroke="#262a34" stroke-width="1.2"/>
+      <text x="422" y="24" fill="#93c5fd" text-anchor="middle">四模式 Agent</text>
+    </g>
+  </g>
+
+  <!-- Right Zone: Project-native mechanism vignette (VideoContext -> Retrieval -> Traceable 4-mode Report) -->
+  <g id="project-proof" transform="translate(674 38)">
+    <!-- Top Card: VideoContext Timeline & Frames -->
+    <rect x="0" y="0" width="474" height="108" rx="14" fill="#12141a" stroke="#262a34" stroke-width="1.4"/>
+
+    <text x="18" y="31" fill="#e8ecf2" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="19" font-weight="700">VideoContext</text>
+    <rect x="284" y="9" width="172" height="28" rx="6" fill="#132340" stroke="#3b82f6" stroke-opacity="0.55" stroke-width="1"/>
+    <text x="370" y="29" fill="#93c5fd" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="17" font-weight="600">字幕优先 · 0 ASR</text>
+
+    <!-- 4 Keyframe tiles along a video timeline -->
+    <g transform="translate(18 46)" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" font-weight="600">
+      <!-- Frame 1 -->
+      <rect x="0" y="0" width="100" height="44" rx="7" fill="#191d26" stroke="#262a34" stroke-width="1.2"/>
+      <text x="50" y="28" fill="#8b93a2" text-anchor="middle">01:12</text>
+
+      <!-- Frame 2 (Active focal keyframe with ice-blue lock) -->
+      <rect x="112" y="0" width="102" height="44" rx="7" fill="#152646" stroke="#4d93f8" stroke-width="1.8"/>
+      <path d="M 118 12 L 118 6 L 124 6 M 202 6 L 208 6 L 208 12 M 118 32 L 118 38 L 124 38 M 202 38 L 208 38 L 208 32" stroke="#93c5fd" stroke-width="1.5" fill="none"/>
+      <text x="163" y="28" fill="#dbeafe" text-anchor="middle">04:18</text>
+
+      <!-- Frame 3 -->
+      <rect x="226" y="0" width="100" height="44" rx="7" fill="#191d26" stroke="#262a34" stroke-width="1.2"/>
+      <text x="276" y="28" fill="#8b93a2" text-anchor="middle">09:05</text>
+
+      <!-- Frame 4 -->
+      <rect x="338" y="0" width="100" height="44" rx="7" fill="#191d26" stroke="#262a34" stroke-width="1.2"/>
+      <text x="388" y="28" fill="#8b93a2" text-anchor="middle">12:42</text>
+    </g>
+
+    <!-- Connector Band: Hybrid Retrieval -->
+    <line x1="237" y1="108" x2="237" y2="117" stroke="#4d93f8" stroke-width="2"/>
+    <rect x="78" y="117" width="318" height="32" rx="16" fill="#132340" stroke="#3b82f6" stroke-opacity="0.7" stroke-width="1.2"/>
+    <text x="237" y="139" fill="#93c5fd" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" font-weight="600">同源混合检索 · Qdrant + OCR</text>
+    <line x1="237" y1="149" x2="237" y2="157" stroke="#4d93f8" stroke-width="2"/>
+    <polygon points="231,155 243,155 237,163" fill="#60a5fa"/>
+
+    <!-- Bottom Card: 4-Mode Agent Structured Report & Evidence Pills -->
+    <rect x="0" y="164" width="474" height="140" rx="14" fill="#12141a" stroke="#334155" stroke-width="1.4"/>
+    <!-- Optical corner locks aligned strictly to the output card (y=164..304) -->
+    <path d="M 8 182 L 8 172 L 18 172 M 456 172 L 466 172 L 466 182" stroke="#93c5fd" stroke-width="1.6" fill="none"/>
+
+    <!-- 4 Mode pills -->
+    <g transform="translate(18 181)" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="17" font-weight="700">
+      <rect x="0" y="0" width="100" height="30" rx="6" fill="#191d26" stroke="#262a34" stroke-width="1"/>
+      <text x="50" y="21" fill="#8b93a2" text-anchor="middle">GENERAL</text>
+
+      <rect x="109" y="0" width="112" height="30" rx="6" fill="url(#active-chip-grad)"/>
+      <text x="165" y="21" fill="#ffffff" text-anchor="middle">LEARNING</text>
+
+      <rect x="230" y="0" width="94" height="30" rx="6" fill="#191d26" stroke="#262a34" stroke-width="1"/>
+      <text x="277" y="21" fill="#8b93a2" text-anchor="middle">REVIEW</text>
+
+      <rect x="333" y="0" width="105" height="30" rx="6" fill="#191d26" stroke="#262a34" stroke-width="1"/>
+      <text x="385.5" y="21" fill="#8b93a2" text-anchor="middle">CREATION</text>
+    </g>
+
+    <!-- Evidence-backed report row 1 -->
+    <g transform="translate(18 225)">
+      <rect x="0" y="0" width="92" height="30" rx="6" fill="#132340" stroke="#4d93f8" stroke-width="1.2"/>
+      <text x="46" y="21" fill="#93c5fd" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" font-weight="700">[04:18]</text>
+      <text x="108" y="22" fill="#e8ecf2" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="19" font-weight="600">结构化结论与知识点拆解</text>
+    </g>
+
+    <!-- Evidence-backed report row 2 -->
+    <g transform="translate(18 264)">
+      <rect x="0" y="0" width="92" height="30" rx="6" fill="#132340" stroke="#4d93f8" stroke-width="1.2"/>
+      <text x="46" y="21" fill="#93c5fd" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" font-weight="700">[12:42]</text>
+      <text x="108" y="22" fill="#cbd5e1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="19" font-weight="500">原片时码定位与证据追问</text>
+    </g>
+  </g>
+</svg>

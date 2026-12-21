@@ -90,7 +90,8 @@ public class AnalysisDispatchService {
                                     String action, Long failedTaskId, String priorAdmissionId,
                                     String expectedReportId) {
         Long mediaId = mediaFile.getId();
-        mediaService.requireOwnedMedia(mediaId, mediaFile.getUserId());
+        MediaFile owned = mediaService.requireOwnedMedia(mediaId, mediaFile.getUserId());
+        MediaFile effective = owned != null ? owned : mediaFile;
         AnalysisWorkService.ExpectedReport expectedReport = expectedReport(revision, mode, expectedReportId);
         if (expectedReport != null) requireSameReport(mediaId, expectedReport);
         boolean ordinary = revision == null && failedTaskId == null;
@@ -101,7 +102,9 @@ public class AnalysisDispatchService {
         SubmissionResult alreadySubmitted = existingResult(work.inspect(message, resultApplicable));
         if (alreadySubmitted != null) return alreadySubmitted;
         if (AnalysisTaskMsg.REVISE_ANALYSIS.equals(action)
-                || mediaFile.getFixedMaterialsFingerprint() != null || checkpoints.loadContext(mediaId) != null) {
+                || effective.getFixedMaterialsFingerprint() != null
+                || hasSummary(effective)
+                || checkpoints.loadContext(mediaId) != null) {
             aiService.requireMaterialContext(mediaId);
         }
         if (!tryAcquireQuota(mediaFile.getUserId())) return SubmissionResult.RATE_LIMITED;
@@ -145,6 +148,10 @@ public class AnalysisDispatchService {
         if (!expected.completionId().equals(current)) {
             throw new BusinessException(ErrorCode.CONFLICT, "报告已更新，请刷新后重试", "REPORT_CHANGED");
         }
+    }
+
+    private boolean hasSummary(MediaFile mediaFile) {
+        return mediaFile.getAiSummary() != null && !mediaFile.getAiSummary().isBlank();
     }
 
     private AnalysisWorkService.ExpectedReport expectedReport(AgentFeedback revision, AnalysisMode mode,

@@ -9,6 +9,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 
 import javax.crypto.SecretKeyFactory;
@@ -17,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Base64;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 @Service
@@ -35,6 +37,13 @@ public class AuthService {
     private static final String LOGIN_FAILURE_PREFIX = "auth:login-failures:";
     private static final int MAX_LOGIN_FAILURES = 8;
     private static final long LOGIN_FAILURE_WINDOW_MINUTES = 10;
+    /** 原子递增登录失败计数并确保窗口 TTL 存在，避免 INCR 后进程中断导致永久封禁。 */
+    private static final DefaultRedisScript<Long> LOGIN_FAILURE_SCRIPT = new DefaultRedisScript<>(
+            "local c = redis.call('INCR', KEYS[1]); "
+                    + "if c == 1 or redis.call('TTL', KEYS[1]) < 0 then "
+                    + "redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1])) "
+                    + "end; return c",
+            Long.class);
     private static final int MAX_PASSWORD_LENGTH = 128;
     private static final int MAX_NICKNAME_LENGTH = 50;
 
@@ -181,10 +190,10 @@ public class AuthService {
 
     public void recordLoginFailure(String username) {
         String key = LOGIN_FAILURE_PREFIX + username;
-        Long failures = redisTemplate.opsForValue().increment(key);
-        if (failures != null && failures == 1) {
-            redisTemplate.expire(key, LOGIN_FAILURE_WINDOW_MINUTES, TimeUnit.MINUTES);
-        }
+        redisTemplate.execute(
+                LOGIN_FAILURE_SCRIPT,
+                List.of(key),
+                String.valueOf(TimeUnit.MINUTES.toSeconds(LOGIN_FAILURE_WINDOW_MINUTES)));
     }
 
     public void clearLoginFailures(String username) {

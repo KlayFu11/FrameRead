@@ -4,13 +4,17 @@ import com.example.server.dto.AnalysisMode;
 import com.example.server.dto.AnalysisTaskMsg;
 import com.example.server.entity.FailedAnalysisTask;
 import com.example.server.mapper.FailedAnalysisTaskMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.UUID;
 import java.util.regex.Pattern;
+
+import static com.example.server.config.DatabaseClockConfig.DEFAULT_CLOCK;
 
 /**
  * 失败台账的持久事实，包括业务失败、可重放绑定和失败通知状态。
@@ -40,8 +44,15 @@ public class FailedAnalysisTaskLedger {
             "(?i)sk-[A-Za-z0-9_-]{16,}");
 
     private final FailedAnalysisTaskMapper mapper;
+    private final Clock clock;
 
     public FailedAnalysisTaskLedger(FailedAnalysisTaskMapper mapper) {
+        this(mapper, DEFAULT_CLOCK);
+    }
+
+    @Autowired
+    public FailedAnalysisTaskLedger(FailedAnalysisTaskMapper mapper, Clock clock) {
+        this.clock = clock;
         this.mapper = mapper;
     }
 
@@ -91,9 +102,10 @@ public class FailedAnalysisTaskLedger {
         task.setBrokerMessageId(column(brokerMessageId, null, 64));
         task.setNotifyStatus(notify ? NOTIFY_PENDING : NOTIFY_SENT);
         task.setNotifyAttempts(0);
-        task.setNotifyNextAt(notify ? LocalDateTime.now() : null);
-        task.setCreatedAt(LocalDateTime.now());
-        task.setUpdatedAt(LocalDateTime.now());
+        LocalDateTime now = LocalDateTime.now(clock);
+        task.setNotifyNextAt(notify ? now : null);
+        task.setCreatedAt(now);
+        task.setUpdatedAt(now);
         mapper.insert(task);
         return task.getId();
     }
@@ -131,7 +143,7 @@ public class FailedAnalysisTaskLedger {
     }
 
     public boolean bindReplay(Long id, String admissionId) {
-        return mapper.bindReplay(id, admissionId, LocalDateTime.now()) == 1;
+        return mapper.bindReplay(id, admissionId, LocalDateTime.now(clock)) == 1;
     }
 
     public boolean resetReplayBinding(Long id, String admissionId) {
@@ -156,11 +168,11 @@ public class FailedAnalysisTaskLedger {
     }
 
     public void markNotified(Long id, LocalDateTime claimUntil) {
-        mapper.markNotified(id, millis(claimUntil), LocalDateTime.now());
+        mapper.markNotified(id, millis(claimUntil), LocalDateTime.now(clock));
     }
 
     public void markNotifyRetry(Long id, LocalDateTime claimUntil, String error) {
-        LocalDateTime next = LocalDateTime.now().plusSeconds(backoffSeconds(id));
+        LocalDateTime next = LocalDateTime.now(clock).plusSeconds(backoffSeconds(id));
         mapper.markNotifyRetry(id, millis(claimUntil), next, sanitizeError(error));
     }
 

@@ -7,6 +7,7 @@ import com.example.server.exception.BusinessException;
 import com.example.server.mapper.MediaFileMapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -16,10 +17,14 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Clock;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Function;
+
+import static com.example.server.config.DatabaseClockConfig.DEFAULT_CLOCK;
 
 @Service
 public class UploadSessionStore {
@@ -28,9 +33,17 @@ public class UploadSessionStore {
     private final ObjectMapper json;
     private final MediaFileMapper media;
     private final UploadProperties properties;
+    private final Clock clock;
 
     public UploadSessionStore(JdbcTemplate jdbc, PlatformTransactionManager manager, ObjectMapper json,
                               MediaFileMapper media, UploadProperties properties) {
+        this(jdbc, manager, json, media, properties, DEFAULT_CLOCK);
+    }
+
+    @Autowired
+    public UploadSessionStore(JdbcTemplate jdbc, PlatformTransactionManager manager, ObjectMapper json,
+                              MediaFileMapper media, UploadProperties properties, Clock clock) {
+        this.clock = clock;
         this.jdbc = jdbc;
         this.transactions = new TransactionTemplate(manager);
         this.transactions.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -86,7 +99,7 @@ public class UploadSessionStore {
         row.setSourceType("LOCAL");
         row.setSourceSha256(sourceSha256);
         row.setStatus("COMPLETED");
-        row.setUploadTime(java.time.LocalDateTime.now());
+        row.setUploadTime(LocalDateTime.now(clock));
         row.setUploadId(session.id);
         row.setUploadTotalChunks(session.totalChunks);
         if (media.insert(row) != 1) throw new IllegalStateException("上传媒体未保存");

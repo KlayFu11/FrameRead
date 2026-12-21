@@ -2,12 +2,15 @@ package com.example.server.utils;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import com.example.server.dto.AnalysisResult;
 import com.example.server.dto.VideoContext;
 import com.example.server.dto.AgentState;
 import com.example.server.service.AgentTelemetry;
 import com.example.server.service.AgentExecutionBudget;
+import com.example.server.service.FixedMaterialStore;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.model.chat.request.ChatRequest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -28,7 +31,11 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.List;
 
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -54,6 +61,57 @@ class ModelAdaptersTest {
                 assertThrows(AgentExecutionBudget.BudgetExceededException.class,
                         () -> adapter.matchRetrievalCandidates("query", List.of(evidence)));
                 assertEquals(new AgentExecutionBudget.Usage(1, 0, 0, 1), AgentExecutionBudget.usage());
+            }
+        } finally {
+            executor.shutdown();
+        }
+    }
+
+    @Test
+    void outerEntryPointsPropagateDeadlineAndMaterialCoordinationExceptionsDirectly() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.initialize();
+        try {
+            VideoContext.VideoSegment segment = new VideoContext.VideoSegment(0, 1_000, "原文", List.of(), List.of());
+            VideoContext context = new VideoContext("video", "目标", List.of(segment));
+            AgentState.AgentPlan plan = new AgentState.AgentPlan("目标", List.of("任务1"));
+            AgentState.CriticResult critique = new AgentState.CriticResult(
+                    false, List.of("补证"), List.of("遗漏"), List.of(), List.of());
+            AnalysisResult draft = new AnalysisResult("标题", List.of("结论"), List.of(), List.of(), List.of());
+
+            List<java.util.function.Consumer<DeepSeekUtils>> invocations = List.of(
+                    adapter -> adapter.plan(context),
+                    adapter -> adapter.replan(context, plan, critique),
+                    adapter -> adapter.repairPlan(context, plan),
+                    adapter -> adapter.planRetrieval("目标"),
+                    adapter -> adapter.matchRetrievalCandidates("查询", List.of(segment)),
+                    adapter -> adapter.classifyMode("目标"),
+                    adapter -> adapter.summarizeChunk(List.of(segment)),
+                    adapter -> adapter.execute(context, plan, critique),
+                    adapter -> adapter.critique(context, plan, draft));
+
+            for (var invocation : invocations) {
+                DeepSeekUtils deadlineAdapter = new DeepSeekUtils("fixture", "http://127.0.0.1", "fixture", 5, 0, 0, 0,
+                        mock(AgentTelemetry.class), new ObjectMapper(), executor);
+                ChatModel deadlineModel = mock(ChatModel.class);
+                when(deadlineModel.chat(any(ChatRequest.class)))
+                        .thenThrow(new AgentExecutionBudget.DeadlineExceededException("budget exhausted"));
+                ReflectionTestUtils.setField(deadlineAdapter, "chatModel", deadlineModel);
+
+                assertThrows(AgentExecutionBudget.DeadlineExceededException.class,
+                        () -> invocation.accept(deadlineAdapter));
+                verify(deadlineModel, times(1)).chat(any(ChatRequest.class));
+
+                DeepSeekUtils coordinationAdapter = new DeepSeekUtils("fixture", "http://127.0.0.1", "fixture", 5, 0, 0, 0,
+                        mock(AgentTelemetry.class), new ObjectMapper(), executor);
+                ChatModel coordinationModel = mock(ChatModel.class);
+                when(coordinationModel.chat(any(ChatRequest.class)))
+                        .thenThrow(new FixedMaterialStore.MaterialCoordinationException("LEASE_LOST"));
+                ReflectionTestUtils.setField(coordinationAdapter, "chatModel", coordinationModel);
+
+                assertThrows(FixedMaterialStore.MaterialCoordinationException.class,
+                        () -> invocation.accept(coordinationAdapter));
+                verify(coordinationModel, times(1)).chat(any(ChatRequest.class));
             }
         } finally {
             executor.shutdown();

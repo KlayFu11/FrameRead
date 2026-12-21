@@ -466,7 +466,7 @@ public class AgentLoopService {
             }
             return revisedPlan;
         } catch (RuntimeException e) {
-            if (e instanceof FixedMaterialStore.MaterialCoordinationException || findDeadline(e) != null) throw e;
+            if (findMaterialCoordination(e) != null || findDeadline(e) != null) throw e;
             requireActive(mediaId);
             telemetry.incrementCurrent("planRevisionFallbacks", 1);
             log.warn("agent_replan_failed mediaId={}, fallback to current plan", mediaId, e);
@@ -630,6 +630,18 @@ public class AgentLoopService {
         for (int depth = 0; current != null && depth < 16; depth++) {
             if (current instanceof AgentExecutionBudget.DeadlineExceededException deadline) {
                 return deadline;
+            }
+            if (current.getCause() == current) break;
+            current = current.getCause();
+        }
+        return null;
+    }
+
+    private FixedMaterialStore.MaterialCoordinationException findMaterialCoordination(Throwable error) {
+        Throwable current = error;
+        for (int depth = 0; current != null && depth < 16; depth++) {
+            if (current instanceof FixedMaterialStore.MaterialCoordinationException coordination) {
+                return coordination;
             }
             if (current.getCause() == current) break;
             current = current.getCause();

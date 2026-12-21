@@ -124,31 +124,27 @@ public class VideoContextService {
         final long reuseDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(1, reuseSourceWaitMs));
         String readable = minioUtils.readableSource(videoPath);
         Path workDir = Path.of(System.getProperty("java.io.tmpdir"), "video-context-" + UUID.randomUUID());
-        CountDownLatch finished = new CountDownLatch(3);
-        Future<TextMaterial> selectionFuture = null;
+        CountDownLatch finished = new CountDownLatch(2);
+        CompletableFuture<TextMaterial> selectionReady = new CompletableFuture<>();
         Future<TextMaterial> textFuture = null;
         Future<List<FrameMaterial>> frameFuture = null;
         boolean cleanup = true;
         try {
             Files.createDirectories(workDir);
             if (reusePlan != null) Thread.startVirtualThread(reusePlan);
-            selectionFuture = submit(asrExecutor, finished, () -> {
-                try {
-                    checkWork(guard);
-                    TextMaterial selected = subtitles == null ? null
-                            : subtitles.select(sourceIdentity, workDir.resolve("subtitles"), () -> checkWork(guard));
-                    return selected == null ? emptyText() : selected;
-                } finally { finished.countDown(); }
-            }, emptyText());
-            final Future<TextMaterial> selection = selectionFuture;
             textFuture = submit(asrExecutor, finished, () -> {
-                try { return prepareText(readable, workDir, traceId, guard, reusePlan, reuseDeadline, selection); }
-                finally { finished.countDown(); }
-            }, emptyText());
+                try {
+                    TextMaterial selected = selectSubtitles(sourceIdentity, workDir, guard, selectionReady);
+                    return prepareText(readable, workDir, traceId, guard, reusePlan, reuseDeadline, selected);
+                } finally {
+                    if (!selectionReady.isDone()) selectionReady.complete(emptyText());
+                    finished.countDown();
+                }
+            }, emptyText(), () -> selectionReady.complete(emptyText()));
             frameFuture = submit(ocrExecutor, finished, () -> {
                 try {
                     return prepareFrames(mediaId, attemptId, readable, workDir.resolve("frames"), traceId, guard,
-                            reusePlan, reuseDeadline, selection, claim);
+                            reusePlan, reuseDeadline, selectionReady, claim);
                 } catch (FixedMaterialStore.MaterialCoordinationException lost) { throw lost; }
                 catch (EvidenceLifecycleException failure) { throw failure; }
                 catch (Exception failure) {
@@ -156,7 +152,7 @@ public class VideoContextService {
                     log.warn("video_context_frame_branch_failed", failure);
                     return List.of();
                 } finally { finished.countDown(); }
-            }, List.of());
+            }, List.of(), null);
             long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(60);
             TextMaterial text = await(textFuture, deadline);
             List<FrameMaterial> frames = await(frameFuture, deadline);
@@ -170,7 +166,7 @@ public class VideoContextService {
                     material.normalizationVersion(), material.contextVersion(), text, frames, context,
                     inputIdentity);
         } catch (Exception failure) {
-            if (selectionFuture != null && !selectionFuture.isDone()) selectionFuture.cancel(true);
+            if (!selectionReady.isDone()) selectionReady.cancel(true);
             if (textFuture != null && !textFuture.isDone()) textFuture.cancel(true);
             if (frameFuture != null && !frameFuture.isDone()) frameFuture.cancel(true);
             // 上传义务属于 attempt 清单，失败后不能直接删除可能已经被发布的对象。
@@ -195,11 +191,37 @@ public class VideoContextService {
                 identity == null ? null : identity.memberId());
     }
 
+    private TextMaterial selectSubtitles(SourceIdentity sourceIdentity, Path workDir, Runnable guard,
+                                         CompletableFuture<TextMaterial> selectionReady) {
+        try {
+            checkWork(guard);
+            TextMaterial selected = subtitles == null ? null
+                    : subtitles.select(sourceIdentity, workDir.resolve("subtitles"), () -> checkWork(guard));
+            TextMaterial resolved = selected == null ? emptyText() : selected;
+            selectionReady.complete(resolved);
+            return resolved;
+        } catch (FixedMaterialStore.MaterialCoordinationException lost) {
+            selectionReady.completeExceptionally(lost);
+            throw lost;
+        } catch (Error error) {
+            selectionReady.completeExceptionally(error);
+            throw error;
+        } catch (Exception failure) {
+            log.warn("video_context_subtitle_branch_failed", failure);
+            TextMaterial fallback = emptyText();
+            selectionReady.complete(fallback);
+            return fallback;
+        } finally {
+            if (!selectionReady.isDone()) {
+                selectionReady.complete(emptyText());
+            }
+        }
+    }
+
     private TextMaterial prepareText(String videoPath, Path workDir, String traceId, Runnable guard,
                                      Future<FixedMaterialReuseService.ReusePlan> planFuture, long reuseDeadline,
-                                     Future<TextMaterial> selectionFuture) {
+                                     TextMaterial selected) {
         checkWork(guard);
-        TextMaterial selected = awaitSelection(selectionFuture);
         if (selected != null && "SUBTITLE".equals(selected.kind())) return selected;
         var plan = withinReuseBudget(planFuture, reuseDeadline);
         if (reuse != null && plan != null) {
@@ -262,20 +284,6 @@ public class VideoContextService {
         return extractKeyFrames(mediaId, attemptId, videoPath, frameDir, traceId, guard);
     }
 
-    private TextMaterial awaitSelection(Future<TextMaterial> future) {
-        if (future == null) return null;
-        try {
-            return future.get();
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            throw new FixedMaterialStore.MaterialCoordinationException("MATERIAL_WORK_INTERRUPTED");
-        } catch (ExecutionException failed) {
-            if (failed.getCause() instanceof FixedMaterialStore.MaterialCoordinationException lost) throw lost;
-            log.warn("video_context_subtitle_branch_failed", failed.getCause());
-            return null;
-        }
-    }
-
     private <T> T withinReuseBudget(Future<T> future, long deadline) {
         if (future == null) return null;
         try {
@@ -322,9 +330,11 @@ public class VideoContextService {
         }
     }
 
-    private <T> Future<T> submit(ThreadPoolTaskExecutor executor, CountDownLatch finished, Callable<T> work, T unavailable) {
+    private <T> Future<T> submit(ThreadPoolTaskExecutor executor, CountDownLatch finished, Callable<T> work,
+                                 T unavailable, Runnable onRejected) {
         try { return executor.submit(work); }
         catch (RejectedExecutionException failure) {
+            if (onRejected != null) onRejected.run();
             finished.countDown();
             log.warn("video_context_branch_rejected", failure);
             return CompletableFuture.completedFuture(unavailable);

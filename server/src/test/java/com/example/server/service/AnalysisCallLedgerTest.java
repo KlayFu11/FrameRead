@@ -5,7 +5,10 @@ import com.example.server.entity.MediaFile;
 import com.example.server.mapper.AnalysisModelCallMapper;
 import org.junit.jupiter.api.Test;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.NoSuchElementException;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -20,13 +23,16 @@ class AnalysisCallLedgerTest {
 
     @Test
     void callIdentityIsRegisteredBeforeAnySettlement() {
-        ledger.register(7L, "admission", "operation", "model", "call-1");
+        Clock clock = Clock.fixed(Instant.EPOCH, ZoneOffset.ofHours(9));
+        new AnalysisCallLedger(mapper, lifecycle, clock).register(7L, "admission", "operation", "model", "call-1");
 
         org.mockito.ArgumentCaptor<AnalysisModelCall> captor =
                 org.mockito.ArgumentCaptor.forClass(AnalysisModelCall.class);
         verify(mapper).insert(captor.capture());
         assertEquals("call-1", captor.getValue().getCallId());
         assertEquals(AnalysisCallLedger.REGISTERED, captor.getValue().getState());
+        assertEquals(LocalDateTime.of(1970, 1, 1, 9, 0), captor.getValue().getCreatedAt());
+        assertEquals(captor.getValue().getCreatedAt(), captor.getValue().getUpdatedAt());
     }
 
     @Test
@@ -103,5 +109,46 @@ class AnalysisCallLedgerTest {
 
         assertEquals("call-budget-1", settledCall.get());
         assertEquals(150L, settledTokens.get());
+    }
+
+    @Test
+    void callLimitUsageFailureStillSettlesPendingCallAsNotSent() {
+        java.util.concurrent.atomic.AtomicReference<String> settledCall = new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicReference<String> settledOutcome = new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicReference<String> settledDiagnostic = new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicInteger registerCount = new java.util.concurrent.atomic.AtomicInteger();
+        AgentExecutionBudget.BudgetListener listener = new AgentExecutionBudget.BudgetListener() {
+            @Override
+            public String onCallRegistered(String category) {
+                return "call-limit-" + registerCount.incrementAndGet();
+            }
+
+            @Override
+            public void onUsage(String category, long tokens, double cost, boolean known) {
+                if (registerCount.get() > 1) {
+                    throw new IllegalStateException("usage callback boom");
+                }
+            }
+
+            @Override
+            public void onCallSettled(String callId, String outcome, long tokens, double cost, String diagnostic) {
+                settledCall.set(callId);
+                settledOutcome.set(outcome);
+                settledDiagnostic.set(diagnostic);
+            }
+        };
+
+        try (var ignored = AgentExecutionBudget.open(10_000L, 1L, 100L, 0D, listener)) {
+            AgentExecutionBudget.recordCall("model");
+            AgentExecutionBudget.recordUsage("model", 10L, 0D, true);
+            IllegalStateException error = assertThrows(IllegalStateException.class,
+                    () -> AgentExecutionBudget.recordCall("model"));
+            assertEquals("usage callback boom", error.getMessage());
+            assertFalse(error instanceof AgentExecutionBudget.DeadlineExceededException);
+        }
+
+        assertEquals("call-limit-2", settledCall.get());
+        assertEquals("NOT_SENT", settledOutcome.get());
+        assertEquals("CALL_LIMIT", settledDiagnostic.get());
     }
 }

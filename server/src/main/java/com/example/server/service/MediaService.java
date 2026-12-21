@@ -12,6 +12,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
@@ -22,12 +23,15 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+
+import static com.example.server.config.DatabaseClockConfig.DEFAULT_CLOCK;
 
 @Service
 public class MediaService {
@@ -42,10 +46,11 @@ public class MediaService {
     private final MediaCleanupService cleanup;
     private final AgentCheckpointMapper checkpointMapper;
     private final TaskEventService taskEvents;
+    private final Clock clock;
     private ReuseCandidateService reuseCandidates;
 
     /** 复用提示随删除失效；测试装配可以省略。 */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @Autowired(required = false)
     void setReuseCandidates(ReuseCandidateService reuseCandidates) {
         this.reuseCandidates = reuseCandidates;
     }
@@ -62,6 +67,21 @@ public class MediaService {
                         MediaCleanupService cleanup,
                         AgentCheckpointMapper checkpointMapper,
                         TaskEventService taskEvents) {
+        this(mediaFileMapper, redisTemplate, minioUtils, objectMapper, lifecycle, cleanup, checkpointMapper,
+                taskEvents, DEFAULT_CLOCK);
+    }
+
+    @Autowired
+    public MediaService(MediaFileMapper mediaFileMapper,
+                        StringRedisTemplate redisTemplate,
+                        MinioUtils minioUtils,
+                        ObjectMapper objectMapper,
+                        MediaLifecycleService lifecycle,
+                        MediaCleanupService cleanup,
+                        AgentCheckpointMapper checkpointMapper,
+                        TaskEventService taskEvents,
+                        Clock clock) {
+        this.clock = clock;
         this.mediaFileMapper = mediaFileMapper;
         this.redisTemplate = redisTemplate;
         this.minioUtils = minioUtils;
@@ -154,7 +174,7 @@ public class MediaService {
         mediaFile.setFilename(normalizeVideoFilename(filename));
         mediaFile.setFilePath(fileUrl);
         mediaFile.setStatus("COMPLETED");
-        mediaFile.setUploadTime(LocalDateTime.now());
+        mediaFile.setUploadTime(LocalDateTime.now(clock));
         mediaFile.setUserId(userId);
         mediaFile.setContentHash(md5);
         mediaFile.setSourceType("LOCAL");

@@ -46,4 +46,4 @@ EXPOSE 9090
 HEALTHCHECK --interval=10s --timeout=5s --start-period=45s --retries=12 \
     CMD curl -fsS "http://127.0.0.1:${SERVER_PORT:-9090}/health" || exit 1
 
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-jar", "/app/app.jar"]
+ENTRYPOINT ["java", "-Duser.timezone=Asia/Shanghai", "-XX:MaxRAMPercentage=75.0", "-jar", "/app/app.jar"]
