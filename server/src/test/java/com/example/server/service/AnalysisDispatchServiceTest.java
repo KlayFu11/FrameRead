@@ -30,6 +30,7 @@ class AnalysisDispatchServiceTest {
     private final MediaService media = mock(MediaService.class);
     private final AgentCheckpointService checkpoints = mock(AgentCheckpointService.class);
     private final AiService ai = mock(AiService.class);
+    private final RRateLimiter limiter = mock(RRateLimiter.class);
     private final FailedAnalysisTaskLedger ledger = mock(FailedAnalysisTaskLedger.class);
     private AnalysisWorkService work;
     private AnalysisDispatchService dispatch;
@@ -51,7 +52,6 @@ class AnalysisDispatchServiceTest {
         when(transactions.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
         work = new AnalysisWorkService(mapper, rows, new ObjectMapper(), transactions);
         var redisson = mock(RedissonClient.class);
-        var limiter = mock(RRateLimiter.class);
         when(redisson.getRateLimiter(anyString())).thenReturn(limiter);
         when(limiter.tryAcquire()).thenReturn(true);
         dispatch = new AnalysisDispatchService(ai, media, mq, redisson,
@@ -191,7 +191,7 @@ class AnalysisDispatchServiceTest {
         ownedLegacy.setAiSummary("saved historical report");
         when(media.requireOwnedMedia(9L, 1L)).thenReturn(ownedLegacy);
         when(checkpoints.loadContext(9L)).thenReturn(null);
-        when(ai.requireInteractiveMaterialContext(9L)).thenThrow(new com.example.server.exception.BusinessException(
+        when(ai.requireMaterialContext(9L)).thenThrow(new com.example.server.exception.BusinessException(
                 com.example.server.common.ErrorCode.CONFLICT,
                 "原始材料不可恢复，请重新导入视频；已有报告仍可读取和导出",
                 "SOURCE_CONTEXT_UNAVAILABLE"));
@@ -201,7 +201,24 @@ class AnalysisDispatchServiceTest {
 
         assertEquals(com.example.server.common.ErrorCode.CONFLICT, error.errorCode());
         assertEquals("SOURCE_CONTEXT_UNAVAILABLE", error.reason());
-        verify(ai).requireInteractiveMaterialContext(9L);
+        verify(ai).requireMaterialContext(9L);
         verifyNoInteractions(mq);
+    }
+
+    @Test
+    void corruptFixedFramesRejectGenerationAndRevisionBeforeQuotaStagingOrAdmission() {
+        var feedback = new AgentFeedback(7L, "goal", "GENERAL", null,
+                null, null, null, List.of("task"), null, null, null);
+        var conflict = new com.example.server.exception.BusinessException(
+                com.example.server.common.ErrorCode.CONFLICT, "SOURCE_CONTEXT_UNAVAILABLE");
+        when(ai.requireMaterialContext(7L)).thenThrow(conflict);
+
+        assertSame(conflict, assertThrows(com.example.server.exception.BusinessException.class,
+                () -> dispatch.submit(mediaRow(7L), "goal", null, AnalysisMode.GENERAL)));
+        assertSame(conflict, assertThrows(com.example.server.exception.BusinessException.class,
+                () -> dispatch.submit(mediaRow(7L), "goal", feedback, AnalysisMode.GENERAL)));
+        verifyNoInteractions(limiter, mq);
+        verify(ai, never()).stageRevision(any(), any(), anyString());
+        assertNull(work.current(7L, "goal", AnalysisMode.GENERAL));
     }
 }

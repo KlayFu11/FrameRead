@@ -105,7 +105,7 @@ public class AnalysisDispatchService {
                 || effective.getFixedMaterialsFingerprint() != null
                 || hasSummary(effective)
                 || checkpoints.loadContext(mediaId) != null) {
-            aiService.requireInteractiveMaterialContext(mediaId);
+            aiService.requireMaterialContext(mediaId);
         }
         if (!tryAcquireQuota(mediaFile.getUserId())) return SubmissionResult.RATE_LIMITED;
         message.setContentHash(contentHash(mediaId));

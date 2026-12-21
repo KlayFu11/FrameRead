@@ -1,5 +1,6 @@
 package com.example.server.service;
 
+import com.example.server.config.DatabaseClockConfig;
 import com.example.server.dto.AnalysisMode;
 import com.example.server.dto.AnalysisTaskMsg;
 import com.example.server.dto.TaskStage;
@@ -128,7 +129,7 @@ class AnalysisRecoveryMysqlIntegrationTest {
         FailedAnalysisTaskLedger ledger = new FailedAnalysisTaskLedger(failedMapper);
         Long failureId = ledger.record(message(id, "通知"), 1,
                 new IllegalStateException("boom"), null);
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(DatabaseClockConfig.DEFAULT_CLOCK);
 
         assertTrue(ledger.claimNotification(failureId, now, now.plusSeconds(60)));
         assertFalse(ledger.claimNotification(failureId, now, now.plusSeconds(60)));

@@ -14,6 +14,7 @@ import com.example.server.entity.MediaFile;
 import com.example.server.exception.BusinessException;
 import com.example.server.mapper.MediaFileMapper;
 import com.example.server.service.mode.ModeRegistry;
+import com.example.server.utils.MinioUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -427,7 +428,11 @@ public class AiService {
      */
     private boolean transientMaterialFailure(BusinessException failure) {
         for (Throwable current = failure.getCause(); current != null; current = current.getCause()) {
-            if (TRANSIENT_MATERIAL_STAGES.contains(current.getMessage())) return true;
+            // 对象存储已确认主快照或关键帧缺失，重试无法恢复原材料。
+            String stage = current.getMessage();
+            if (("MATERIAL_FRAME_READ_FAILED".equals(stage) || "MATERIAL_SNAPSHOT_READ_FAILED".equals(stage))
+                    && MinioUtils.isMissingObjectFailure(current)) return false;
+            if (stage != null && TRANSIENT_MATERIAL_STAGES.contains(stage)) return true;
             if (current.getCause() == current) break;
         }
         return false;

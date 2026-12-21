@@ -7,21 +7,22 @@ import com.example.server.mapper.MediaFileMapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.Collection;
 import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Supplier;
+
+import static com.example.server.config.DatabaseClockConfig.DEFAULT_CLOCK;
 
 @Service
 public class MediaLifecycleService {
@@ -29,21 +30,21 @@ public class MediaLifecycleService {
     private final TransactionTemplate transactions;
     private final TransactionTemplate resourceTransactions;
     private final ObjectMapper json;
-    private final ZoneId dbZone;
+    private final Clock databaseClock;
 
     public MediaLifecycleService(MediaFileMapper mapper, PlatformTransactionManager manager, ObjectMapper json) {
-        this(mapper, manager, json, "Asia/Shanghai");
+        this(mapper, manager, json, DEFAULT_CLOCK);
     }
 
     @Autowired
     public MediaLifecycleService(MediaFileMapper mapper, PlatformTransactionManager manager, ObjectMapper json,
-                                 @Value("${frameread.db.timezone:Asia/Shanghai}") String dbTimezone) {
+                                 Clock databaseClock) {
         this.mapper = mapper;
         this.transactions = new TransactionTemplate(manager);
         this.resourceTransactions = new TransactionTemplate(manager);
         this.resourceTransactions.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.json = json;
-        this.dbZone = ZoneId.of(dbTimezone);
+        this.databaseClock = databaseClock;
     }
 
     public boolean isActive(Long mediaId) {
@@ -84,7 +85,7 @@ public class MediaLifecycleService {
             invalidateCheckpoints.run();
             MediaCleanupManifest manifest = manifest(row);
             for (MediaCleanupResource resource : resources) add(manifest, resource);
-            LocalDateTime now = LocalDateTime.now(dbZone);
+            LocalDateTime now = LocalDateTime.now(databaseClock);
             row.setDeleted(true);
             row.setDeletedAt(now);
             row.setCleanupStatus("PENDING");
@@ -116,7 +117,7 @@ public class MediaLifecycleService {
                     .findFirst().orElseGet(() -> append(manifest, resource));
             item.token = UUID.randomUUID().toString();
             item.settled = false;
-            item.leaseUntil = System.currentTimeMillis() + lease.toMillis();
+            item.leaseUntil = databaseClock.millis() + lease.toMillis();
             item.done = false;
             save(row, manifest);
             return item.token;
@@ -136,7 +137,7 @@ public class MediaLifecycleService {
             item.nextAt = 0;
             if (Boolean.TRUE.equals(row.getDeleted())) {
                 if (!"EXHAUSTED".equals(row.getCleanupStatus())) row.setCleanupStatus("PENDING");
-                row.setCleanupNextAt(LocalDateTime.now(dbZone));
+                row.setCleanupNextAt(LocalDateTime.now(databaseClock));
             } else {
                 // 已完成写入只需保留一条资源依据，在途 token 保持独立，不能被并发写覆盖。
                 java.util.Iterator<MediaCleanupManifest.Item> iterator = manifest.items.iterator();
@@ -172,7 +173,7 @@ public class MediaLifecycleService {
             item.attemptId = attemptId;
             item.candidateState = "CANDIDATE";
             item.settled = false;
-            item.leaseUntil = System.currentTimeMillis() + lease.toMillis();
+            item.leaseUntil = databaseClock.millis() + lease.toMillis();
             item.attemptLeaseUntil = item.leaseUntil;
             schedule(row);
             save(row, manifest);
@@ -270,7 +271,7 @@ public class MediaLifecycleService {
     private void schedule(MediaFile row) {
         // 新候选仍需调度；已耗尽条目的 attempts 保留，由清理器逐项拦截。
         row.setCleanupStatus("PENDING");
-        row.setCleanupNextAt(LocalDateTime.now(dbZone));
+        row.setCleanupNextAt(LocalDateTime.now(databaseClock));
     }
 
     public void writeRuntimeProjection(Long mediaId, Runnable action) {

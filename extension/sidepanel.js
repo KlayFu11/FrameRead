@@ -58,7 +58,7 @@ let reviewingImport = null
 let candidateVerified = false
 let candidates = []
 let scopePage = 0
-let expectedToken = null
+let expectedToken
 let reviewVersion = 0
 const clueStorage = {
   get: async key => (await chrome.storage.local.get(key))[key],
@@ -76,10 +76,16 @@ async function setToken(token, userInfo) {
   await chrome.storage.local.set({ [TOKEN_KEY]: token, [USER_KEY]: userInfo?.id ? { id: userInfo.id } : null })
 }
 
-async function clearToken() {
+async function clearToken(version) {
   reviewVersion += 1
-  expectedToken = null
   await importJournal?.clear()
+  if (version !== operationVersion) return
+  expectedToken = null
+  resetAccountView()
+  await chrome.storage.local.remove([TOKEN_KEY, USER_KEY])
+}
+
+function resetAccountView() {
   importJournal = null
   reviewingImport = null
   candidateVerified = false
@@ -87,8 +93,11 @@ async function clearToken() {
   targetSource = null
   resetRunningView()
   els.importReview.hidden = true
-  await chrome.storage.local.remove(TOKEN_KEY)
-  await chrome.storage.local.remove(USER_KEY)
+  els.candidateReview.hidden = true
+  els.importCandidate.replaceChildren()
+  els.candidateSource.textContent = ''
+  els.importClues.replaceChildren()
+  els.clueWarning.textContent = ''
 }
 
 function isEnvelope(payload) {
@@ -118,8 +127,9 @@ function unwrap(response, envelope) {
 }
 
 async function apiRequest(path, options = {}) {
+  const requestVersion = operationVersion
   const headers = new Headers(options.headers || {})
-  const token = await getToken()
+  const token = path === '/user/logout' ? expectedToken : await getToken()
   if (token) headers.set('Authorization', `Bearer ${token}`)
 
   let response
@@ -129,9 +139,10 @@ async function apiRequest(path, options = {}) {
     if (error?.name === 'AbortError') throw error
     throw new Error(`无法连接后端服务（${API_BASE}），请先启动 server`, { cause: error })
   }
-  if (response.status === 401 && token && token === await getToken() && !path.startsWith('/user/')) {
-    await clearToken()
-    onAuthExpired()
+  if (response.status === 401 && token && !path.startsWith('/user/') && token === await getToken()
+    && requestVersion === operationVersion && !els.logoutBtn.disabled) {
+    await clearToken(requestVersion)
+    if (requestVersion === operationVersion && !els.logoutBtn.disabled) onAuthExpired()
   }
 
   const contentType = response.headers.get('content-type') || ''
@@ -185,6 +196,12 @@ function showView(name) {
 }
 
 function setBusy(busy) {
+  els.logoutBtn.disabled = busy
+  setFormBusy(busy)
+}
+
+// 分析运行页不显示登出按钮，仍需响应会话失效并更新导入线索。
+function setFormBusy(busy) {
   els.submitBtn.disabled = busy
   els.grabBtn.disabled = busy
   els.loginSubmit.disabled = busy
@@ -517,17 +534,16 @@ async function enterReadyView({ silentPrefill = false } = {}) {
   }
 }
 
-async function loadImportClues() {
+async function loadImportClues(version) {
   const user = (await chrome.storage.local.get(USER_KEY))[USER_KEY]
-  const journal = createImportJournal(clueStorage, API_BASE, user?.id)
-  importJournal = journal
-  await renderImportClues(journal)
+  if (version !== operationVersion) return
+  importJournal = createImportJournal(clueStorage, API_BASE, user?.id)
 }
 
-async function renderImportClues(journal = importJournal) {
-  if (!journal) return
+async function renderImportClues(journal = importJournal, version = operationVersion) {
+  if (!journal || journal !== importJournal || els.logoutBtn.disabled || version !== operationVersion) return
   const result = await journal.list()
-  if (journal !== importJournal) return
+  if (journal !== importJournal || els.logoutBtn.disabled || version !== operationVersion) return
   els.importReview.hidden = result.records.length === 0 && !result.discarded
   els.clueWarning.textContent = result.discarded ? '本地线索已过期、被淘汰或无法保存；不代表服务端导入失败。' :
     result.sessionOnly ? '当前线索仅保留在本次会话。' : ''
@@ -550,7 +566,10 @@ async function renderImportClues(journal = importJournal) {
     dismiss.textContent = '移除此线索'
     dismiss.className = 'ghost'
     dismiss.addEventListener('click', async () => {
+      if (els.logoutBtn.disabled || journal !== importJournal) return
+      const dismissVersion = operationVersion
       await journal.remove(clue.id)
+      if (els.logoutBtn.disabled || dismissVersion !== operationVersion || journal !== importJournal) return
       if (reviewingImport?.id === clue.id) {
         reviewVersion += 1
         reviewingImport = null
@@ -566,6 +585,7 @@ async function renderImportClues(journal = importJournal) {
 }
 
 async function reviewImport(clue) {
+  if (els.logoutBtn.disabled) return
   const version = operationVersion
   const review = ++reviewVersion
   reviewingImport = clue
@@ -605,6 +625,7 @@ async function reviewImport(clue) {
 }
 
 async function loadScopeCandidates(clue) {
+  if (els.logoutBtn.disabled) return
   if (els.scopeMore.disabled) return
   const version = operationVersion
   const review = reviewVersion
@@ -643,6 +664,7 @@ async function loadScopeCandidates(clue) {
 }
 
 async function submitSavedAnalysis() {
+  if (els.logoutBtn.disabled) return
   const clue = reviewingImport
   const journal = importJournal
   const goal = els.goal.value.trim()
@@ -651,7 +673,7 @@ async function submitSavedAnalysis() {
   if (!goal || goal.length > 500) { showNotice('请填写有效分析目标后再提交', true); return }
   const version = ++operationVersion
   els.startSaved.disabled = true
-  setBusy(true)
+  setFormBusy(true)
   stopStream()
   resetRunningView()
   showView('running')
@@ -669,6 +691,7 @@ async function submitSavedAnalysis() {
 }
 
 async function inspectCandidate() {
+  if (els.logoutBtn.disabled) return
   const selected = els.importCandidate.value
   const scope = candidates.find(value => value.scope && `${value.mode}:${value.goal}` === selected)
   const id = scope ? String(scope.id) : selected
@@ -696,6 +719,7 @@ async function inspectCandidate() {
 }
 
 async function confirmImportCandidate() {
+  if (els.logoutBtn.disabled) return
   if (!reviewingImport || !candidateVerified || els.confirmImport.disabled) return
   const selected = els.importCandidate.value
   const scope = candidates.find(value => value.scope && `${value.mode}:${value.goal}` === selected)
@@ -719,7 +743,7 @@ async function confirmImportCandidate() {
     const goal = savedClue.goal || clue.goal || els.goal.value.trim()
     const mode = savedClue.mode || clue.mode || els.mode.value || 'GENERAL'
     if (!goal || goal.length > 500) throw new Error('请填写有效分析目标后再确认')
-    setBusy(true)
+    setFormBusy(true)
     showView('running')
     resetRunningView()
     await continueSavedAnalysis(media.id, goal, mode, version, journal, savedClue)
@@ -734,6 +758,7 @@ async function confirmImportCandidate() {
 }
 
 async function resumeSavedAnalysis(clue) {
+  if (els.logoutBtn.disabled) return
   const version = ++operationVersion
   const review = ++reviewVersion
   const journal = importJournal
@@ -741,7 +766,7 @@ async function resumeSavedAnalysis(clue) {
     await reviewImport(clue)
     return
   }
-  setBusy(true)
+  setFormBusy(true)
   stopStream()
   showView('running')
   resetRunningView()
@@ -856,7 +881,7 @@ async function submitAnalysis() {
   targetSource = null
   stopStream()
   els.videoUrl.value = url
-  setBusy(true)
+  setFormBusy(true)
   showView('running')
   resetRunningView()
   setTopStatus('处理中…')
@@ -911,13 +936,19 @@ async function handleLogin(event) {
     if (version !== operationVersion) return
     if (!data?.token) throw new Error('登录接口未返回有效令牌')
     await setToken(data.token, data.userInfo)
-    await loadImportClues()
+    if (version !== operationVersion) return
+    await loadImportClues(version)
+    if (version !== operationVersion) return
     els.loginPassword.value = ''
+    els.notice.hidden = true
     await enterReadyView({ silentPrefill: true })
-  } catch (error) {
-    showNotice(error.message || String(error), true)
-  } finally {
+    if (version !== operationVersion) return
     setBusy(false)
+    await renderImportClues(importJournal, version)
+  } catch (error) {
+    if (version === operationVersion) showNotice(error.message || String(error), true)
+  } finally {
+    if (version === operationVersion) setBusy(false)
   }
 }
 
@@ -941,22 +972,23 @@ async function init() {
   els.confirmImport.addEventListener('click', confirmImportCandidate)
   els.refreshImport.addEventListener('click', () => reviewingImport && reviewImport(reviewingImport))
   els.importCandidate.addEventListener('change', () => {
+    if (els.logoutBtn.disabled) return
     candidateVerified = false; els.confirmImport.disabled = true; els.candidateSource.textContent = ''
   })
   els.logoutBtn.addEventListener('click', async () => {
     if (els.logoutBtn.disabled) return
     const version = ++operationVersion
-    els.logoutBtn.disabled = true
+    els.importReview.hidden = true
     setBusy(true)
     stopStream()
     try {
-      await apiRequest('/user/logout', { method: 'POST' }).catch(() => {})
+      await apiRequest('/user/logout', { method: 'POST', signal: AbortSignal.timeout(3000) }).catch(() => {})
       if (version !== operationVersion) return
-      await clearToken()
+      await clearToken(version)
       if (version !== operationVersion) return
+      els.notice.hidden = true
       showView('login')
     } finally {
-      els.logoutBtn.disabled = false
       if (version === operationVersion) setBusy(false)
     }
   })
@@ -969,35 +1001,35 @@ async function init() {
 
   chrome.storage.onChanged?.addListener((changes, area) => {
     if (area !== 'local') return
-    const tokenChanged = changes[TOKEN_KEY] && changes[TOKEN_KEY].newValue !== expectedToken
-    const userChanged = changes[USER_KEY]
-      && String(changes[USER_KEY].newValue?.id) !== String(changes[USER_KEY].oldValue?.id)
-    if (!tokenChanged && !userChanged) return
-    // 同次登录写入自己的 token 和账号时无需把当前登录撤销。
-    if (changes[TOKEN_KEY]?.newValue === expectedToken) return
-    if (tokenChanged) expectedToken = changes[TOKEN_KEY].newValue || null
+    if (TOKEN_KEY in changes) {
+      // Chrome 删除键时省略 newValue，本窗口登录和登出均一次更新两个键。
+      const token = changes[TOKEN_KEY].newValue || null
+      if (token === expectedToken) return
+      expectedToken = token
+    } else if (!changes[USER_KEY]
+      || String(changes[USER_KEY].newValue?.id) === String(changes[USER_KEY].oldValue?.id)) return
     operationVersion += 1
     stopStream()
     const journal = importJournal
-    importJournal = null
+    resetAccountView()
     journal?.clear()
-    reviewingImport = null
-    candidates = []
-    candidateVerified = false
-    targetSource = null
-    resetRunningView()
-    els.importReview.hidden = true
     setBusy(false)
     showView('login')
     showNotice('账号会话已变化，请重新登录后继续核对。', true)
   })
 
-  expectedToken = await getToken()
-  if (expectedToken) {
-    await loadImportClues()
-    await enterReadyView({ silentPrefill: true })
-  } else {
-    showView('login')
+  const version = operationVersion
+  try {
+    const token = await getToken()
+    if (version !== operationVersion) return
+    expectedToken = token
+    if (!token) return showView('login')
+    await loadImportClues(version)
+    if (version !== operationVersion) return
+    await renderImportClues(importJournal, version)
+    if (version === operationVersion) await enterReadyView({ silentPrefill: true })
+  } catch (error) {
+    if (version === operationVersion) throw error
   }
 }
 

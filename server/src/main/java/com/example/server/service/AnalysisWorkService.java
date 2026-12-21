@@ -12,7 +12,6 @@ import com.example.server.utils.AnalysisTaskKeys;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -20,7 +19,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.Map;
@@ -59,8 +57,8 @@ public class AnalysisWorkService {
     public AnalysisWorkService(MediaFileMapper media, AgentCheckpointMapper checkpoints, ObjectMapper json,
                                PlatformTransactionManager manager, AnalysisBudgetSettings budget,
                                FailedAnalysisTaskLedger failures, AnalysisCallLedger calls,
-                               @Value("${frameread.db.timezone:Asia/Shanghai}") String dbTimezone) {
-        this(media, checkpoints, json, manager, Clock.system(ZoneId.of(dbTimezone)), budget, failures, calls);
+                               Clock databaseClock) {
+        this(media, checkpoints, json, manager, databaseClock, budget, failures, calls);
     }
 
     AnalysisWorkService(MediaFileMapper media, AgentCheckpointMapper checkpoints, ObjectMapper json,

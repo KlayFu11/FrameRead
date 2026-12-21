@@ -29,6 +29,33 @@ class Element {
 
 const flush = () => new Promise(resolve => setImmediate(resolve))
 
+function sessionStorageMock(stored) {
+  let notify
+  return {
+    onChanged: { addListener: listener => { notify = listener } },
+    local: {
+      get: async key => ({ [key]: stored[key] }),
+      set: async values => {
+        const changes = {}
+        for (const [key, newValue] of Object.entries(values)) {
+          changes[key] = { oldValue: stored[key], newValue }
+          stored[key] = newValue
+        }
+        notify(changes, 'local')
+      },
+      remove: async keys => {
+        const changes = {}
+        for (const key of [keys].flat()) {
+          if (!(key in stored)) continue
+          changes[key] = { oldValue: stored[key] }
+          delete stored[key]
+        }
+        if (Object.keys(changes).length) notify(changes, 'local')
+      }
+    }
+  }
+}
+
 test('401 during import or automatic routing keeps the login view and stops submission', async () => {
   for (const failAt of ['upload', 'route']) {
     const elements = new Map()
@@ -37,13 +64,9 @@ test('401 during import or automatic routing keeps the login view and stops subm
       return elements.get(id)
     }
     globalThis.document = { getElementById: element, createElement: () => new Element() }
-    let token = 'expired-token'
+    const stored = { authToken: 'expired-token', sourceImportUser: { id: 7 } }
     globalThis.chrome = {
-      storage: { local: {
-        get: async () => ({ authToken: token }),
-        set: async values => { token = values.authToken },
-        remove: async () => { token = null }
-      } },
+      storage: sessionStorageMock(stored),
       tabs: { query: async () => [] }
     }
     const requests = []
@@ -68,7 +91,9 @@ test('401 during import or automatic routing keeps the login view and stops subm
     assert.equal(element('running-view').hidden, true)
     assert.equal(element('submit-btn').disabled, false)
     assert.equal(element('result').className, 'result')
-    assert.equal(token, null)
+    assert.equal(stored.authToken, undefined)
+    assert.equal(stored.sourceImportUser, undefined)
+    assert.equal(element('notice').textContent, '登录已过期，请重新登录')
     assert.equal(requests.some(url => url.includes('/analysis/ai?')), false)
   }
 })
@@ -637,17 +662,204 @@ test('a deleted media cleanup cannot restore the ready view after the account ch
   assert.equal(element('ready-view').hidden, true)
 })
 
-test('logout revokes the backend session before clearing the local token', async () => {
+function setupSession() {
   const elements = new Map()
   const element = id => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id) }
   globalThis.document = { getElementById: element, createElement: () => new Element() }
   const stored = { authToken: 'active-token', sourceImportUser: { id: 7 } }
+  globalThis.chrome = { storage: sessionStorageMock(stored), tabs: { query: async () => [] } }
+  return { element, stored }
+}
+
+for (const phase of ['init', 'login']) test(`account switch during ${phase} prevents stale ready view`, async () => {
+  const { element, stored } = setupSession()
+  if (phase === 'login') delete stored.authToken
+  const local = chrome.storage.local
+  const read = local.get
+  const started = Promise.withResolvers()
+  const pending = Promise.withResolvers()
+  local.get = async key => {
+    const result = await read(key)
+    if (key === 'sourceImportUser') {
+      started.resolve()
+      await pending.promise
+    }
+    return result
+  }
+  await import(`../sidepanel.js?account-switch=${phase}`)
+  let login
+  if (phase === 'login') {
+    await flush()
+    globalThis.fetch = async () => Response.json({ token: 'local', userInfo: { id: 7 } })
+    element('login-username').value = 'test'
+    element('login-password').value = 'test'
+    login = element('login-form').handlers.get('submit')({ preventDefault() {} })
+  }
+  await started.promise
+  assert.equal(element('notice').hidden, true)
+  await local.set({ authToken: 'replacement', sourceImportUser: { id: 8 } })
+  pending.resolve()
+  await login
+  await flush()
+  assert.equal(element('login-view').hidden, false)
+  assert.equal(element('ready-view').hidden, true)
+  assert.match(element('notice').textContent, /账号会话已变化/)
+})
+
+async function openWithClues(name) {
+  const { element, stored } = setupSession()
+  const { API_BASE } = await import('../lib/config.js')
+  const key = `source-imports:${encodeURIComponent(API_BASE)}:7`
+  stored[key] = ['one', 'two'].map(id => ({ id, at: Date.now(), state: 'PENDING', hint: id }))
+  await import(`../sidepanel.js?${name}`)
+  await flush()
+  const row = element('import-clues').children[0]
+  return { element, stored, key, inspect: row.children[1].handlers.get('click'),
+    dismiss: row.children.at(-1).handlers.get('click') }
+}
+
+test('review 401 outside logout still expires the session', async () => {
+  const { element, stored, inspect } = await openWithClues('review-401')
+  globalThis.fetch = async () => new Response('expired', { status: 401 })
+  await inspect()
+  assert.deepEqual(stored, {})
+  assert.equal(element('login-view').hidden, false)
+  assert.equal(element('notice').textContent, '登录已过期，请重新登录')
+})
+
+test('stale logout completion does not unlock a new login', async () => {
+  const { element } = setupSession()
+  const logout = Promise.withResolvers()
+  const login = Promise.withResolvers()
+  globalThis.fetch = url => url.endsWith('/user/logout') ? logout.promise : login.promise
+  await import('../sidepanel.js?logout-lock')
+  await flush()
+  const leaving = element('logout-btn').handlers.get('click')()
+  await chrome.storage.local.set({ authToken: 'replacement', sourceImportUser: { id: 8 } })
+  assert.equal(element('logout-btn').disabled, false)
+  element('login-username').value = 'test'
+  element('login-password').value = 'test'
+  const entering = element('login-form').handlers.get('submit')({ preventDefault() {} })
+  logout.resolve(new Response(null, { status: 204 }))
+  await leaving
+  assert.equal(element('logout-btn').disabled, true)
+  assert.equal(element('login-submit').disabled, true)
+  login.resolve(Response.json({ token: 'local', userInfo: { id: 8 } }))
+  await entering
+  assert.equal(element('logout-btn').disabled, false)
+  assert.equal(element('ready-view').hidden, false)
+})
+
+test('an in-flight review 401 cannot expire a session during logout', async () => {
+  const { element, stored, inspect } = await openWithClues('logout-401')
+  const review = Promise.withResolvers()
+  const logout = Promise.withResolvers()
+  globalThis.fetch = url => url.endsWith('/user/logout') ? logout.promise : review.promise
+  const checking = inspect()
+  await flush()
+  const leaving = element('logout-btn').handlers.get('click')()
+  review.resolve(new Response('expired', { status: 401 }))
+  await checking
+  assert.equal(element('notice').hidden, true, element('notice').textContent)
+  assert.equal(element('logout-btn').disabled, true)
+  logout.resolve(new Response(null, { status: 204 }))
+  await leaving
+  assert.deepEqual(stored, {})
+  assert.equal(element('login-view').hidden, false)
+  assert.equal(element('notice').hidden, true)
+})
+
+test('logout timeout aborts fetch and clears local session', { timeout: 6000 }, async () => {
+  const { element, stored } = setupSession()
+  let reason
+  globalThis.fetch = (_, { signal }) => new Promise((resolve, reject) => {
+    signal.addEventListener('abort', () => {
+      reason = signal.reason
+      reject(reason)
+    }, { once: true })
+  })
+  await import('../sidepanel.js?logout-timeout')
+  await flush()
+  await element('logout-btn').handlers.get('click')()
+  assert.equal(reason.name, 'TimeoutError')
+  assert.deepEqual(stored, {})
+  assert.equal(element('login-view').hidden, false)
+  assert.equal(element('notice').hidden, true)
+})
+
+for (const step of ['remove', 'list']) test(`logout keeps clues hidden during dismiss ${step}`, async () => {
+  const { element, dismiss, inspect, key } = await openWithClues('logout-dismiss-' + step)
+  const pending = Promise.withResolvers()
+  const started = Promise.withResolvers()
+  const logout = Promise.withResolvers()
+  const write = chrome.storage.local.set
+  let writes = 0
+  chrome.storage.local.set = async values => {
+    if (key in values && ++writes === (step === 'remove' ? 1 : 2)) {
+      started.resolve()
+      await pending.promise
+    }
+    await write(values)
+  }
+  globalThis.fetch = () => logout.promise
+  const removing = dismiss()
+  await started.promise
+  const leaving = element('logout-btn').handlers.get('click')()
+  pending.resolve()
+  await removing
+  assert.equal(element('import-review').hidden, true)
+  const inspecting = inspect()
+  logout.resolve(new Response(null, { status: 204 }))
+  await Promise.all([leaving, inspecting])
+  assert.equal(element('login-view').hidden, false)
+  assert.equal(element('candidate-review').hidden, true)
+  assert.equal(element('import-clues').children.length, 0)
+})
+
+test('external logout during the initial token read invalidates the stale read', async () => {
+  const { element } = setupSession()
+  const read = chrome.storage.local.get
+  const wait = Promise.withResolvers()
+  chrome.storage.local.get = async key => {
+    const result = await read(key)
+    await wait.promise
+    return result
+  }
+  await import('../sidepanel.js?initial-logout')
+  await chrome.storage.local.remove(['authToken', 'sourceImportUser'])
+  wait.resolve()
+  await flush()
+  assert.equal(element('login-view').hidden, false)
+  assert.match(element('notice').textContent, /账号会话已变化/)
+})
+
+for (const external of [false, true]) test(`logout clears review DOM and allows login (external=${external})`, async () => {
+  const { element, stored, key, inspect } = await openWithClues('relogin-' + external)
+  globalThis.fetch = async () => Response.json([])
+  await inspect()
+  assert.equal(element('candidate-review').hidden, false)
+  element('clue-warning').textContent = 'old'
+  if (external) await chrome.storage.local.remove(['authToken', 'sourceImportUser'])
+  else await element('logout-btn').handlers.get('click')()
+  await flush()
+  assert.equal(element('login-view').hidden, false)
+  assert.equal(element('candidate-review').hidden, true)
+  assert.equal(element('import-clues').children.length, 0)
+  assert.equal(element('clue-warning').textContent, '')
+  if (external) assert.match(element('notice').textContent, /账号会话已变化/)
+  stored[key] = [{ id: 'new', at: Date.now(), state: 'PENDING' }]
+  globalThis.fetch = async () => Response.json({ token: 'new', userInfo: { id: 7 } })
+  element('login-username').value = 'test'
+  element('login-password').value = 'test'
+  await element('login-form').handlers.get('submit')({ preventDefault() {} })
+  assert.equal(element('ready-view').hidden, false)
+  assert.equal(element('notice').hidden, true)
+  assert.equal(element('import-clues').children.length, 1)
+})
+
+test('logout revokes the backend session before clearing the local token', async () => {
+  const { element, stored } = setupSession()
   const calls = []
-  globalThis.chrome = { storage: { local: {
-    get: async key => ({ [key]: stored[key] }),
-    set: async values => { Object.assign(stored, values) },
-    remove: async key => { delete stored[key] }
-  }, onChanged: { addListener: () => {} } }, tabs: { query: async () => [] } }
   globalThis.fetch = async (url, options = {}) => {
     calls.push([options.method || 'GET', new URL(url).pathname, options.headers?.get?.('Authorization') ?? options.headers?.Authorization])
     return Response.json({ code: 0, message: 'ok', data: null })
@@ -655,6 +867,7 @@ test('logout revokes the backend session before clearing the local token', async
   await import('../sidepanel.js?logout-revokes-session')
   await flush()
   await element('logout-btn').handlers.get('click')()
+  assert.equal(element('notice').hidden, true, element('notice').textContent)
   assert.deepEqual(calls, [['POST', '/user/logout', 'Bearer active-token']])
   assert.equal(stored.authToken, undefined)
   assert.equal(stored.sourceImportUser, undefined)
@@ -663,17 +876,40 @@ test('logout revokes the backend session before clearing the local token', async
   assert.equal(element('login-view').hidden, false)
 })
 
-test('logout still clears local session when /user/logout fails with a network error', async () => {
-  const elements = new Map()
-  const element = id => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id) }
-  globalThis.document = { getElementById: element, createElement: () => new Element() }
-  const stored = { authToken: 'active-token', sourceImportUser: { id: 7 } }
+for (const switchAccount of [false, true]) test(`logout ignores double clicks and protects a replacement session (switch=${switchAccount})`, async () => {
+  const { element, stored } = setupSession()
+  const pending = Promise.withResolvers()
   const calls = []
-  globalThis.chrome = { storage: { local: {
-    get: async key => ({ [key]: stored[key] }),
-    set: async values => { Object.assign(stored, values) },
-    remove: async key => { delete stored[key] }
-  }, onChanged: { addListener: () => {} } }, tabs: { query: async () => [] } }
+  globalThis.fetch = async (url, options) => {
+    calls.push(options)
+    return pending.promise
+  }
+  await import(`../sidepanel.js?logout-pending=${switchAccount}`)
+  await flush()
+  element('import-review').hidden = false
+  const click = element('logout-btn').handlers.get('click')
+  const first = click()
+  const second = click()
+  await flush()
+  assert.equal(calls.length, 1)
+  assert.ok(calls[0].signal instanceof AbortSignal)
+  assert.equal(element('logout-btn').disabled, true)
+  assert.equal(element('import-review').hidden, true)
+  const replacement = { authToken: 'replacement', sourceImportUser: { id: 8 } }
+  if (switchAccount) await chrome.storage.local.set(replacement)
+  pending.resolve(new Response(null, { status: 204 }))
+  await Promise.all([first, second])
+  assert.deepEqual(stored, switchAccount ? replacement : {})
+  assert.equal(element('notice').hidden, !switchAccount)
+  if (switchAccount) assert.match(element('notice').textContent, /账号会话已变化/)
+  assert.equal(element('login-view').hidden, false)
+  assert.equal(element('logout-btn').disabled, false)
+  assert.equal(element('login-submit').disabled, false)
+})
+
+test('logout still clears local session when /user/logout fails with a network error', async () => {
+  const { element, stored } = setupSession()
+  const calls = []
   globalThis.fetch = async (url, options = {}) => {
     calls.push([options.method || 'GET', new URL(url).pathname, options.headers?.get?.('Authorization') ?? options.headers?.Authorization])
     throw new TypeError('network down')
@@ -681,6 +917,7 @@ test('logout still clears local session when /user/logout fails with a network e
   await import('../sidepanel.js?logout-network-error')
   await flush()
   await element('logout-btn').handlers.get('click')()
+  assert.equal(element('notice').hidden, true)
   assert.deepEqual(calls, [['POST', '/user/logout', 'Bearer active-token']])
   assert.equal(stored.authToken, undefined)
   assert.equal(stored.sourceImportUser, undefined)

@@ -24,12 +24,24 @@ public class TaskEventRedisConfig {
         executor.setMaxPoolSize(4);
         executor.setQueueCapacity(200);
         executor.setThreadNamePrefix("task-event-redis-");
+        // 提交线程可能是 Lettuce I/O 线程，不能在此执行包含数据库查询的监听任务。
         executor.setRejectedExecutionHandler((task, pool) ->
                 log.warn("task_event_redis_executor_rejected active={} queueSize={}",
                         pool.getActiveCount(), pool.getQueue().size()));
         executor.setWaitForTasksToCompleteOnShutdown(true);
         executor.setAwaitTerminationSeconds(10);
-        executor.initialize();
+        return executor;
+    }
+
+    @Bean
+    public ThreadPoolTaskExecutor taskEventSubscriptionExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(2);
+        executor.setMaxPoolSize(2);
+        executor.setQueueCapacity(0);
+        executor.setThreadNamePrefix("task-event-subscription-");
+        executor.setWaitForTasksToCompleteOnShutdown(true);
+        executor.setAwaitTerminationSeconds(10);
         return executor;
     }
 
@@ -37,10 +49,12 @@ public class TaskEventRedisConfig {
     public RedisMessageListenerContainer taskEventListenerContainer(
             RedisConnectionFactory connectionFactory,
             TaskEventService taskEventService,
+            @Qualifier("taskEventSubscriptionExecutor") ThreadPoolTaskExecutor subscriptionExecutor,
             @Qualifier("taskEventRedisExecutor") ThreadPoolTaskExecutor taskEventRedisExecutor) {
         RedisMessageListenerContainer container = new RedisMessageListenerContainer();
         container.setConnectionFactory(connectionFactory);
         container.setTaskExecutor(taskEventRedisExecutor);
+        container.setSubscriptionExecutor(subscriptionExecutor);
         container.addMessageListener(taskEventService, new ChannelTopic(TaskEventService.REDIS_CHANNEL));
         return container;
     }

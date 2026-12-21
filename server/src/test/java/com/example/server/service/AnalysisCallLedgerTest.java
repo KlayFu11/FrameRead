@@ -5,7 +5,10 @@ import com.example.server.entity.MediaFile;
 import com.example.server.mapper.AnalysisModelCallMapper;
 import org.junit.jupiter.api.Test;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.NoSuchElementException;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -20,13 +23,16 @@ class AnalysisCallLedgerTest {
 
     @Test
     void callIdentityIsRegisteredBeforeAnySettlement() {
-        ledger.register(7L, "admission", "operation", "model", "call-1");
+        Clock clock = Clock.fixed(Instant.EPOCH, ZoneOffset.ofHours(9));
+        new AnalysisCallLedger(mapper, lifecycle, clock).register(7L, "admission", "operation", "model", "call-1");
 
         org.mockito.ArgumentCaptor<AnalysisModelCall> captor =
                 org.mockito.ArgumentCaptor.forClass(AnalysisModelCall.class);
         verify(mapper).insert(captor.capture());
         assertEquals("call-1", captor.getValue().getCallId());
         assertEquals(AnalysisCallLedger.REGISTERED, captor.getValue().getState());
+        assertEquals(LocalDateTime.of(1970, 1, 1, 9, 0), captor.getValue().getCreatedAt());
+        assertEquals(captor.getValue().getCreatedAt(), captor.getValue().getUpdatedAt());
     }
 
     @Test

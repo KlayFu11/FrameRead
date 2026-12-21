@@ -7,6 +7,7 @@ import com.example.server.exception.BusinessException;
 import com.example.server.entity.MediaFile;
 import com.example.server.mapper.AgentCheckpointMapper;
 import com.example.server.mapper.MediaFileMapper;
+import com.example.server.service.mode.ModeRegistry;
 import com.example.server.utils.MinioUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -558,5 +559,66 @@ class FixedMaterialStoreTest {
         assertNotNull(light);
         verify(media, never()).lockById(42L);
         verify(objects, never()).copyManagedFileTo(anyString(), any());
+    }
+
+    private AiService aiWithMaterials(FixedMaterialStore store) {
+        row.setAiSummary("existing report");
+        return new AiService(media, mock(VideoContextService.class), mock(LongVideoContextService.class),
+                mock(AgentLoopService.class), mock(AgentCheckpointService.class), mock(AgentTelemetry.class),
+                mock(MediaService.class), mock(TaskEventService.class), mock(ModeRegistry.class), lifecycle,
+                store, mock(RetrievalSnapshotService.class));
+    }
+
+    @Test
+    void missingSnapshotIsAConflictForBothMaterialChecks() {
+        var store = store(clock);
+        store.publish(claim(store), material());
+        var ai = aiWithMaterials(store);
+        assertEquals(1, objectData.size());
+        objectData.clear();
+        var full = assertThrows(BusinessException.class, () -> ai.requireMaterialContext(42L));
+        var interactive = assertThrows(BusinessException.class, () -> ai.requireInteractiveMaterialContext(42L));
+        for (var failure : List.of(full, interactive)) {
+            assertEquals(409, failure.errorCode().httpStatus().value());
+            assertEquals("SOURCE_CONTEXT_UNAVAILABLE", failure.reason());
+        }
+
+        doThrow(new IllegalStateException("timeout")).when(objects).copyObjectTo(anyString(), any());
+        var outage = assertThrows(BusinessException.class, () -> ai.requireMaterialContext(42L));
+        assertEquals(503, outage.errorCode().httpStatus().value());
+        assertEquals("MATERIAL_CHECK_UNAVAILABLE", outage.reason());
+    }
+
+    @Test
+    void interactiveContextSkipsFramesButFullPrecheckDistinguishesDamageFromOutage() {
+        var store = store(clock);
+        var claim = claim(store);
+        String key = "media/42/evidence-frames/frame-" + java.util.UUID.randomUUID() + ".jpg";
+        byte[] original = {7, 8, 9};
+        objectData.put(key, original);
+        String token = lifecycle.reserveCandidate(42L, claim.attemptId(),
+                new com.example.server.dto.MediaCleanupResource("OBJECT", objects.objectUrl(key)),
+                java.time.Duration.ofSeconds(120));
+        lifecycle.settleCandidate(42L, token, true);
+        var fixed = store.publish(claim, materialWithFrame(key, original));
+        var ai = aiWithMaterials(store);
+
+        clearInvocations(objects);
+        objectData.put(key, new byte[]{1, 2, 3});
+        assertEquals(fixed.fingerprint(), ai.requireInteractiveMaterialContext(42L).binding().fingerprint());
+        verify(objects, never()).copyManagedFileTo(anyString(), any());
+        var damaged = assertThrows(BusinessException.class, () -> ai.requireMaterialContext(42L));
+        assertEquals(com.example.server.common.ErrorCode.CONFLICT, damaged.errorCode());
+        assertEquals("SOURCE_CONTEXT_UNAVAILABLE", damaged.reason());
+
+        objectData.remove(key);
+        var missing = assertThrows(BusinessException.class, () -> ai.requireMaterialContext(42L));
+        assertEquals(com.example.server.common.ErrorCode.CONFLICT, missing.errorCode());
+        assertEquals("SOURCE_CONTEXT_UNAVAILABLE", missing.reason());
+
+        doThrow(new IllegalStateException("timeout")).when(objects).copyManagedFileTo(anyString(), any());
+        var outage = assertThrows(BusinessException.class, () -> ai.requireMaterialContext(42L));
+        assertEquals(com.example.server.common.ErrorCode.SERVICE_UNAVAILABLE, outage.errorCode());
+        assertEquals("MATERIAL_CHECK_UNAVAILABLE", outage.reason());
     }
 }

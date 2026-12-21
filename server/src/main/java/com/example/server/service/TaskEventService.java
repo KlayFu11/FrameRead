@@ -15,10 +15,10 @@ import org.springframework.data.redis.connection.Message;
 import org.springframework.data.redis.connection.MessageListener;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
-import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
+import java.util.ArrayDeque;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -35,6 +35,7 @@ public class TaskEventService implements MessageListener {
 
     private static final Logger log = LoggerFactory.getLogger(TaskEventService.class);
     private static final long STREAM_TIMEOUT_MS = 30 * 60 * 1000L;
+    private static final int MAX_PENDING_EVENTS = 16;
 
     private final ConcurrentHashMap<String, CopyOnWriteArrayList<Subscription>> subscribers =
             new ConcurrentHashMap<>();
@@ -94,10 +95,15 @@ public class TaskEventService implements MessageListener {
             return current;
         });
         try {
-            send(key, subscription, initialEvent.get(), true);
+            TaskEvent snapshot = initialEvent.get();
+            if (!lifecycle.isActive(mediaId)) {
+                enqueueDeleted(key, subscription, true);
+            } else if (snapshot != null) {
+                enqueue(key, subscription, snapshot, true);
+            }
         } catch (RuntimeException error) {
             remove(key, subscription);
-            emitter.completeWithError(error);
+            safeCompleteWithError(emitter, error);
             throw error;
         }
         return emitter;
@@ -166,7 +172,7 @@ public class TaskEventService implements MessageListener {
         if (first == null) return;
         // 每次本地广播入口仅校验一次媒体有效性，避免多订阅者按连接数重复回查。
         if (!lifecycle.isActive(first.mediaId)) {
-            emitters.forEach(subscription -> dispatchCloseDeleted(key, subscription));
+            emitters.forEach(subscription -> enqueueDeleted(key, subscription, false));
             return;
         }
         TaskEvent current = event;
@@ -177,66 +183,117 @@ public class TaskEventService implements MessageListener {
         }
         if (current == null) return;
         TaskEvent resolved = current;
-        emitters.forEach(subscription -> dispatchSse(() -> send(key, subscription, resolved, false), null));
+        emitters.forEach(subscription -> enqueue(key, subscription, resolved, false));
     }
 
-    private void send(String key, Subscription subscription, TaskEvent event, boolean initial) {
-        synchronized (subscription) {
+    // 只在队列操作时持锁。发送和关闭都可能等待 Servlet 写锁，不能在入队线程抢占它。
+    private void enqueue(String key, Subscription subscription, TaskEvent event, boolean initial) {
+        synchronized (subscription.pending) {
             if (subscription.closed) return;
-            // 首次推送保留媒体有效性校验；后续推送由 publishLocal 入口统一校验一次。
-            if (initial && !lifecycle.isActive(subscription.mediaId)) {
-                closeDeleted(key, subscription);
-                return;
+            if (subscription.pending.size() >= MAX_PENDING_EVENTS) {
+                subscription.overflow = true;
+            } else {
+                subscription.pending.addLast(new PendingEvent(event, initial));
             }
-            if (subscription.projection != null) {
-                if (event.version() <= subscription.version) return;
-                subscription.version = event.version();
-            } else if (initial && subscription.liveEventDelivered) return;
-            if (!initial) subscription.liveEventDelivered = true;
+            if (subscription.scheduled) return;
+            subscription.scheduled = true;
+        }
+        scheduleDrain(key, subscription, initial);
+    }
+
+    private void enqueueDeleted(String key, Subscription subscription, boolean synchronous) {
+        synchronized (subscription.pending) {
+            if (subscription.closed) return;
+            subscription.deleted = true;
+            if (subscription.scheduled) return;
+            subscription.scheduled = true;
+        }
+        scheduleDrain(key, subscription, synchronous);
+    }
+
+    private void scheduleDrain(String key, Subscription subscription, boolean synchronous) {
+        if (synchronous) {
+            drain(key, subscription);
+            return;
+        }
+        try {
+            sseDispatchExecutor.execute(() -> drain(key, subscription));
+        } catch (RuntimeException rejected) {
+            remove(key, subscription);
+            safeComplete(subscription.emitter);
+            log.warn("task_event_sse_dispatch_failed", rejected);
+        }
+    }
+
+    private void drain(String key, Subscription subscription) {
+        while (!subscription.closed) {
+            PendingEvent item;
+            boolean deleted;
+            synchronized (subscription.pending) {
+                deleted = subscription.deleted;
+                item = deleted || subscription.overflow ? null : subscription.pending.pollFirst();
+                if (item == null && !deleted && !subscription.overflow) {
+                    subscription.scheduled = false;
+                    return;
+                }
+            }
+            if (subscription.closed) return;
             try {
-                subscription.emitter.send(SseEmitter.event().name("task-status").data(event));
-                if (event.terminal()) {
-                    remove(key, subscription);
-                    safeComplete(subscription.emitter);
+                if (deleted) {
+                    subscription.emitter.send(SseEmitter.event().name("media_deleted").data(""));
+                } else if (item != null) {
+                    TaskEvent event = item.event();
+                    // 重启转写时快照可能仍是上一轮失败，已完成的转写结果则可直接复用。
+                    if (subscription.projection == null && item.initial() && subscription.liveEventDelivered
+                            && event.state() != TaskStatus.State.COMPLETED) continue;
+                    long version = subscription.projection != null ? event.version() : switch (event.state()) {
+                        case NOT_STARTED -> 0;
+                        case QUEUED -> 1;
+                        case PROCESSING -> 2;
+                        case COMPLETED, FAILED -> 3;
+                    };
+                    if (version <= subscription.version) continue;
+                    subscription.version = version;
+                    subscription.emitter.send(SseEmitter.event().name("task-status").data(event));
+                    if (!item.initial()) subscription.liveEventDelivered = true;
+                    if (!event.terminal()) continue;
                 }
-            } catch (AsyncRequestNotUsableException e) {
+                // 终态、删除或积压超限都断开连接，客户端可回查持久状态。
                 remove(key, subscription);
                 safeComplete(subscription.emitter);
-                log.debug("task_event_stream_closed key={}", key, e);
-            } catch (IOException e) {
+            } catch (IOException | RuntimeException e) {
                 remove(key, subscription);
-                safeComplete(subscription.emitter);
+                if (isClientDisconnect(e)) safeComplete(subscription.emitter);
+                else safeCompleteWithError(subscription.emitter, e);
                 log.debug("task_event_stream_closed key={}", key, e);
-            } catch (RuntimeException e) {
-                remove(key, subscription);
-                if (isClientDisconnect(e)) {
-                    safeComplete(subscription.emitter);
-                    log.debug("task_event_stream_closed key={}", key, e);
-                } else {
-                    subscription.emitter.completeWithError(e);
-                    log.debug("task_event_stream_closed key={}", key, e);
-                }
             }
         }
     }
 
     private void remove(String key, Subscription subscription) {
-        synchronized (subscription) {
-            subscription.closed = true;
-            subscribers.computeIfPresent(key, (ignored, emitters) -> {
-                emitters.remove(subscription);
-                return emitters.isEmpty() ? null : emitters;
-            });
+        subscription.closed = true;
+        synchronized (subscription.pending) {
+            subscription.pending.clear();
         }
+        subscribers.computeIfPresent(key, (ignored, emitters) -> {
+            emitters.remove(subscription);
+            return emitters.isEmpty() ? null : emitters;
+        });
     }
+
+    private record PendingEvent(TaskEvent event, boolean initial) {}
 
     private static final class Subscription {
         private final Long mediaId;
         private final SseEmitter emitter;
         private final Supplier<TaskEvent> projection;
         private long version = -1;
+        private final ArrayDeque<PendingEvent> pending = new ArrayDeque<>();
         private boolean liveEventDelivered;
-        private boolean closed;
+        private boolean scheduled;
+        private boolean deleted;
+        private boolean overflow;
+        private volatile boolean closed;
 
         private Subscription(Long mediaId, SseEmitter emitter, Supplier<TaskEvent> projection) {
             this.mediaId = mediaId;
@@ -258,58 +315,20 @@ public class TaskEventService implements MessageListener {
     private void closeLocal(Long mediaId) {
         subscribers.forEach((key, subscriptions) -> subscriptions.forEach(subscription -> {
             if (mediaId.equals(subscription.mediaId)) {
-                dispatchCloseDeleted(key, subscription);
+                enqueueDeleted(key, subscription, false);
             }
         }));
-    }
-
-    private void closeDeleted(String key, Subscription subscription) {
-        synchronized (subscription) {
-            if (subscription.closed) return;
-            try {
-                subscription.emitter.send(SseEmitter.event().name("media_deleted").data(""));
-                remove(key, subscription);
-                safeComplete(subscription.emitter);
-            } catch (AsyncRequestNotUsableException e) {
-                remove(key, subscription);
-                safeComplete(subscription.emitter);
-                log.debug("task_event_stream_closed_on_delete key={}", key, e);
-            } catch (IOException e) {
-                remove(key, subscription);
-                safeComplete(subscription.emitter);
-                log.debug("task_event_stream_closed_on_delete key={}", key, e);
-            } catch (RuntimeException e) {
-                remove(key, subscription);
-                if (isClientDisconnect(e)) {
-                    safeComplete(subscription.emitter);
-                    log.debug("task_event_stream_closed_on_delete key={}", key, e);
-                } else {
-                    subscription.emitter.completeWithError(e);
-                    log.debug("task_event_stream_closed_on_delete key={}", key, e);
-                }
-            }
-        }
     }
 
     SseEmitter newEmitter() {
         return new SseEmitter(STREAM_TIMEOUT_MS);
     }
 
-    private void dispatchCloseDeleted(String key, Subscription subscription) {
-        dispatchSse(() -> closeDeleted(key, subscription), () -> {
-            remove(key, subscription);
-            safeComplete(subscription.emitter);
-        });
-    }
-
-    private void dispatchSse(Runnable task, Runnable onRejected) {
+    private void safeCompleteWithError(SseEmitter emitter, Throwable error) {
         try {
-            sseDispatchExecutor.execute(task);
-        } catch (RuntimeException e) {
-            log.warn("task_event_sse_dispatch_failed", e);
-            if (onRejected != null) {
-                onRejected.run();
-            }
+            emitter.completeWithError(error);
+        } catch (RuntimeException ignored) {
+            // Servlet 已并发关闭。
         }
     }
 
@@ -324,7 +343,7 @@ public class TaskEventService implements MessageListener {
     private boolean isClientDisconnect(Throwable error) {
         Throwable current = error;
         for (int depth = 0; current != null && depth < 8; depth++) {
-            if (current instanceof IOException || current instanceof AsyncRequestNotUsableException) {
+            if (current instanceof IOException || current instanceof IllegalStateException) {
                 return true;
             }
             if (current.getCause() == current) break;

@@ -58,6 +58,27 @@ class MediaProcessingControllerTest {
     }
 
     @Test
+    void downloadEncodesQuotedFilenameAndPathSeparatorsInContentDisposition() throws Exception {
+        var audioExport = mock(AudioExportService.class);
+        var mediaService = mock(MediaService.class);
+        var controller = new MediaProcessingController(
+                audioExport, mediaService, mock(TranscriptionTaskService.class), mock(TaskEventService.class));
+        var media = new MediaFile();
+        media.setFilename("a\"b\\c;d/e\r\nf.mkv");
+        when(mediaService.requireOwnedMedia(11L, 3L)).thenReturn(media);
+        when(audioExport.exportMp3(media)).thenReturn(tempDir.resolve("export.mp3"));
+
+        var headers = controller.download(11L, 3L).getHeaders();
+        String disposition = headers.getFirst(HttpHeaders.CONTENT_DISPOSITION);
+        assertNotNull(disposition);
+        assertTrue(disposition.startsWith("attachment;"));
+        assertFalse(disposition.contains("\r"));
+        assertFalse(disposition.contains("\n"));
+        assertTrue(disposition.endsWith("filename*=UTF-8''a%22b%5Cc%3Bd%2Fe%20f.mp3"), disposition);
+        assertEquals("a\"b\\c;d/e f.mp3", headers.getContentDisposition().getFilename());
+    }
+
+    @Test
     void downloadFallsBackToAudioMp3WhenFilenameIsMissing() throws Exception {
         AudioExportService audioExport = mock(AudioExportService.class);
         MediaService mediaService = mock(MediaService.class);

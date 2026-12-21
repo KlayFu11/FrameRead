@@ -161,6 +161,9 @@ cd extension && node --test
 
 # 安全停止中间件（保留持久化数据卷；切勿用 down -v 替代常规停止）
 docker compose stop
+
+# 使用全容器部署时，在仓库根目录停止应用和中间件
+docker compose -f docker-compose.yml -f docker-compose.app.yml --env-file .env stop
 ```
 
 </details>

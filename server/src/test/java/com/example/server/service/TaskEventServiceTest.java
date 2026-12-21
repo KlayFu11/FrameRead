@@ -6,17 +6,26 @@ import com.example.server.dto.TaskStatus;
 import com.example.server.dto.TaskEvent;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -25,6 +34,207 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 
 class TaskEventServiceTest {
+    private final SseEmitter stream = mock(SseEmitter.class);
+    private final MediaLifecycleService media = mock(MediaLifecycleService.class);
+
+    private TaskEventService transcription(Executor executor) {
+        when(media.isActive(7L)).thenReturn(true);
+        return new TaskEventService(mock(StringRedisTemplate.class), new ObjectMapper(), media, executor) {
+            @Override
+            SseEmitter newEmitter() {
+                return stream;
+            }
+        };
+    }
+
+    private void open(TaskEventService events) {
+        events.subscribe(7L, TaskEventService.TRANSCRIPTION, "",
+                TaskStatus.of(TaskStatus.State.NOT_STARTED, ""), TaskStage.TRANSCRIPTION);
+    }
+
+    private void publish(TaskEventService events, TaskStatus.State state) {
+        events.publishTranscription(7L, TaskStatus.of(state, ""), TaskStage.TRANSCRIPTION);
+    }
+
+    private List<SseEmitter.SseEventBuilder> sentEvents(int count) throws IOException {
+        var sent = ArgumentCaptor.forClass(SseEmitter.SseEventBuilder.class);
+        verify(stream, times(count)).send(sent.capture());
+        return sent.getAllValues();
+    }
+
+    private void assertStates(TaskStatus.State... expected) throws IOException {
+        var states = sentEvents(expected.length).stream().flatMap(builder -> builder.build().stream())
+                .map(item -> item.getData()).filter(TaskEvent.class::isInstance)
+                .map(TaskEvent.class::cast).map(TaskEvent::state).toList();
+        assertEquals(List.of(expected), states);
+    }
+
+    private void assertDeleted(SseEmitter.SseEventBuilder builder) {
+        assertTrue(builder.build().stream().anyMatch(item ->
+                item.getData() instanceof String text && text.startsWith("event:media_deleted\n")));
+    }
+
+    @Test
+    void deletionDuringInitialQueryDoesNotDependOnExecutorCapacity() throws Exception {
+        var events = transcription(task -> { throw new java.util.concurrent.RejectedExecutionException(); });
+        when(media.isActive(7L)).thenReturn(false);
+        open(events);
+        assertDeleted(sentEvents(1).getFirst());
+        verify(stream).complete();
+    }
+
+    @Test
+    void nullSnapshotKeepsActiveSubscriptionOpen() throws Exception {
+        var events = transcription(Runnable::run);
+        events.subscribe(7L, TaskEventService.TRANSCRIPTION, "", AnalysisMode.GENERAL, () -> null);
+        verify(stream, never()).complete();
+        publish(events, TaskStatus.State.COMPLETED);
+        assertStates(TaskStatus.State.COMPLETED);
+        verify(stream).complete();
+    }
+
+    @Test
+    void previousFailureCannotCloseRestartedTranscription() throws Exception {
+        var events = transcription(Runnable::run);
+        events.subscribe(7L, TaskEventService.TRANSCRIPTION, "", AnalysisMode.GENERAL, () -> {
+            publish(events, TaskStatus.State.QUEUED);
+            publish(events, TaskStatus.State.PROCESSING);
+            return TaskEvent.of(TaskStatus.of(TaskStatus.State.FAILED, "previous attempt"), TaskStage.FAILED);
+        });
+        verify(stream, never()).complete();
+        publish(events, TaskStatus.State.COMPLETED);
+        assertStates(TaskStatus.State.QUEUED, TaskStatus.State.PROCESSING, TaskStatus.State.COMPLETED);
+        verify(stream).complete();
+    }
+
+    @Test
+    void rejectedTerminalClosesAndDetachesStream() throws Exception {
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var events = transcription(pool);
+            open(events);
+            pool.shutdown();
+            publish(events, TaskStatus.State.COMPLETED);
+            verify(stream).complete();
+            clearInvocations(media);
+            publish(events, TaskStatus.State.PROCESSING);
+            verify(media, times(1)).isActive(7L);
+            verify(stream, times(1)).send(any(SseEmitter.SseEventBuilder.class));
+        }
+    }
+
+    @Test
+    void backlogOverflowClosesStreamWithoutFillingSharedQueue() throws Exception {
+        var tasks = new ArrayBlockingQueue<Runnable>(1);
+        var events = transcription(tasks::add);
+        open(events);
+        for (int i = 0; i < 32; i++) publish(events, TaskStatus.State.PROCESSING);
+        verify(stream, never()).complete();
+        tasks.remove().run();
+        verify(stream).complete();
+        verify(stream, times(1)).send(any(SseEmitter.SseEventBuilder.class));
+        publish(events, TaskStatus.State.COMPLETED);
+        assertTrue(tasks.isEmpty());
+    }
+
+    @Test
+    void saturatedPoolAndBlockedSendDoNotBlockDeletion() throws Exception {
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        try (var pool = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1));
+             var caller = Executors.newSingleThreadExecutor()) {
+            var events = transcription(pool);
+            open(events);
+            doAnswer(call -> {
+                entered.countDown();
+                release.await();
+                return null;
+            }).when(stream).send(any(SseEmitter.SseEventBuilder.class));
+            try {
+                publish(events, TaskStatus.State.PROCESSING);
+                assertTrue(entered.await(3, TimeUnit.SECONDS));
+                pool.execute(() -> {});
+                caller.submit(() -> events.closeMedia(7L)).get(2, TimeUnit.SECONDS);
+            } finally {
+                release.countDown();
+            }
+        }
+        assertDeleted(sentEvents(3).getLast());
+        verify(stream).complete();
+    }
+
+    @Test
+    void oneWorkerDrainsTranscriptionInOrderEvenWhenLaterNotificationsRace() throws Exception {
+        var states = new java.util.concurrent.CopyOnWriteArrayList<TaskStatus.State>();
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        try (var pool = new ThreadPoolExecutor(2, 2, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1))) {
+            var events = transcription(pool);
+            open(events);
+            doAnswer(call -> {
+                SseEmitter.SseEventBuilder builder = call.getArgument(0);
+                var event = builder.build().stream().map(item -> item.getData())
+                        .filter(TaskEvent.class::isInstance).map(TaskEvent.class::cast).findFirst().orElseThrow();
+                states.add(event.state());
+                entered.countDown();
+                release.await();
+                return null;
+            }).when(stream).send(any(SseEmitter.SseEventBuilder.class));
+            try {
+                publish(events, TaskStatus.State.QUEUED);
+                assertTrue(entered.await(3, TimeUnit.SECONDS));
+                publish(events, TaskStatus.State.PROCESSING);
+                publish(events, TaskStatus.State.QUEUED);
+                publish(events, TaskStatus.State.COMPLETED);
+                assertEquals(1, pool.getTaskCount());
+            } finally {
+                release.countDown();
+            }
+        }
+        assertEquals(java.util.List.of(TaskStatus.State.QUEUED, TaskStatus.State.PROCESSING,
+                TaskStatus.State.COMPLETED), states);
+        verify(stream).complete();
+    }
+
+    @Test
+    void disconnectsAndConcurrentCompletionDoNotEscape() throws Exception {
+        for (Exception failure : java.util.List.of(new AsyncRequestNotUsableException("closed"),
+                new RuntimeException(new IOException("broken pipe")), new IllegalStateException("closed"))) {
+            reset(stream);
+            var events = transcription(Runnable::run);
+            doThrow(failure).when(stream).send(any(SseEmitter.SseEventBuilder.class));
+            assertDoesNotThrow(() -> open(events));
+            verify(stream).complete();
+            verify(stream, never()).completeWithError(any());
+        }
+        reset(stream);
+        var events = transcription(Runnable::run);
+        var failure = new IllegalArgumentException("serialization failed");
+        doThrow(failure).when(stream).send(any(SseEmitter.SseEventBuilder.class));
+        doThrow(new IllegalStateException("closed")).when(stream).completeWithError(failure);
+        assertDoesNotThrow(() -> open(events));
+        verify(stream).completeWithError(failure);
+    }
+
+    @Test
+    void transcriptionNeverRegressesOrLosesTerminalSnapshot() throws Exception {
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var events = transcription(pool);
+            var delivered = new CountDownLatch(1);
+            doAnswer(call -> {
+                delivered.countDown();
+                return null;
+            }).when(stream).send(any(SseEmitter.SseEventBuilder.class));
+            events.subscribe(7L, TaskEventService.TRANSCRIPTION, "", AnalysisMode.GENERAL, () -> {
+                publish(events, TaskStatus.State.PROCESSING);
+                assertDoesNotThrow(() -> assertTrue(delivered.await(3, TimeUnit.SECONDS)));
+                publish(events, TaskStatus.State.QUEUED);
+                return TaskEvent.of(TaskStatus.completed("done"), TaskStage.COMPLETED);
+            });
+        }
+        verify(stream).complete();
+        assertStates(TaskStatus.State.PROCESSING, TaskStatus.State.COMPLETED);
+    }
+
     @Test
     void completionDuringInitialSnapshotIsDeliveredAndCannotBeOverwrittenByStaleSnapshot() throws Exception {
         TaskEventService events = activeEvents();

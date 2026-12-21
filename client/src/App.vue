@@ -1299,6 +1299,7 @@ const resetSessionState = ({ clearSharedStorage = true } = {}) => {
     previousJournal?.clear()
   }
   importClues.value = []
+  importClueWarning.value = ''
   reviewingImport.value = null
   importCandidates.value = []
   candidateId.value = ''
@@ -1337,6 +1338,7 @@ const handleAuthExpired = () => {
 }
 
 const handleSessionStorage = event => {
+  if (event.storageArea && event.storageArea !== localStorage) return
   if (event.key !== null && event.key !== 'authToken' && event.key !== 'user') return
   // 仅清理本标签页内存态，绝不反向改写 localStorage，防止多标签页登录触发互踢风暴。
   const hadSession = Boolean(currentUser.value)

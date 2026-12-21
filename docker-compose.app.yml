@@ -63,6 +63,7 @@ services:
         required: false
     environment:
       TZ: Asia/Shanghai
+      DB_TIMEZONE: Asia/Shanghai
       SERVER_ADDRESS: 0.0.0.0
       SERVER_PORT: 9090
       DB_URL: jdbc:mysql://mysql:3306/media_db?useSSL=false&serverTimezone=Asia/Shanghai&characterEncoding=utf-8&allowPublicKeyRetrieval=true

@@ -7,6 +7,7 @@ COPY client/package.json client/package-lock.json ./
 RUN npm ci
 
 COPY extension/lib /workspace/extension/lib
+COPY extension/package.json /workspace/extension/package.json
 COPY client/ ./
 RUN npm run build
 
