@@ -11,7 +11,7 @@ RUN --mount=type=cache,target=/root/.m2 \
         package \
     && cp "$(ls target/*.jar | grep -v '\.original$' | head -n 1)" /build/app.jar
 
-FROM eclipse-temurin:21-jre-jammy
+FROM eclipse-temurin:21-jre-noble
 WORKDIR /app
 
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
