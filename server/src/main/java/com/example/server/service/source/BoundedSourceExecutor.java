@@ -87,7 +87,7 @@ public class BoundedSourceExecutor implements SourceExecutor {
                     "--read-only", "--cap-drop", "ALL", "--cap-add", "NET_ADMIN", "--cap-add", "SYS_ADMIN",
                     "--cap-add", "SETUID", "--cap-add", "SETGID", "--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE",
                     "--cap-add", "KILL", "--cap-add", "SYS_PTRACE",
-                    "--security-opt", "seccomp=unconfined", "--pids-limit", "64", "--memory", "6g", "--cpus", "2",
+                    "--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined", "--pids-limit", "64", "--memory", "6g", "--cpus", "2",
                     "--tmpfs", "/run:rw,nosuid,nodev,size=16m", "--tmpfs", "/tmp:rw,nosuid,nodev,size=16m",
                     "--tmpfs", "/etc/netns:rw,nosuid,nodev,size=1m",
                     "--tmpfs", "/work:rw,nosuid,nodev,size=" + (properties.getTaskMaxBytes() - properties.getFinalMaxBytes() - 16_777_216L),
